@@ -57,5 +57,7 @@ jobs:
         run: bash plugins/ticket-workflow/tests/test-session-links.sh
       - name: Hand-back header tests
         run: bash plugins/ticket-workflow/tests/test-handback-header.sh
+      - name: Session-prefix tests
+        run: bash plugins/ticket-workflow/tests/test-session-prefix.sh
       - name: Round-cap rule tests (held findings under a grant, the spawner's call, SPAWN_CAP's payload)
         run: bash plugins/ticket-workflow/tests/test-cap-rules.sh
