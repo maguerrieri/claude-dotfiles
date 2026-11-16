@@ -325,9 +325,10 @@ content, which the child records before landing them, and lifts no hold.)
   user (the owner's own shell, say, while the tree runs as a bot user)
   reaches the tree only through the durable record, and only through the
   parts honored whoever wrote them: a raise on the PR's `Review rounds:`
-  line, and PR comments, which are read as review feedback. A comment from a
-  login `scripts/owner-check.sh` accepts as the owner's (an admin on the
-  repo, while the tree's login isn't one) is read as the owner's request
+  line, and PR comments, which are read as review feedback. A comment
+  `scripts/owner-comment.sh` accepts as the owner's (by an admin on the
+  repo, while the tree's login isn't one, and edited since by no login but
+  such an admin) is read as the owner's request
   instead, about that PR's content only (the profile's `REVIEW_BOT`, *The
   owner's comments*), so the owner's own account can steer a child's PR from
   a comment. What's taken only from the tree's own login (the records and
