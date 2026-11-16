@@ -43,6 +43,8 @@ jobs:
         run: bash plugins/ticket-workflow/tests/test-owner-check.sh
       - name: Owner-approval tests (the owner's approving review as a merge grant)
         run: bash plugins/ticket-workflow/tests/test-owner-approval.sh
+      - name: Owner-comment tests (a comment's author and last editor)
+        run: bash plugins/ticket-workflow/tests/test-owner-comment.sh
       - name: PR-subscription helper tests (pr-notifier subscribe and unsubscribe)
         run: bash plugins/ticket-workflow/tests/test-pr-subscription.sh
       - name: Owner-review helper tests (request and clear the owner's review at hand-back)
