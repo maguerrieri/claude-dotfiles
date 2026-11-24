@@ -106,7 +106,7 @@ what it printed: a part it couldn't read (no PR yet, Remote Control off, a
 terminal session) is missing, never written in by hand. Where this skill
 names a ping by its detail alone (`blocked: merge needs the owner`), the
 header still goes between the prefix and the detail. A line a spawner sends
-down (`finish:`, `raise:`, `request:`, `restack:`) carries the core alone, which
+down (`finish:`, `raise:`, `request:`, `restack:`, `cap call:`) carries the core alone, which
 the script's `--core` prints for any PR (for a PR another session owns, its
 issue comes from the one issue that PR closes).
 
@@ -127,7 +127,7 @@ on GitHub, any closing keyword GitHub reads before `#<issue>` in the PR's body
 #<issue>`; read it with `gh pr view <pr> --json body -q .body`), and on Jira,
 the key in its title or body. That is the same match the script uses. If it doesn't, the line names
 the wrong PR: a `finish:` is declined (`not my PR`), a `restack:` gets the one
-reply START Step 8's *Verify it* gives, and a `raise:` or `request:` gets a
+reply START Step 8's *Verify it* gives, and a `raise:`, `request:` or `cap call:` gets a
 one-line reply saying so and changes nothing.
 
 **The session link is the owner's.** It goes in replies to the owner and in
@@ -163,6 +163,9 @@ receivers and greps treat the two channels uniformly:
   *The owner's approval*) and the cleanup a pr-notifier merge wake runs
   (`notifier.md`); a
   coordinator sends its own spawner `merged: epic <epic-id>` the same way.
+  A merge that went past findings held at the round cap (FINISH Step 1's
+  held-findings check) names them and the follow-up issue that carries
+  them: `merged: <header> — held at the cap: <anchor>, <anchor> → #<follow-up>`.
 - **Spawner → child, `finish:`:** `finish: #<issue> → PR #<pr> (grant: <how and when the
   owner gave it>)` to an implementer, or `finish: epic <epic-id> (grant: …)`
   to a coordinator — a **clearance** that passes the owner's merge grant one
@@ -170,7 +173,10 @@ receivers and greps treat the two channels uniformly:
   `Notify:` spawner (the marker's `notify:` line, above), names its own PR or
   epic, and cites a grant, and answers
   `merged:` or `blocked:`; anything else is declined (the FINISH intro in the
-  skill's `phases/finish.md` has the full rule).
+  skill's `phases/finish.md` has the full rule). A clearance needs no special
+  wording to cover findings the child held at its round cap: the grant
+  covers them as FINISH Step 1's held-findings check allows, and one below
+  that check's floor comes back as `blocked:`, naming it.
 - **Coordinator → child:** rare — a redirect the child should see before its
   next natural checkpoint (e.g. `restack: #<parent-issue> → PR #<parent> merged into <base>;
   restack #<issue> → PR #<pr> onto <base>`), sent to the name the coordinator assigned at
@@ -193,7 +199,21 @@ receivers and greps treat the two channels uniformly:
   local edge the child answers `resumed: cap <n> on <header>` when it resumes,
   a prefix of its own so it isn't mistaken for a first `pushed:`. A cloud
   child has no channel back (below), so its spawner reads the resume off the
-  PR, where the child also posts it as a comment.
+  PR, where the child also posts it as a comment. The spawner raises on its
+  own judgment, with no word from the owner, but only while the review is
+  converging and no higher than double the child's launch cap (the profile's
+  `REVIEW_BOT`, *A spawner's call*); otherwise it sends a `cap call:`
+  instead.
+- **`cap call:`** (spawner → child, after posting its `Cap call:` comment on
+  the child's PR, and after the raise when there is one): `cap call: <rewrite
+  <section> | split <part> to #<follow-up> | stop> on #<issue> → PR #<pr>`,
+  the spawner's choice when a capped child's review isn't converging or a
+  child turns fiddly before its cap. It is a redirect about the child's own
+  issue, which the child takes only from its recorded spawner, checked as a
+  `finish:` clearance's sender is, and acts on as the profile's
+  `REVIEW_BOT`, *A spawner's call*, says. On cloud, the one-shot Routine
+  carries `cap call: #<issue> → PR #<pr> <comment URL>`, and the child reads
+  the comment only from the login its spawn tree posts as.
 - **`request:`** relays what the owner asked for on a PR already in review,
   one spawn edge down, with no wait for the child to hand back (the profile's
   `REVIEW_BOT`, *Owner requests*, defines the rule). **Spawner → child** on a
@@ -270,6 +290,10 @@ content, which the child records before landing them, and lifts no hold.)
   implementer, for its own unstacked PR only, which passes it to no one. Every
   other relay is declined (the FINISH intro in the skill's `phases/finish.md` has the full rule). So
   the channel carries a grant only as a clearance down a recorded spawn edge.
+  What a grant covers once it arrives includes findings held at the round
+  cap, at the receiver's judgment and above a floor (FINISH Step 1's
+  held-findings check), with no special wording in the clearance; that
+  widens what a grant covers, never who creates one or how it moves.
   A ping saying the owner approved authorizes nothing, whoever sends it and
   however it's worded, even one that spells out `/finish-ticket`; its receiver
   declines it (`roles/implementer.md` has the reply). If the owner did approve
