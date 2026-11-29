@@ -257,6 +257,10 @@ stop)
 	# way, which keeps it out of ps), less the newline a here-string adds.
 	if [ "$#" -ge 4 ]; then p=$4; else p=$(cat); fi
 	printf '%s' "$p" >"$STUB/prompt.$n"
+	# $STUB/resume.signup names the StopFailure hook's script, which runs as
+	# if the woken session's first turn ran into a usage limit at once.
+	[ ! -f "$STUB/resume.signup" ] ||
+		printf '{"session_id":"%s","error":"rate_limit"}' "$3" | bash "$(cat "$STUB/resume.signup")"
 	for f in "$STUB"/dying-*; do
 		[ -f "$f" ] && [ "$(cat "$f")" -gt 0 ] || continue
 		echo 'Workspace not trusted. Run `claude` in / once and accept the trust prompt, then retry.' >&2
@@ -2166,6 +2170,40 @@ agents "$(agent stopped)"
 nt $((T0 + 9060)) check
 record 1 'the new cut-off gets its own reset wake' "$(wakes)"
 
+# A second account-wide rehit with the same deadline advances the root
+# hold's time, so a reply between the two doesn't lift it (#368's Codex review of
+# e86e957).
+SID4=eeeeeeee-1111-2222-3333-444444444444
+ureset
+for s in "$SID2" "$SID3" "$SID4"; do CLAUDE_CODE_SESSION_ID=$s nt "$T0" usage-watch --name x >/dev/null; done
+agents "$(agent stopped)" "$(agent stopped "$SID2")" "$(agent stopped "$SID3")" "$(agent stopped "$SID4")"
+cutoff "$SID" "$CUT" "$RESET"
+cutoff "$SID2" $((T0 + 150)) "$RESET"
+turn "$SID3" $((T0 + 50))
+cutoff "$SID4" $((T0 + 200)) "$RESET"
+nt "$UWAKE" check
+record 'aaaaaaaa,bbbbbbbb' 'the two oldest cut-offs are woken' "$(resumed | tr ',' '\n' | sort | paste -sd, -)"
+cutoff "$SID" $((UWAKE + 10)) "$WEEK" seven_day
+turn "$SID3" $((UWAKE + 20))
+cutoff "$SID2" $((UWAKE + 30)) "$WEEK" seven_day
+nt $((UWAKE + 70)) check
+nt $((UWAKE + 400)) check
+record 2 "a reply between two weekly rehits with one deadline doesn't lift the root's hold" "$(wakes)"
+
+# A reset wake relayed but not yet confirmed counts as gone out: the session
+# may have taken it late, so the cut-off it then ran into is a rehit
+# (#368's Codex review of e86e957).
+ureset
+settings '{"usage_rehits":1,"relay_wait":0}'
+agents "$(agent idle-blocked)"
+echo held >"$STUB/relay.mode"
+cutoff "$SID" "$CUT" "$RESET"
+nt "$UWAKE" check
+record '1|0' 'the reset wake is relayed, unconfirmed' "$(relays)|$(wakes)"
+cutoff "$SID" $((UWAKE + 10)) $((T0 + 9000))
+nt $((UWAKE + 70)) check
+record yes 'the cut-off after it is a rehit' "$(logged 'usage-gave-up session=aaaaaaaa rehits=1')"
+
 # Only a model's reply shows the account works again (round 3 of #368's
 # Codex review): a user turn still waiting for its reply, such as the wake
 # itself, changes nothing, so the cut-off it then runs into is a rehit.
@@ -2329,7 +2367,7 @@ nt $((CUT + 80)) check
 record aaaaaaaa 'and a reply ends nothing' "$(watches)"
 
 # Dropping a watch cancels a sign-up no check has taken in yet, watch or
-# not, so a replaced session isn't watched again (round 4 of #368's Codex review).
+# not, so a replaced session isn't watched again (#368's Codex review of 5f384f2).
 reset
 hookrun "$CUT" "$SID" rate_limit
 out=$(nt "$CUT" unsubscribe o/r#7 --session "$SID" --with-usage-watch)
@@ -2341,6 +2379,22 @@ hookrun "$CUT" "$SID2" rate_limit
 nt "$CUT" usage-unwatch --session "$SID2" >/dev/null
 nt $((CUT + 20)) check
 record '' 'so does usage-unwatch' "$(watches)"
+
+# The notifier's own retirement of an auto watch keeps a sign-up that came
+# after this pass took the sign-ups in: a newer cut-off's (#368's Codex review of
+# e86e957). Here the PR's final wake retires it, and the woken session
+# runs into a limit at once.
+reset
+hookrun "$CUT" "$SID" rate_limit
+nt $((CUT + 10)) check
+pr 7 merged "$T1"
+echo "$plugin/hooks/usage-signup.sh" >"$STUB/resume.signup"
+nt "$T" check
+rm -f "$STUB/resume.signup"
+record "1|yes|yes" "the final wake retires the watch, and the sign-up the woken session's cut-off left survives" \
+	"$(wakes)|$(logged 'usage-unwatch session=aaaaaaaa reason=pr-final-wake')|$([ -f "$PR_NOTIFIER_HOME/signups/$SID.json" ] && echo yes || echo no)"
+nt $((T + 60)) check
+record aaaaaaaa 'so the next check watches it again' "$(watches)"
 
 # usage_watch: false drops a sign-up unread.
 reset
