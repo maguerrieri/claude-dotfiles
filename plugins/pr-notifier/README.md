@@ -8,6 +8,10 @@ the program that does it (#293). The design follows the #292 spike's findings
 (`docs/superpowers/specs/2026-10-31-pr-notifier-spike.md`, *Design corrections for
 #290*), which this README cites as "the spike".
 
+It also wakes a session that signed up for it once the usage limit that cut it off
+resets (#367, *The usage-limit reset wake*, below), since nothing else brings such a
+session back.
+
 It is a plain local process, with no model of its own: only a relay wake (below) runs
 a short Haiku session. It runs as the macOS user whose
 sessions it serves, polls that user's GitHub account through `gh`, and wakes
@@ -21,7 +25,7 @@ LaunchDaemon. [INSTALL.md](INSTALL.md) has the checklist Mari runs, what
 
 | Path | What |
 |---|---|
-| `bin/pr-notifier` | The CLI: `subscribe`, `unsubscribe`, `status`, `check` |
+| `bin/pr-notifier` | The CLI: `subscribe`, `unsubscribe`, `usage-watch`, `usage-unwatch`, `status`, `check` |
 | `lib/examine.jq` | The filter: one PR's issue timeline and state, turned into wake events and their details |
 | `lib/wake.jq` | The wake prompt: renders a session's held events, checking every value as it enters |
 | `scripts/owner-check.sh` | Vendored from ticket-workflow (#291), below |
@@ -55,19 +59,26 @@ macOS user and shared by all of that user's config roots:
   to `~/.claude` counts as unset: the spike's Trap 3), and `subscribed_at`, two minutes
   before the subscribe so clock skew can't hide a reply that came right after it, and
   the caller's `PATH`, which a resume passes back (*The session's PATH*). No launch dir
-  (the spike's *Subscribe: what to record*).
+  (the spike's *Subscribe: what to record*). It also holds the usage watches
+  (`usage_watches`): each the session id, its name, its `CLAUDE_CONFIG_DIR` under the same
+  rule, its `PATH` under subscribe's, and `since`.
 - `state.json`: the feed's cursor (`Last-Modified`, `since`, the next poll time), the
   direct poll's pace (`pr_poll`: its next time, mode, failures, and the GraphQL budget it
   last read), each PR's cursor (timeline items seen, owner checks being retried, tracked
   comments, last sweep, its notification thread's last `updated_at`, the summary the
-  direct poll last read, and how long its reads have failed), cached owner checks, and the
-  events held per session (with any resume or relay backoff).
+  direct poll last read, and how long its reads have failed), cached owner checks, the
+  events held per session (with any resume or relay backoff), and, per watched session,
+  what its transcript last showed (`usage`: the cut-off, its limit and reset, the reset
+  wake sent for it, and the rehits), with each root's recent reset wakes and any hold on
+  them (`usage_roots`).
 - `config.json`: optional settings (below).
 - `notifier.log`: append-only. One line per feed poll (once a minute), and only when
   something happens otherwise: the direct poll marking a PR, failing or changing pace, a
   filtered event (kept or dropped, and why), a hold (once when its reason changes, then
-  every five minutes it doesn't), a wake, an unsubscribe and a stale hold. A check with
-  nothing subscribed logs its skip once an hour. The launchd job rotates it past 1 MiB,
+  every five minutes it doesn't), a wake, an unsubscribe and a stale hold, and for usage
+  watches a watch or unwatch, a new cut-off (`usage-cut`), a reset wake queued
+  (`usage-wake`), a session going again (`usage-recovered`), a skip and a give-up. A check
+  with nothing subscribed or watched logs its skip once an hour. The launchd job rotates it past 1 MiB,
   keeping one old copy as `notifier.log.1`.
 - `job.log`, `job.last` and `jq-path`: the launchd job's own output (including
   `check`'s stderr, rotated the same way), its last run's outcome, and the `jq` the
@@ -116,10 +127,13 @@ skipped=locked` and exits 0), then:
    subscription that existed when it happened. An event both polls lead to is queued
    once: the PR's cursor records each timeline item it has seen, and a session's held
    events are keyed by PR and item.
-5. **Deliver** what each session has queued (below), one wake per session however many
+5. **Read each watched session's last turn**, once a `usage_interval` (a minute), and
+   queue a reset wake for each one whose usage limit has reset (*The usage-limit reset
+   wake*). With watches and no subscription, steps 1 to 4 read nothing from GitHub.
+6. **Deliver** what each session has queued (below), one wake per session however many
    events and PRs it covers. Every check retries what is held, so a session that goes
    idle gets its events within about 15 seconds.
-6. **Report** holds older than `hold_bound`.
+7. **Report** holds older than `hold_bound`.
 
 ### The direct poll
 
@@ -432,12 +446,125 @@ whole environment, since it restarts nothing.
   sees the PR's state change on the next check, and the sweep finds it within
   `sweep_interval` should that poll fail.
 
+## The usage-limit reset wake (#367)
+
+A background session that runs into its account's usage limit stops mid-task and stays
+stopped: nothing brings it back when the limit resets, and with a dozen sessions across
+three accounts, working out which were cut off and resuming each by hand is routine work.
+A session that signs up (`usage-watch`, which ticket-workflow's START runs at Step 4) is
+woken once the limit resets, and only if a usage limit is what stopped it.
+
+### The spike
+
+Settled from the transcripts and listings of sessions already cut off, on bot's three
+config roots on 2026-11-28 (Claude Code 2.1.316 to 2.1.332: 157 cut-offs in 75
+sessions), never by spending an allowance to cause one:
+
+1. **How a cut-off looks from outside.** The session gets no turn. Claude Code writes a
+   synthetic assistant entry to its transcript instead, and that entry stays its last
+   turn until something starts another. One, trimmed:
+
+   ```json
+   {"type": "assistant", "isSidechain": false, "timestamp": "2026-11-24T01:44:55.235Z",
+    "message": {"model": "<synthetic>", "usage": {"input_tokens": 0, "output_tokens": 0},
+                "content": [{"type": "text", "text": "You've hit your monthly spend limit · your weekly limit resets 4am (America/Los_Angeles)"}]},
+    "error": "rate_limit", "isApiErrorMessage": true, "apiErrorStatus": 429,
+    "apiError": "usage_limit_reached",
+    "apiErrorParams": {"rate_limit_info": {"status": "rejected", "resetsAt": 1795521600,
+                                           "rateLimitType": "seven_day", "overageStatus": "rejected"}}}
+   ```
+
+   Every one carried a `rateLimitType` and an exact `resetsAt` (epoch seconds):
+   `five_hour` (111 of the 157), `seven_day` (19), or `seven_day_overage_included` (27),
+   the Fable model's own limit, which `"apiError": "model_requires_usage_credits"` ("You're
+   out of usage credits") uses too. **`claude agents --json --all` can't tell such a
+   session apart**: a stopped one reads `"state": "blocked"` with no pid, as one waiting on
+   the owner does. Of the 43 stopped `blocked` rows then listed, 5 ended on a limit, 37 on
+   an ordinary reply and 1 on a user turn. The job's own `state.json` does name it
+   (`detail` is the limit's text, and `needs` often reads `rate limited — wait and retry ·
+   …`), but only as text, and only for a background job. So the notifier reads the
+   transcript. An API 429 with no usage limit behind it (`API Error: Request rejected
+   (429)`) has `"error": "rate_limit"` but no `rate_limit_info`, and isn't a cut-off; a
+   subagent's limit sits on a sidechain, and its parent's own turn carries it.
+
+   A cut-off background session stays live, idle and `blocked`, until something stops it:
+   56 cut-offs were followed by a peer message and 22 by a task notification, both of which
+   reach only a live session, and each started a turn that ran into the limit again (up to
+   8 in a row).
+2. **Whether a session can sign up when it's cut off.** Not by itself: it has no turn to
+   run a command in. A hook could: Claude Code 2.1.332 has a `StopFailure` event ("fires
+   instead of Stop when an API error (rate limit, auth failure, etc.) ended the turn",
+   fire-and-forget), whose input carries `session_id`, `transcript_path`, `error`
+   (`rate_limit`) and `last_assistant_message` (read from the binary, not run). The design
+   doesn't need one: the transcript already records the cut-off and its reset, so the
+   sign-up stays ahead of time, as the issue proposed, and a session that never signed up
+   is never woken.
+3. **How fresh the status line's cache is.** `cache/statusline/latest.json` is written
+   only while some session in that root renders a status line, and in the sprue-works
+   root's last day of history it once went 7.3 hours unwritten. Its `resets_at` stays true
+   while it's stale; its `used_percentage` doesn't. The notifier doesn't read it at all:
+   the cut-off entry names the limit that stopped the session and when that one resets,
+   which settles the issue's *both limits* case too (a session the weekly limit cut off
+   waits for the weekly reset, not the five-hour one).
+4. **What a session woken into a limit does.** It fails the same way, at no cost: each of
+   the 148 `usage_limit_reached` entries in main transcripts records zero tokens. But
+   whatever started that turn is lost. On 2026-11-24 the notifier resumed the #353 session
+   (`4a7e66cd`) at 01:44:45Z with a wake for seven events on PR #354, and ten seconds
+   later the turn it started ran into the account's limit. The wake was logged as
+   delivered, and the session never read it. Its two relays just before had failed with no
+   tool call, which is consistent with the relay's own Haiku call hitting the same limit.
+   Of the 157 cut-offs, 46 waited two hours or more past their reset before a person or
+   another session came along.
+
+### How it works
+
+- **Signing up.** `usage-watch` records the session, its name, its root and its `PATH`
+  under subscribe's rules (*The session's PATH*). `usage-unwatch` drops the watch, and
+  ticket-workflow's `pr-subscription.sh unsubscribe` runs it too. The notifier drops a
+  watch along with its session (no row for `hold_bound`, or a cwd that's gone: *Delivery*),
+  and when the session's transcript stays missing for `hold_bound`.
+- **Reading.** Each check reads each watched session's newest transcript file, at most
+  once a `usage_interval`: its last megabyte, for the last `user` or `assistant` entry not
+  on a sidechain. A cut-off (the entry above, with a numeric `resetsAt`) is recorded with
+  its limit, its reset and its time. Any other turn clears it. A tail with no turn in it
+  changes nothing.
+- **Holding.** While a watched session's limit hasn't reset, delivery holds its PR events
+  (`hold … reason=usage-limit <limit> until <time>`) instead of waking it into the limit,
+  where the wake would be lost.
+- **Waking.** Once `resetsAt` plus `usage_slack` has passed (and never sooner than five
+  minutes after the cut-off itself, in case a reset was already past), a `usage-reset`
+  event joins the session's held events and goes through the usual delivery: a relay to a
+  live, idle session, or a resume of a stopped one, with every hold and fallback below.
+  Each cut-off gets one wake. A terminal session is skipped and logged (`usage-skip`), as
+  it is never subscribed (#312).
+- **The stagger.** Sessions on one account reach their reset together, and waking them
+  all at once can spend the fresh allowance at once and trip the limit again. So at most
+  `usage_batch` (2) reset wakes go out per root per `usage_spacing` (five minutes), oldest
+  cut-off first.
+- **Rehits.** A session whose next turn after a reset wake is another cut-off ran into a
+  limit again (another limit still applied, or a spend cap). It waits for that limit's
+  reset, and after `usage_rehits` (3) such wakes in a row it gets none until a turn of its
+  own goes through. When the limit it ran into is account-wide (`five_hour`,
+  `seven_day`), the root's other reset wakes wait for that reset too, since they would
+  only run into it as well. A model's own limit (`seven_day_overage_included`) holds no
+  one else back.
+- **What it shows.** `status` lists each watch with its cut-off, reset and wake time, the
+  reset wake sent for it and any rehits, and each root held for a rehit; `status --json`
+  adds `usage_watches`, `usage` and `usage_roots`.
+
+Not here: predicting or pacing usage, choosing which sessions deserve the allowance beyond
+the stated order, waking a session that never signed up, cloud sessions, and telling a
+terminal session about a reset (#312).
+
 ## The wake prompt
 
 A fixed template, specified in `skills/pr-notifier/SKILL.md`, which is the contract
 ticket-workflow (#294) codes against. It opens with `pr-notifier wake v1:`, whether a
 resume delivers it as the prompt or a relay delivers it inside a cross-session message.
-`lib/wake.jq` renders it.
+`lib/wake.jq` renders it. A reset wake (#367) opens the same way, with a first line of its
+own when it carries nothing else, and ends with one `usage-reset limit=<…> reset=<…>
+cut=<…>` line; PR events held for the session go in the same wake, under the usual first
+line.
 
 Each event carries details (#353) taken from the reads the filter already makes, so a
 woken session can go straight to what it must answer: who acted and when, a review's
@@ -514,6 +641,12 @@ budget of its own.
 | `owner_text_cap` | `500` | Characters of one item's quoted text (at least 20, at most 100000); a longer one is cut and marked `text=truncated` |
 | `owner_text_budget` | `4000` | Characters of quoted text in one wake (at most 100000); an item that doesn't fit in what is left of it is marked `text=omitted` |
 | `wake_path` | the notifier's own `PATH` | The `PATH` every `claude` call gets, and the one a resume merges behind the session's own |
+| `usage_watch` | `true` | `false` turns the usage-limit reset wake off: no transcript is read, no PR event held for it, and no session woken |
+| `usage_interval` | `60` | Seconds between reads of a watched session's transcript, less five of slack |
+| `usage_slack` | `60` | Seconds after a limit's reset before its session is woken |
+| `usage_batch` | `2` | Reset wakes per root per `usage_spacing` (at least 1) |
+| `usage_spacing` | `300` | Seconds over which `usage_batch` counts |
+| `usage_rehits` | `3` | Reset wakes in a row that may run into a limit again before the session gets none until a turn of its own goes through (at least 1) |
 
 The install sets `wake_path` to the user's full login-shell `PATH`, captured once, and
 the launchd job runs `check` with it as its own `PATH` too.

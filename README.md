@@ -66,7 +66,7 @@ trust prompt, and a committed SessionStart hook installs it in cloud sessions
   query, polls the account's GitHub notifications and
   sweeps each subscribed PR, filters on the PR's timeline (a stranger's comment
   wakes nothing), and delivers a fixed wake prompt of URLs and checked details (quoting
-  the owner's own text is an experimental setting, off by default: #444): in place to a live session, by a one-shot Haiku relay's message, or by resuming a stopped one. A launchd job runs it every 15 seconds; installing that job is a checklist,
+  the owner's own text is an experimental setting, off by default: #444): in place to a live session, by a one-shot Haiku relay's message, or by resuming a stopped one. A session that signs up (`usage-watch`) is also woken once the usage limit that cut it off resets, a few per account at a time. A launchd job runs it every 15 seconds; installing that job is a checklist,
   [its INSTALL.md](plugins/pr-notifier/INSTALL.md), around `scripts/install.sh`. See
   [its README](plugins/pr-notifier/README.md).
 - **ledger** — a per-session record of the decisions the owner made and what
