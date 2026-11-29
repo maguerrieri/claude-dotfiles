@@ -454,6 +454,7 @@ cmd_status() {
 		      + (if $uon != "true" then " off"
 		         elif $u.cut then " cut=\($u.cut.limit) at=\($u.cut.at | todate) reset=\($u.cut.resets_at | todate) wake=\($u.cut | wake_at($slack) | todate)"
 		         else " cut=none" end)
+		      + (if $u.cut and ($u.queued // "") == $u.cut.uuid then " reset-wake=queued" else "" end)
 		      + (if $u.woken then " woken=\($u.woken.at | todate)" else "" end)
 		      + (if ($u.rehits // 0) > 0 then " rehits=\($u.rehits)" else "" end)
 		      + " read=\(if $u.read_at then ($u.read_at | todate) else "never" end)"),
@@ -1106,12 +1107,16 @@ finish_wake() { # finish_wake <session id> <how> [log detail] [event ids, a JSON
 	jq -c --arg s "$sid" --argjson ids "$ids" \
 		'[.pending[$s].events[] | select("\(.pr)|\(.key)" as $i | $ids | index($i))]' "$work_state" >"$run_tmp/landed"
 	log "wake session=$(short "$sid") how=$2 prs=$(jq -r '[.[].pr | strings] | unique | join(",")' "$run_tmp/landed") events=$(jq -r length "$run_tmp/landed")$(jq -r 'if any(.[]; .kind == "usage-reset") then " usage-reset=yes" else "" end' "$run_tmp/landed")${3:+ $3}"
-	# A reset wake that landed counts toward its root's usage_batch for
-	# usage_spacing (usage_queue).
+	# A reset wake that landed is the session's woken mark (the rehit count
+	# reads it), and counts toward its root's usage_batch for usage_spacing
+	# (usage_queue).
 	if jq -e 'any(.[]; .kind == "usage-reset")' "$run_tmp/landed" >/dev/null; then
 		ref=$(session_cfg "$sid")
-		edit "$work_state" --arg k "${ref:-default}" --argjson now "$now" --argjson sp "$usage_spacing" \
-			'.usage_roots[$k] = ((.usage_roots[$k] // {}) | .woken = ([(.woken // [])[] | select(. > $now - $sp)] + [$now]))'
+		edit "$work_state" --arg s "$sid" --arg k "${ref:-default}" --argjson now "$now" --argjson sp "$usage_spacing" \
+			--slurpfile ev "$run_tmp/landed" '
+			([$ev[0][] | select(.kind == "usage-reset") | .key | sub("^usage-reset:"; "")] | last) as $u
+			| (if .usage[$s] then .usage[$s] |= (.woken = {uuid: $u, at: $now} | del(.queued)) else . end)
+			| .usage_roots[$k] = ((.usage_roots[$k] // {}) | .woken = ([(.woken // [])[] | select(. > $now - $sp)] + [$now]))'
 	fi
 	# The final wake for a PR that merged or closed ends its subscription, if
 	# the PR is still merged or closed as last read: one reopened since its
@@ -1671,20 +1676,33 @@ session_cfg() { # session_cfg <session id>: the config dir its subscriptions or 
 	jq -r --arg s "$1" '[(.subscriptions[], (.usage_watches // [])[]) | select(.session_id == $s)] | last | .config_dir // empty' "$work_registry"
 }
 
-usage_hold() { # usage_hold <session id>: why a watched session's PR events wait for its reset wake, or nothing
-	# They wait while its limit hasn't reset, then until its reset wake is
-	# queued (usage_queue, which applies the stagger and a root's rehit
-	# hold), so they go out with it, never ahead of it. A cut-off no reset
-	# wake will follow (a terminal session's, or one past usage_rehits)
-	# holds them only until the reset.
+# Each watched session's record (state.json's usage.<session id>) says, of
+# its current cut-off (cut): whether its reset wake is queued among the
+# session's held events (queued, the cut's uuid; usage_queue sets it) and
+# whether that wake has landed (woken, {uuid, at}; finish_wake sets it, and
+# only a landed wake counts toward usage_rehits). A new cut-off drops a
+# queued wake for the old one; an ordinary turn clears the record.
+
+usage_hold() { # usage_hold <session id>: why a watched session's events wait for its reset wake, or nothing
+	# Until the reset wake for its cut-off lands, its events wait: while the
+	# limit hasn't reset; then while its root is held for a rehit (the wake
+	# would only run into that limit), queued or not; then until the stagger
+	# (usage_queue) queues its wake, which they go out with. A cut-off no
+	# reset wake will follow (a terminal session's, or one past
+	# usage_rehits) holds them only until the reset.
 	[ "$usage_on" = true ] || return 0
 	jq -r --arg s "$1" --argjson now "$now" --argjson slack "$usage_slack" --argjson max "$usage_rehits" \
 		--slurpfile reg "$work_registry" "$usage_defs"'
-		select(any(($reg[0].usage_watches // [])[]; .session_id == $s))
-		| (.usage[$s] // {}) as $u | $u.cut // empty | wake_at($slack) as $w
-		| if $now < $w then "usage-limit \(.limit) until \($w | todate)"
-		  elif ($u.woken.uuid // "") != .uuid and ($u.skipped // "") != .uuid and ($u.rehits // 0) < $max
-		  then "usage-limit \(.limit) reset; its reset wake waits its turn"
+		([($reg[0].usage_watches // [])[] | select(.session_id == $s)] | last) as $w
+		| select($w != null)
+		| (.usage_roots[$w.config_dir // "default"] // {}) as $root
+		| (.usage[$s] // {}) as $u | $u.cut // empty | . as $c | wake_at($slack) as $at
+		| if ($u.woken.uuid // "") == $c.uuid then empty
+		  elif $now < $at then "usage-limit \($c.limit) until \($at | todate)"
+		  elif ($u.skipped // "") == $c.uuid or ($u.rehits // 0) >= $max then empty
+		  elif $now < ($root.hold_until // 0) then
+		    "usage-limit \($c.limit) reset, but its root is held until \($root.hold_until | todate) for \($root.hold_limit // "a limit")"
+		  elif ($u.queued // "") != $c.uuid then "usage-limit \($c.limit) reset; its reset wake waits its turn"
 		  else empty end' "$work_state"
 }
 
@@ -1774,7 +1792,7 @@ usage_note() { # usage_note <session id> <config dir> <what usage_entry printed>
 			| ($u.woken != null and $u.cut != null and $u.woken.uuid == $u.cut.uuid and $e.at >= $u.woken.at) as $rehit
 			| .usage[$s] = ($u + {cut: $e, read_at: $now, rehits: (($u.rehits // 0) + (if $rehit then 1 else 0 end)),
 			                      rehit: $rehit}
-			                | del(.missing_since, .skipped))
+			                | del(.missing_since, .skipped, .queued))
 			| if $rehit and ($e.limit == "five_hour" or $e.limit == "seven_day") then
 				($e | wake_at($slack)) as $w
 				| .usage_roots[$k] = ((.usage_roots[$k] // {})
@@ -1798,7 +1816,7 @@ usage_queue() { # queues a reset wake for each watched session whose limit has r
 	jq -r --slurpfile reg "$work_registry" --argjson now "$now" --argjson slack "$usage_slack" --argjson max "$usage_rehits" "$usage_defs"'
 		. as $st
 		| [($reg[0].usage_watches // [])[] | ($st.usage[.session_id] // {}) as $u
-		   | select($u.cut != null and ($u.woken.uuid // "") != $u.cut.uuid and ($u.skipped // "") != $u.cut.uuid
+		   | select($u.cut != null and ($u.woken.uuid // "") != $u.cut.uuid and ($u.queued // "") != $u.cut.uuid and ($u.skipped // "") != $u.cut.uuid
 		            and ($u.rehits // 0) < $max and $now >= ($u.cut | wake_at($slack)))
 		   | {sid: .session_id, root: (.config_dir // ""), at: $u.cut.at}]
 		| sort_by(.at) | .[] | "\(.sid)\u001f\(.root)"' "$work_state" >"$run_tmp/usage-due"
@@ -1838,7 +1856,7 @@ usage_queue() { # queues a reset wake for each watched session whose limit has r
 			# The usage hold is over, so whatever holds these events next is a
 			# hold of its own: its clock and stale report start now.
 			| .pending[$s] |= (del(.relay_unconfirmed, .stale_reported) | .first_at = $now)
-			| .usage[$s].woken = {uuid: $c.uuid, at: $now}'
+			| .usage[$s].queued = $c.uuid'
 		log "usage-wake session=$(short "$sid") root=$key $(jq -r --arg s "$sid" '.usage[$s].cut | "limit=\(.limit) reset=\(.resets_at | todate) at=\(.at | todate)"' "$work_state")"
 	done <"$run_tmp/usage-due"
 }
@@ -1849,8 +1867,10 @@ usage_pass() { # reads each watched session's last turn, once a usage_interval, 
 		# Off: a reset wake queued before it was turned off goes too, so no
 		# session is woken for a reset alone. PR events held with it stay.
 		if jq -e '[.pending[]?.events[]? | select(.kind == "usage-reset")] | length > 0' "$work_state" >/dev/null; then
+			# The queued marks go too, so turned back on, the queue takes them up again.
 			edit "$work_state" '.pending |= (map_values(.events |= map(select(.kind != "usage-reset")))
-				| with_entries(select((.value.events | length) > 0)))'
+				| with_entries(select((.value.events | length) > 0)))
+				| if .usage then .usage |= map_values(del(.queued)) else . end'
 			log "usage-off dropped=queued-reset-wakes"
 		fi
 		return 0
