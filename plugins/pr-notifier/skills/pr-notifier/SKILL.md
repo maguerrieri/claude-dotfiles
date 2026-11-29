@@ -120,7 +120,8 @@ PR https://github.com/<owner>/<repo>/pull/<n> <open|merged|closed>[ head=<sha>][
   - `text=<…>` comes last (below).
 - **A review's line comments are listed under it**, as `  - line-comment <url> …`
   lines, at most 20 of them (`comments` counts all). Only `updated` of the who-and-when
-  tokens appears there, since they are the review's author's. A line comment whose
+  tokens appears there, since they are the review's author's, and on these lines it
+  comes after the place tokens, not before them. A line comment whose
   review isn't on the PR's timeline (a reply in a thread, say) is an event of its own.
 - **The owner's own text.** An item whose author the vendored `owner-check.sh` accepted
   (exit 0) when the notifier read it, or within `owner_ttl` (an hour) before, since only
@@ -139,10 +140,11 @@ PR https://github.com/<owner>/<repo>/pull/<n> <open|merged|closed>[ head=<sha>][
   them. The text is cleaned first: line breaks made plain, tabs made
   spaces, control characters and invisible ones (format characters, which include the
   bidirectional overrides and tag characters, fillers, and variation selectors) dropped,
-  runs of blank lines made one, and the slash of a word that would read as a slash
-  command (`/finish-ticket`) rendered as `∕` (U+2215), so a quote in a resume prompt,
-  which is the session's own user turn, carries no command name. `owner_text: false` in
-  `config.json` turns it off.
+  runs of blank lines made one, and every slash that starts a word (no letter, digit or
+  slash before it, a letter after it) rendered as `∕` (U+2215), whatever markdown or
+  punctuation surrounds it (`**/finish-ticket**`), so a quote in a resume prompt, which
+  is the session's own user turn, carries no command name. A path keeps its inner
+  slashes and a URL its own. `owner_text: false` in `config.json` turns it off.
 - **Every value is checked** where it enters the prompt. A detail is a word from a closed
   set, a number, a 40-character sha, a UTC timestamp, or a login, path or branch that
   matches a strict pattern (a path's segments plain, none `.`, `..` or starting with

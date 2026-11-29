@@ -113,11 +113,15 @@ load_settings() {
 	[[ $relay_model =~ $model_re ]] || relay_model=haiku
 	case $(lc "$(setting relay true)") in false | 0 | no | off) relay_on=false ;; *) relay_on=true ;; esac
 	# The owner's own comment text in the wake (#353): each item's at most
-	# owner_text_cap characters, and the wake's at most owner_text_budget.
+	# owner_text_cap characters, and the wake's at most owner_text_budget,
+	# each held to 100000 before any arithmetic or test, by its length first,
+	# since a digit string past int64 is an error to [ and wraps in $(( )).
 	case $(lc "$(setting owner_text true)") in false | 0 | no | off) owner_text=false ;; *) owner_text=true ;; esac
 	owner_text_cap=$(number_setting owner_text_cap 500)
+	[ "${#owner_text_cap}" -le 6 ] && [ "$owner_text_cap" -le 100000 ] || owner_text_cap=100000
 	[ "$owner_text_cap" -ge 20 ] || owner_text_cap=20
 	owner_text_budget=$(number_setting owner_text_budget 4000)
+	[ "${#owner_text_budget}" -le 6 ] && [ "$owner_text_budget" -le 100000 ] || owner_text_budget=100000
 	case $(lc "$(setting drop_comment true)") in false | 0 | no | off) drop_comment=false ;; *) drop_comment=true ;; esac
 	case $(lc "$(setting pr_poll true)") in false | 0 | no | off) pr_poll_on=false ;; *) pr_poll_on=true ;; esac
 	pr_poll_interval=$(number_setting pr_poll_interval 15)
