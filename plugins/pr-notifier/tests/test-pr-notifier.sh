@@ -2199,6 +2199,52 @@ turn "$SID2" $((UWAKE + 410))
 nt $((UWAKE + 470)) check
 record 3 'a newer one does' "$(wakes)"
 
+# unsubscribe --with-usage-watch drops the watch under the same lock; a
+# plain unsubscribe keeps it.
+reset
+CLAUDE_CODE_SESSION_ID=$SID nt "$T0" usage-watch >/dev/null
+nt "$T0" unsubscribe o/r#7 --session "$SID" >/dev/null
+record aaaaaaaa 'a plain unsubscribe keeps the usage watch' "$(watches)"
+CLAUDE_CODE_SESSION_ID=$SID nt "$T0" subscribe o/r#7 >/dev/null
+out=$(nt "$T0" unsubscribe o/r#7 --session "$SID" --with-usage-watch)
+record "|pr-notifier: unsubscribed aaaaaaaa from o/r#7, and stopped watching it for a usage-limit reset" \
+	'--with-usage-watch drops both, and says so' "$(subs)$(watches)|$out"
+
+# A PR's final wake that ends a session's last subscription ends its usage watch too.
+reset
+CLAUDE_CODE_SESSION_ID=$SID nt "$T0" usage-watch >/dev/null
+pr 7 merged "$T1"
+nt "$T" check
+record '1|' 'after the merge wake, neither the subscription nor the watch is left' "$(wakes)|$(subs)$(watches)"
+record yes 'and the log says why' "$(logged 'usage-unwatch session=aaaaaaaa reason=pr-final-wake')"
+
+# A queued reset wake that never lands counts against the batch for hold_bound at most.
+ureset
+CLAUDE_CODE_SESSION_ID=$SID2 nt "$T0" usage-watch --name x >/dev/null
+agents "$(agent busy)" "$(agent stopped "$SID2")"
+settings '{"usage_batch":1}'
+cutoff "$SID" "$CUT" "$RESET"
+cutoff "$SID2" $((T0 + 200)) "$RESET"
+nt "$UWAKE" check
+nt $((UWAKE + 900)) check
+record '' 'a busy session queued first holds the batch' "$(resumed)"
+nt $((UWAKE + 1860)) check
+record bbbbbbbb 'until hold_bound, then the next goes' "$(resumed)"
+
+# After the reset, a hold is an ordinary one: its clock starts when the wait
+# for the reset ends, and it can go stale.
+reset
+CLAUDE_CODE_SESSION_ID=$SID nt "$T0" usage-watch >/dev/null
+agents "$(agent busy)"
+cutoff "$SID" "$CUT" "$RESET"
+timeline 7 "$(comment 7 101 mari User "$T1")"
+nt "$T" check
+turn "$SID" $((UWAKE + 5))
+nt $((UWAKE + 70)) check
+record no 'busy after the usage hold, not stale at once for the hours it waited' "$(logged 'stale session=aaaaaaaa')"
+nt $((UWAKE + 70 + 1800)) check
+record yes 'but stale once busy for hold_bound' "$(logged 'stale session=aaaaaaaa')"
+
 # usage_watch: false also drops a reset wake already queued, and keeps the PR events held with it.
 reset
 CLAUDE_CODE_SESSION_ID=$SID nt "$T0" usage-watch >/dev/null

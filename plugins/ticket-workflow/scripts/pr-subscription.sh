@@ -31,8 +31,7 @@
 #      a session that isn't a background one
 #   1  the notifier ran and failed, this session has no id, or subscribe or
 #      usage-watch couldn't tell whether it runs in the background; the line
-#      says why. An unsubscribe that dropped the subscription but not the
-#      usage watch exits 1 too, and its line says which
+#      says why
 #   2  usage error
 #
 # Only a background session subscribes or signs up. The notifier resumes a
@@ -44,8 +43,9 @@
 # and its name, passed on so the notifier needn't list the sessions again.
 #
 # The notifier waits up to five minutes for its lock while a poll holds it, so
-# a caller's timeout should allow that (twice, for unsubscribe, which runs it
-# twice). It is called only at its stable path, $HOME/.local/bin/pr-notifier
+# a caller's timeout should allow that. It is called once (twice only for an
+# unsubscribe on a notifier older than 0.7.0, which answers the first call at
+# once). It is called only at its stable path, $HOME/.local/bin/pr-notifier
 # (the pr-notifier plugin's skill), never in a plugin cache, whose directory
 # carries a version. PR_SUBSCRIPTION_CLI replaces that path for tests, and
 # PR_SUBSCRIPTION_CLAUDE the claude binary, as owner-check.sh's OWNER_CHECK_GH
@@ -170,32 +170,24 @@ notifier() { # notifier <args...>: runs it, leaving its exit code in rc and its 
 	out=${out% }
 }
 
+# unsubscribe drops the same session's usage watch under the same lock, in
+# one call. A usage error (exit 2) means a notifier older than 0.7.0, which
+# has no usage watches: a plain unsubscribe does it all there, and a usage
+# command has nothing to do.
+[ "$cmd" != unsubscribe ] || args+=(--with-usage-watch)
 notifier "${args[@]}" ${session[@]+"${session[@]}"}
-if [ "$cmd" = usage-watch ] && [ "$rc" -eq 2 ]; then
-	# A usage error from a notifier that has no usage-watch: an install older
-	# than pr-notifier 0.7.0.
-	say "this pr-notifier has no usage-watch (an install older than 0.7.0), so $what wasn't $done"
-	exit 0
+if [ "$rc" -eq 2 ]; then
+	case $cmd in
+	usage-*)
+		say "this pr-notifier has no usage watch (an install older than 0.7.0), so $what wasn't $done"
+		exit 0
+		;;
+	unsubscribe) notifier unsubscribe "$ref" ${session[@]+"${session[@]}"} ;;
+	esac
 fi
 if [ "$rc" -ne 0 ]; then
 	say "pr-notifier $cmd${pr:+ $ref} failed (exit $rc): ${out:-no output}"
 	exit 1
 fi
-line=${out:-pr-notifier $cmd${pr:+ $ref}: done}
-if [ "$cmd" = unsubscribe ]; then
-	# The same session's usage watch goes too. A notifier too old to know it
-	# (exit 2) has none to drop.
-	first=$line
-	notifier usage-unwatch ${session[@]+"${session[@]}"}
-	if [ "$rc" -eq 0 ]; then
-		line="$first; ${out:-its usage watch dropped}"
-	elif [ "$rc" -ne 2 ]; then
-		# The subscription is gone, so the line says so first. Exit 1 all the
-		# same: a watch left behind can wake a replaced session beside its
-		# successor once a usage limit resets, and the caller only reports it.
-		say "$first; but its usage watch wasn't dropped: pr-notifier usage-unwatch failed (exit $rc): ${out:-no output}"
-		exit 1
-	fi
-fi
-say "$line"
+say "${out:-pr-notifier $cmd${pr:+ $ref}: done}"
 exit 0

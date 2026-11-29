@@ -128,13 +128,13 @@ bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/pr-subscription.sh" unsubscribe <
 
 Where a FINISH leaves the cleanup to the child (a stacked child's PR landed from the owner's session: the FINISH intro; EPIC Step 7 landing a local child's layer: `phases/epic.md`), it unsubscribes nobody, so the child keeps its subscription and its merge wake runs that cleanup. A cloud session never subscribed.
 
-**`unsubscribe` drops the same session's usage watch too** (*Usage-limit reset wake*), since a session done with its PR is done with its issue's work. A session with no PR has only the watch, which `usage-unwatch` drops:
+**`unsubscribe` drops the same session's usage watch too** (*Usage-limit reset wake*), in the same notifier call, since a session done with its PR is done with its issue's work. A session with no PR has only the watch, which `usage-unwatch` drops:
 
 ```bash
 bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/pr-subscription.sh" usage-unwatch
 bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/pr-subscription.sh" usage-unwatch --session <session id>
 ```
 
-The `--session` form is a spawner's, before a fresh launch over a stopped session whose resume failed, PR or not (SPAWN Step 3, EPIC Step 5): a reset wake would otherwise bring the old session back beside the new one. The notifier also drops a watch whose session it drops (cwd gone, no row), and one whose transcript stays missing for its 30-minute bound.
+The `--session` form is a spawner's, before a fresh launch over a stopped session whose resume failed, PR or not (SPAWN Step 3, EPIC Step 5): a reset wake would otherwise bring the old session back beside the new one. The notifier also drops a watch whose session it drops (cwd gone, no row), one whose last subscription a PR's final wake ends, and one whose transcript stays missing for its 30-minute bound.
 
 A merged or closed PR also ends its subscriptions by itself after the final wake, and the notifier drops a stopped session whose cwd is gone, so a missed unsubscribe usually costs at most one refused wake. A session whose row is gone (deleted from agent view, say) is held for the notifier's 30-minute bound, since a row can come back, then unsubscribed too, with a comment on its PR from the sessions' own login saying so. That comment wakes no one, and asks nothing of a session that reads it. The other exception is a replaced session whose row and worktree live on, which only its spawner's unsubscribe drops.
