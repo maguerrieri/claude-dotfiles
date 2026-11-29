@@ -119,13 +119,13 @@ bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/gh-rest-list.sh" 'repos/{owner}/{
 
 **`DEPENDENCY_PR`**
 ```bash
-bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/gh-rest-list.sh" 'repos/{owner}/{repo}/pulls' -f state=open | jq -c '.[] | select((.body // "") | test("(?i)(closes|fixes|resolves):?\\s+#<n>\\b")) | {number, headRefName: .head.ref, author: .user.login}'
+bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/gh-rest-list.sh" 'repos/{owner}/{repo}/pulls' -f state=open | jq -c '.[] | select((.body // "") | test("(?i)(closes|fixes|resolves):?\\s+#<n>\\b")) | {number, headRefName: .head.ref, author: .user.login, isCrossRepository: ((.head.repo.full_name // "") != .base.repo.full_name)}'
 ```
 The Jira adapter's `DEPENDENCY_PR` matches the ticket key in the title or body instead:
 ```bash
-bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/gh-rest-list.sh" 'repos/{owner}/{repo}/pulls' -f state=open | jq -c '.[] | select((((.title // "") + "\n" + (.body // "")) | test("(^|[^A-Z0-9])<ID>([^A-Z0-9]|$)"; "i"))) | {number, headRefName: .head.ref, author: .user.login}'
+bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/gh-rest-list.sh" 'repos/{owner}/{repo}/pulls' -f state=open | jq -c '.[] | select((((.title // "") + "\n" + (.body // "")) | test("(^|[^A-Z0-9])<ID>([^A-Z0-9]|$)"; "i"))) | {number, headRefName: .head.ref, author: .user.login, isCrossRepository: ((.head.repo.full_name // "") != .base.repo.full_name)}'
 ```
-Both print each match's author, which START Step 2 checks, as the adapters' do.
+Both print each match's author and whether its head is a fork's (a deleted fork counts as one), which START Step 2 checks, as the adapters' do.
 
 **`COORD`**
 ```bash
