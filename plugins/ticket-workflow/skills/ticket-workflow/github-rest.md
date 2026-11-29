@@ -220,6 +220,7 @@ command), and a deny or ask rule binds it anyway, as the next paragraph says.
 ```bash
 gh api -X PUT 'repos/{owner}/{repo}/pulls/<pr>/merge' -f merge_method=rebase
 ```
+A PR in a registered stack refuses this call, as it does `gh pr merge`, and takes FINISH Step 2's async merge instead, `PUT …/pulls/<pr>/merge-async`, a REST call of its own. It hasn't been tried through the cloud proxy, so a refusal there is a blocked merge.
 
 **Merge permission rules.** A deny or ask rule written for `gh pr merge` is the project saying
 merges are the human's. Treat it as covering this command too: when the project's settings have
