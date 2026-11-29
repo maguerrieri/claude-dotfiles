@@ -81,8 +81,10 @@ naming the limit and its exact reset), it holds the session's PR events instead 
 it into the limit, and once that limit has reset it wakes the session once, a few
 sessions per account at a time, oldest cut-off first. A session whose last turn is an
 ordinary one is never woken for this, and neither is a terminal session. `usage-unwatch`
-(or `--session <id>` for another session) drops the watch; a spawner replacing a stopped
-session drops the old one's, so it isn't woken beside the new one. The plugin's README has
+(or `--session <id>` for another session) drops the watch, and `unsubscribe <ref>
+--with-usage-watch` drops it with the subscription, under one lock; a PR's final wake
+drops it with the session's last subscription. A spawner replacing a stopped session
+drops the old one's, so it isn't woken beside the new one. The plugin's README has
 the spike behind it and the rules.
 
 ## The wake prompt

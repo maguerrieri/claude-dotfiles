@@ -7,7 +7,7 @@
 # contract sessions rely on (the stable path and the wake prompt).
 #
 #   pr-notifier subscribe <owner>/<repo>#<n> [--session <id>] [--name <name>]
-#   pr-notifier unsubscribe <owner>/<repo>#<n> [--session <id>]
+#   pr-notifier unsubscribe <owner>/<repo>#<n> [--session <id>] [--with-usage-watch]
 #   pr-notifier usage-watch [--session <id>] [--name <name>]
 #   pr-notifier usage-unwatch [--session <id>]
 #   pr-notifier status [--json]
@@ -53,7 +53,7 @@ case $now in '' | *[!0-9]*) echo "pr-notifier: PR_NOTIFIER_NOW must be epoch sec
 usage() {
 	cat >&2 <<'USAGE_EOF'
 usage: pr-notifier subscribe <owner>/<repo>#<n> [--session <id>] [--name <name>]
-       pr-notifier unsubscribe <owner>/<repo>#<n> [--session <id>]
+       pr-notifier unsubscribe <owner>/<repo>#<n> [--session <id>] [--with-usage-watch]
        pr-notifier usage-watch [--session <id>] [--name <name>]
        pr-notifier usage-unwatch [--session <id>]
        pr-notifier status [--json]
@@ -166,6 +166,9 @@ load_settings() {
 # at once, and then again at each new cut. The one rule, for status, the
 # hold on its PR events and the reset wake alike.
 usage_defs='def wake_at($slack): ([.resets_at, (.at + 300)] | max) + $slack; '
+# The hold reason of a session waiting for its limit to reset (usage_hold),
+# the one hold that is never reported stale.
+usage_wait_re='^usage-limit [a-z0-9_]+ until '
 
 # --- files and the lock ---------------------------------------------------
 
@@ -325,10 +328,14 @@ cmd_subscribe() {
 }
 
 cmd_unsubscribe() {
-	local ref= sid=${CLAUDE_CODE_SESSION_ID:-}
+	local ref= sid=${CLAUDE_CODE_SESSION_ID:-} watch= had=
 	while [ $# -gt 0 ]; do
 		case $1 in
 		--session) [ $# -ge 2 ] || usage; sid=$2; shift 2 ;;
+		# The session's usage watch goes too, under the same lock: a session
+		# done with its PR is done with its issue's work (ticket-workflow's
+		# pr-subscription.sh passes it).
+		--with-usage-watch) watch=1; shift ;;
 		-*) usage ;;
 		*) [ -z "$ref" ] || usage; ref=$1; shift ;;
 		esac
@@ -341,8 +348,12 @@ cmd_unsubscribe() {
 	lock 300 || die "another pr-notifier command has held $lock_dir for five minutes; try again"
 	load_files
 	unsubscribe "$ref" "$sid" requested
+	if [ -n "$watch" ] && jq -e --arg s "$sid" 'any((.usage_watches // [])[]; .session_id == $s)' "$work_registry" >/dev/null; then
+		usage_unwatch "$sid" requested
+		had=1
+	fi
 	save_files
-	echo "pr-notifier: unsubscribed $(short "$sid") from $ref"
+	echo "pr-notifier: unsubscribed $(short "$sid") from $ref${had:+, and stopped watching it for a usage-limit reset}"
 }
 
 session_arg() { # session_arg <id>: the lowercased full session id, or dies
@@ -444,7 +455,7 @@ cmd_status() {
 		return
 	fi
 	jq -nr --argjson reg "$reg" --argjson st "$st" --argjson now "$now" --argjson bound "$hold_bound" --arg on "$pr_poll_on" \
-		--arg uon "$usage_on" --argjson slack "$usage_slack" "$usage_defs"'
+		--arg uon "$usage_on" --argjson slack "$usage_slack" --arg pre "$usage_wait_re" "$usage_defs"'
 		def ago($t): "\((($now - $t) / 60) | floor)m";
 		($st.pending // {}) as $p
 		| "pr-notifier: \($reg.subscriptions | length) subscription(s), \($p | length) session(s) with held events",
@@ -460,7 +471,7 @@ cmd_status() {
 		      + " read=\(if $u.read_at then ($u.read_at | todate) else "never" end)"),
 		  (($st.usage_roots // {}) | to_entries[] | select((.value.hold_until // 0) > $now)
 		    | "usage-root \(.key) held until=\(.value.hold_until | todate) limit=\(.value.hold_limit // "unknown")"),
-		  ($p | to_entries[] | "held session=\(.key[0:8]) events=\(.value.events | length) for=\(ago(.value.first_at)) last=\(.value.last_hold // "none")\(if $now - .value.first_at >= $bound and ((.value.last_hold // "") | startswith("usage-limit ") | not) then " STALE" else "" end)"),
+		  ($p | to_entries[] | "held session=\(.key[0:8]) events=\(.value.events | length) for=\(ago(.value.first_at)) last=\(.value.last_hold // "none")\(if $now - .value.first_at >= $bound and ((.value.last_hold // "") | test($pre) | not) then " STALE" else "" end)"),
 		  (($st.feed // {}) | "feed last=\(.last_poll_iso // "never") status=\(.last_status // "none")"),
 		  (($st.pr_poll // {}) | if $on != "true" then "pr-poll off"
 		    else "pr-poll last=\(.last_iso // "never") status=\(.last_status // "none") mode=\(.mode // "normal") prs=\(.prs // 0) unread=\(.unread // 0) cost=\(.cost // "?") remaining=\(.remaining // "?")/\(.limit // "?") next=\(if (.next_at // 0) > 0 then (.next_at | todate) else "now" end)" end)'
@@ -1031,7 +1042,12 @@ hold() { # hold <session id> <reason>: logged when the reason changes, and every
 		'.pending[$s] | .last_hold == $r and $now - (.hold_logged_at // 0) < 300' "$work_state" >/dev/null; then
 		return 0
 	fi
-	edit "$work_state" --arg s "$1" --arg r "$2" --argjson now "$now" '.pending[$s] += {last_hold: $r, hold_logged_at: $now}'
+	# A hold that waits for a usage limit to reset isn't stuck, so it is never
+	# reported stale, and when it gives way to any other hold, that one is a
+	# hold of its own: its clock and stale report start now.
+	edit "$work_state" --arg s "$1" --arg r "$2" --argjson now "$now" --arg pre "$usage_wait_re" '.pending[$s] |=
+		((if ((.last_hold // "") | test($pre)) and ($r | test($pre) | not) then .first_at = $now | del(.stale_reported) else . end)
+		 + {last_hold: $r, hold_logged_at: $now})'
 	log "hold session=$(short "$1") reason=$2"
 }
 
@@ -1138,6 +1154,13 @@ finish_wake() { # finish_wake <session id> <how> [log detail] [event ids, a JSON
 	while IFS= read -r ref; do
 		[ -z "$ref" ] || unsubscribe "$ref" "$sid" "pr-final-wake"
 	done <"$run_tmp/final"
+	# A session whose last subscription that ended was done with its issue's
+	# work, so its usage watch goes with it, as its own unsubscribe would
+	# drop it, and nothing reads its transcript for good.
+	if [ -s "$run_tmp/final" ] &&
+		! jq -e --arg s "$sid" 'any(.subscriptions[]; .session_id == $s)' "$work_registry" >/dev/null; then
+		usage_unwatch "$sid" pr-final-wake
+	fi
 }
 
 back_off() { # back_off <session id> <failures field> <next-try field>: counts a failure; the next try is 5, 10, 20, 40, then 60 minutes on
@@ -1409,7 +1432,17 @@ find_transcripts() { # find_transcripts <config dir> <session id>: sets found_tr
 }
 
 deliver() { # deliver <session id>: the spike's state table, first match wins
-	local sid=$1 cfg row id cwd pid status st kind next tries outstanding why ids late evs inflight updated tempo worker at files=()
+	local sid=$1 cfg row id cwd pid status st kind next tries outstanding why ids late evs inflight updated tempo worker at files=() uhold
+	# A watched session a usage limit cut off, whose reset wake hasn't
+	# landed: a wake now starts a turn the limit rejects, which costs nothing
+	# but loses the wake (the #367 spike). So its events wait, and go with
+	# its reset wake (usage_pass). First, so the hold's reason stands even in
+	# a check that has spent its delivery budget.
+	uhold=$(usage_hold "$sid")
+	if [ -n "$uhold" ]; then
+		hold "$sid" "$uhold"
+		return
+	fi
 	! over_budget "$sid" || return
 	cfg=$(session_cfg "$sid")
 	# Relays sent but not yet taken (relay_msgs, the last five) may have been
@@ -1429,16 +1462,6 @@ deliver() { # deliver <session id>: the spike's state table, first match wins
 			[ "$evs" = "[]" ] || finish_wake "$sid" relay-late "msg=$late" "$evs"
 			jq -e --arg s "$sid" '.pending[$s] != null' "$work_state" >/dev/null || return
 		done <<<"$ids"
-	fi
-	# A watched session a usage limit cut off, whose limit hasn't reset: a
-	# wake now starts a turn the limit rejects, which costs nothing but loses
-	# the wake (the #367 spike). So its events wait, and go with its reset
-	# wake (usage_pass).
-	local uhold
-	uhold=$(usage_hold "$sid")
-	if [ -n "$uhold" ]; then
-		hold "$sid" "$uhold"
-		return
 	fi
 	row=$(session_row "$cfg" "$sid") || {
 		hold "$sid" listing-failed
@@ -1774,8 +1797,8 @@ usage_note() { # usage_note <session id> <config dir> <what usage_entry printed>
 		# same pass, doesn't lift the hold.
 		since=${e#clear }
 		case $since in '' | *[!0-9]*) since=$now ;; esac
-		read -r was new <<<"$(jq -r --arg s "$sid" '.usage[$s] // {} | "\(.cut.limit // "") \(if .woken then "woken" else "" end)"' "$work_state")"
-		[ -z "$was" ] || log "usage-recovered session=$(short "$sid") limit=$was${new:+ after-wake=yes}"
+		read -r was new <<<"$(jq -r --arg s "$sid" '.usage[$s] // {} | "\(.cut.limit // "-") \(if .woken then "woken" else "-" end)"' "$work_state")"
+		[ "$was" = - ] || log "usage-recovered session=$(short "$sid") limit=$was$([ "$new" != woken ] || echo ' after-wake=yes')"
 		edit "$work_state" --arg s "$sid" --arg k "$key" --argjson now "$now" --argjson at "$since" '
 			.usage[$s] = {read_at: $now}
 			| if .usage_roots[$k].hold_until and $at > (.usage_roots[$k].hold_at // 0)
@@ -1839,13 +1862,16 @@ usage_queue() { # queues a reset wake for each watched session whose limit has r
 		# The root's reset wakes in this window: those that landed within
 		# usage_spacing (finish_wake records them) and those queued but not
 		# yet delivered (a busy session's, a refused resume's), so wakes that
-		# wait can't pile up and go out together.
+		# wait can't pile up and go out together. A queued one counts for
+		# hold_bound at most, so one that never lands (a resume refused for
+		# good) can't starve the root's other sessions.
 		read -r held_until count <<<"$(jq -r --arg k "$key" --argjson now "$now" --argjson sp "$usage_spacing" \
-			--slurpfile reg "$work_registry" '. as $st
+			--argjson bound "$hold_bound" --slurpfile reg "$work_registry" '. as $st
 			| [($reg[0].usage_watches // [])[] | select((.config_dir // "default") == $k) | .session_id] as $mine
 			| ($st.usage_roots[$k] // {}) as $r
 			| "\($r.hold_until // 0 | floor) \(([($r.woken // [])[] | select(. > $now - $sp)] | length)
-			    + ([$mine[] | select(any(($st.pending[.].events // [])[]; .kind == "usage-reset"))] | length))"' "$work_state")"
+			    + ([$mine[] | select(any(($st.pending[.].events // [])[]; .kind == "usage-reset"
+			         and ((.at // "") | try fromdateiso8601 catch 0) > $now - $bound))] | length))"' "$work_state")"
 		# The root's limit came back for a session woken earlier (usage_note),
 		# or this window's wakes are spent: the rest wait, in the same order.
 		[ "$now" -ge "$held_until" ] || continue
@@ -1902,11 +1928,12 @@ usage_pass() { # reads each watched session's last turn, once a usage_interval, 
 
 report_stale() {
 	local line
-	# A usage-limit hold isn't stuck: it ends at the reset, hours or days
-	# out, and its clock starts over when the reset wake is queued.
-	jq -r --argjson now "$now" --argjson bound "$hold_bound" '
+	# A hold waiting for a usage limit to reset isn't stuck: it ends at the
+	# reset, hours or days out, and the hold after it starts its own clock
+	# (hold). Every hold after the reset can go stale like any other.
+	jq -r --argjson now "$now" --argjson bound "$hold_bound" --arg pre "$usage_wait_re" '
 		.pending | to_entries[] | select(($now - .value.first_at) >= $bound and (.value.stale_reported | not))
-		| select((.value.last_hold // "") | startswith("usage-limit ") | not)
+		| select((.value.last_hold // "") | test($pre) | not)
 		| "\(.key) \((($now - .value.first_at) / 60) | floor) \(.value.last_hold // "none" | gsub(" "; "_"))"' \
 		"$work_state" >"$run_tmp/stale"
 	while read -r sid mins why; do

@@ -519,10 +519,12 @@ sessions), never by spending an allowance to cause one:
 ### How it works
 
 - **Signing up.** `usage-watch` records the session, its name, its root and its `PATH`
-  under subscribe's rules (*The session's PATH*). `usage-unwatch` drops the watch, and
-  ticket-workflow's `pr-subscription.sh unsubscribe` runs it too. The notifier drops a
-  watch along with its session (no row for `hold_bound`, or a cwd that's gone: *Delivery*),
-  and when the session's transcript stays missing for `hold_bound`.
+  under subscribe's rules (*The session's PATH*). `usage-unwatch` drops the watch, and so
+  does `unsubscribe --with-usage-watch`, under the same lock, which ticket-workflow's
+  `pr-subscription.sh unsubscribe` passes. The notifier drops a watch along with its
+  session (no row for `hold_bound`, or a cwd that's gone: *Delivery*), with its last
+  subscription when a PR's final wake ends that, and when the session's transcript stays
+  missing for `hold_bound`.
 - **Reading.** Each check reads each watched session's newest transcript file, at most
   once a `usage_interval`: its last megabyte, for the last `user` or `assistant` entry not
   on a sidechain. A cut-off (the entry above, with a numeric `resetsAt`) is recorded with
@@ -535,10 +537,10 @@ sessions), never by spending an allowance to cause one:
   where the wake would be lost, and after the reset until its reset wake lands: while its
   root is held for a rehit (below), queued or not, and until the stagger queues it
   (`usage-limit <limit> reset; its reset wake waits its turn`), so they go out with it.
-  A usage hold is never reported stale, however long the limit lasts,
-  and its clock starts over when the reset wake is queued. A cut-off no reset wake will
-  follow (a terminal session's, or one past `usage_rehits`) holds them only until the
-  reset.
+  The wait for the reset is never reported stale, however long the limit lasts; the hold
+  after it is an ordinary one, whose clock starts when the wait ends, and can go stale
+  after `hold_bound`. A cut-off no reset wake will follow (a terminal session's, or one
+  past `usage_rehits`) holds them only until the reset.
 - **Waking.** Once `resetsAt` plus `usage_slack` has passed (and never sooner than five
   minutes after the cut-off itself, in case a reset was already past), a `usage-reset`
   event joins the session's held events and goes through the usual delivery: a relay to a
@@ -550,7 +552,8 @@ sessions), never by spending an allowance to cause one:
   `usage_batch` (2) reset wakes go out per root per `usage_spacing` (five minutes), oldest
   cut-off first. The batch counts the wakes that landed in the window and those queued but
   still waiting to be delivered (a busy session's, a refused resume's), so wakes that
-  waited can't all go out together.
+  waited can't all go out together. A queued one counts for `hold_bound` at most, so one
+  that never lands can't starve the root's other sessions.
 - **Rehits.** A session whose next turn after a reset wake landed is another cut-off ran
   into a limit again (another limit still applied, or a spend cap). It waits for that
   limit's reset, and after `usage_rehits` (3) such wakes in a row it gets none until a turn
