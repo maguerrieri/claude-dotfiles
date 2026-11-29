@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Tests for scripts/pr-subscription.sh, which subscribes a session's PR to the
-# pr-notifier (START Step 9) and unsubscribes it (FINISH Step 3), and signs the
-# session up for the usage-limit reset wake (START Step 4, #367), through the
-# notifier's stable path. The notifier is replaced by a stub:
+# pr-notifier (START Step 9) and unsubscribes it (FINISH Step 3), dropping the
+# session's usage watch with it (#367), through the notifier's stable path. The
+# notifier is replaced by a stub:
 #   STUB_OUT     what the stub prints
 #   STUB_RC      the exit code it gives
 #   STUB_OLD     play a notifier older than 0.7.0: a usage error (exit 2) for
-#                the usage commands and for unsubscribe --with-usage-watch
+#                usage-unwatch and for unsubscribe --with-usage-watch
 # Every call is logged as "<args> sid=<CLAUDE_CODE_SESSION_ID>" to $STUB_ARGS.
 # claude is replaced by one that serves `agents --json --all`:
 #   STUB_KIND    this session's row's kind (default background; none: no row
@@ -187,36 +187,25 @@ record "pr-subscription: pr-notifier subscribe o/r#1 failed (exit 1): pr-notifie
 run CLAUDE_CODE_SESSION_ID=$sid -- unsubscribe https://github.com/o/r/pull/9
 record "0 unsubscribe o/r#9 --with-usage-watch sid=$sid" "unsubscribe this session" "$rc $calls"
 
-# --- usage-watch / usage-unwatch (#367) -------------------------------------
+# --- usage-unwatch (#367) ----------------------------------------------------
 
-run CLAUDE_CODE_SESSION_ID=$sid STUB_NAME='r #7: x' STUB_OUT="pr-notifier: watching 0b2c4d6e for a usage-limit reset" -- usage-watch
-record "0 usage-watch --name r #7: x sid=$sid" "usage-watch signs this background session up, with its name" "$rc $calls"
-record "pr-subscription: pr-notifier: watching 0b2c4d6e for a usage-limit reset" "usage-watch relays the notifier's line" "$out"
-run CLAUDE_CODE_SESSION_ID=$sid STUB_KIND=interactive -- usage-watch
-record "0 0" "a terminal session isn't signed up" "$rc $(lines "$calls")"
-record "pr-subscription: this session's kind is interactive, not background, so this session wasn't signed up for the usage-limit reset wake: the notifier would resume it in the background once it's closed (#312)" \
-	"and the line says why" "$out"
-run CLAUDE_CODE_SESSION_ID=$sid STUB_AGENTS_RC=1 -- usage-watch
-record "1 0" "a listing that fails signs nothing up, and fails" "$rc $(lines "$calls")"
-record "pr-subscription: claude agents --json --all failed, so this session's kind can't be read and this session wasn't signed up for the usage-limit reset wake (only a background session signs up)" \
-	"and the line says why" "$out"
-run CLAUDE_CODE_SESSION_ID=$sid STUB_OLD=1 -- usage-watch
-record "0 pr-subscription: this pr-notifier has no usage watch (an install older than 0.7.0), so this session wasn't signed up for the usage-limit reset wake" \
-	"a notifier too old for usage-watch is no failure" "$rc $out"
-run CLAUDE_CODE_SESSION_ID=$sid STUB_OLD=1 -- usage-unwatch
-record "0 pr-subscription: this pr-notifier has no usage watch (an install older than 0.7.0), so the usage watch wasn't dropped" \
-	"nor for usage-unwatch, which has nothing to drop" "$rc $out"
-run CLAUDE_CODE_SESSION_ID=$sid STUB_RC=1 STUB_OUT=boom -- usage-watch
-record "1 pr-subscription: pr-notifier usage-watch failed (exit 1): boom" "a failed usage-watch says so" "$rc $out"
-run CLAUDE_CODE_SESSION_ID=$sid CLAUDE_CODE_REMOTE=true -- usage-watch
-record "0 0" "a cloud session skips usage-watch" "$rc $(lines "$calls")"
-run -- usage-watch
-record "1 0" "usage-watch with no session id fails" "$rc $(lines "$calls")"
-run CLAUDE_CODE_SESSION_ID=$sid -- usage-unwatch
+# The pr-notifier plugin's StopFailure hook signs a session up, so the
+# script has no usage-watch; it only drops a watch.
+run CLAUDE_CODE_SESSION_ID=$sid -- usage-watch
+record "2 0" "there is no usage-watch to run" "$rc $(lines "$calls")"
+run CLAUDE_CODE_SESSION_ID=$sid STUB_OUT="pr-notifier: stopped watching 0b2c4d6e for a usage-limit reset" -- usage-unwatch
 record "0 usage-unwatch sid=$sid" "usage-unwatch drops this session's watch, whatever its kind" "$rc $calls"
+record "pr-subscription: pr-notifier: stopped watching 0b2c4d6e for a usage-limit reset" "and relays the notifier's line" "$out"
 run -- usage-unwatch --session $other_sid
 record "0 usage-unwatch --session $other_sid sid=" "usage-unwatch --session drops another session's" "$rc $calls"
-for bad in "usage-watch o/r#1" "usage-watch --session $other_sid" "usage-unwatch o/r#1" "usage-unwatch --session abc"; do
+run CLAUDE_CODE_SESSION_ID=$sid STUB_OLD=1 -- usage-unwatch
+record "0 pr-subscription: this pr-notifier has no usage watch (an install older than 0.7.0), so the usage watch wasn't dropped" \
+	"a notifier too old for usage watches has nothing to drop, which is no failure" "$rc $out"
+run CLAUDE_CODE_SESSION_ID=$sid STUB_RC=1 STUB_OUT=boom -- usage-unwatch
+record "1 pr-subscription: pr-notifier usage-unwatch failed (exit 1): boom" "a failed usage-unwatch says so" "$rc $out"
+run CLAUDE_CODE_SESSION_ID=$sid CLAUDE_CODE_REMOTE=true -- usage-unwatch
+record "0 0" "a cloud session skips it" "$rc $(lines "$calls")"
+for bad in "usage-unwatch o/r#1" "usage-unwatch --session abc"; do
 	run CLAUDE_CODE_SESSION_ID=$sid -- $bad
 	record "2 0" "usage error: $bad" "$rc $(lines "$calls")"
 done
@@ -229,7 +218,7 @@ record "1 1" "a failed unsubscribe fails once, with no fallback" "$rc $(lines "$
 
 # --- every run prints exactly one line ------------------------------------
 
-for args in "subscribe o/r#1" "unsubscribe o/r#1" "usage-watch" "usage-unwatch"; do
+for args in "subscribe o/r#1" "unsubscribe o/r#1" "usage-unwatch"; do
 	run CLAUDE_CODE_SESSION_ID=$sid STUB_OUT=$'line one\nline two' -- ${args}
 	record 1 "one line of output: $args" "$(lines "$out")"
 done
@@ -273,10 +262,6 @@ run_doc "$skill/phases/finish.md" 'pr-subscription.sh" unsubscribe <pr url>' CLA
 record "unsubscribe o/r#5 --with-usage-watch sid=$sid" "FINISH Step 3's unsubscribe runs as documented" "$calls"
 run_doc "$skill/phases/finish.md" 'pr-subscription.sh" unsubscribe <pr url> --session <session id>' CLAUDE_CODE_SESSION_ID=$sid
 record "unsubscribe o/r#5 --with-usage-watch --session $other_sid sid=$sid" "FINISH Step 2's unsubscribe of the child runs as documented" "$calls"
-run_doc "$skill/SKILL.md" 'pr-subscription.sh" usage-watch' CLAUDE_CODE_SESSION_ID=$sid
-record "usage-watch sid=$sid" "START Step 4's usage-watch runs as documented" "$calls"
-run_doc "$skill/notifier.md" 'pr-subscription.sh" usage-watch' CLAUDE_CODE_SESSION_ID=$sid
-record "usage-watch sid=$sid" "notifier.md's usage-watch runs as documented" "$calls"
 run_doc "$skill/notifier.md" 'pr-subscription.sh" usage-unwatch --session <session id>' CLAUDE_CODE_SESSION_ID=$sid
 record "usage-unwatch --session $other_sid sid=$sid" "notifier.md's usage-unwatch --session runs as documented" "$calls"
 

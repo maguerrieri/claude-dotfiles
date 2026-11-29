@@ -67,15 +67,19 @@ poll pass now (the launchd job's entry point, and a test hook).
 
 ## The usage-limit reset wake
 
-A session that a usage limit cuts off gets no turn, so it can't ask for anything then:
-sign up ahead of time, from the session itself (ticket-workflow does it at START):
+A session that a usage limit cuts off gets no turn, so it can't ask for anything then.
+**Nothing for the session to run**: this plugin's `StopFailure` hook (`hooks/hooks.json`)
+signs it up at the moment a rate limit ends its turn, in every session the plugin is
+enabled in, recording what subscribe does (id, root, `PATH`), under the same rules, with
+no PR needed. That watch lasts the one cut-off: it ends once the session is going again,
+and the next cut-off signs it up again. A standing watch, for a session that wants one
+regardless, is a command of its own:
 
 ```bash
 "$HOME/.local/bin/pr-notifier" usage-watch
 ```
 
-It records what subscribe does (id, name, root, `PATH`), under the same rules, and needs
-no PR. From then on the notifier reads the session's transcript about once a minute. When
+From then on the notifier reads the session's transcript about once a minute. When
 its last turn is the synthetic entry a usage limit leaves (`You've hit your … limit`,
 naming the limit and its exact reset), it holds the session's PR events instead of waking
 it into the limit, and once that limit has reset it wakes the session once, a few

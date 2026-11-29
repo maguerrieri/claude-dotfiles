@@ -1,0 +1,16 @@
+{
+  "description": "The usage-limit reset wake (#367): when a usage limit ends a session's turn, sign the session up for the notifier's reset wake, so it is woken once that limit resets.",
+  "hooks": {
+    "StopFailure": [
+      {
+        "matcher": "rate_limit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/usage-signup.sh\""
+          }
+        ]
+      }
+    ]
+  }
+}

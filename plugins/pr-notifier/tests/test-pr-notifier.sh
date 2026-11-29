@@ -2245,6 +2245,98 @@ record no 'busy after the usage hold, not stale at once for the hours it waited'
 nt $((UWAKE + 70 + 1800)) check
 record yes 'but stale once busy for hold_bound' "$(logged 'stale session=aaaaaaaa')"
 
+# --- the StopFailure hook signs a session up at the cut-off -------------------------
+
+hookrun() { # hookrun <epoch> <session id> [error] [env...]: runs the hook as Claude Code would, its input on stdin
+	local at=$1 s=$2 err=${3:-rate_limit}
+	shift 3 2>/dev/null || shift $#
+	jq -cn --arg s "$s" --arg e "$err" '{session_id: $s, transcript_path: "/x.jsonl", cwd: "/x", hook_event_name: "StopFailure",
+		error: $e, last_assistant_message: "You have hit your 5-hour limit"}' |
+		env "$@" PR_NOTIFIER_NOW="$at" bash "$plugin/hooks/usage-signup.sh"
+}
+spooled() { jq -c '{session_id, config_dir, path: (.path != null), at}' "$PR_NOTIFIER_HOME/signups/$1.json" 2>/dev/null || echo none; }
+
+reset
+nt "$T0" unsubscribe o/r#7 --session "$SID" >/dev/null
+hookrun "$CUT" "$SID" rate_limit CLAUDE_CODE_SESSION_ID="$SID"
+record "0|{\"session_id\":\"$SID\",\"config_dir\":null,\"path\":true,\"at\":$CUT}" \
+	"a rate-limit StopFailure leaves a sign-up with the session's own PATH, and exits 0" "$?|$(spooled "$SID")"
+record "$PATH" 'its PATH' "$(jq -r .path "$PR_NOTIFIER_HOME/signups/$SID.json")"
+hookrun "$CUT" "$SID2" rate_limit CLAUDE_CODE_SESSION_ID="$SID" CLAUDE_CONFIG_DIR=/x/alt/
+record "{\"session_id\":\"$SID2\",\"config_dir\":\"/x/alt\",\"path\":false,\"at\":$CUT}" \
+	"another session's environment records no PATH, and a root is kept, trailing slash dropped" "$(spooled "$SID2")"
+hookrun "$CUT" "$SID3" model_not_found
+record none 'any other API error signs nothing up' "$(spooled "$SID3")"
+hookrun "$CUT" nope rate_limit
+record 0 'nor does a session id that is no full one' "$(ls "$PR_NOTIFIER_HOME/signups" | grep -c nope)"
+hookrun "$CUT" "$SID3" rate_limit CLAUDE_CONFIG_DIR="$HOME/.claude"
+record null 'CLAUDE_CONFIG_DIR set to ~/.claude counts as unset' "$(jq -r .config_dir "$PR_NOTIFIER_HOME/signups/$SID3.json")"
+rm -rf "$tmp/nostate"
+printf '{"session_id":"%s","error":"rate_limit"}' "$SID" | PR_NOTIFIER_HOME=$tmp/nostate bash "$plugin/hooks/usage-signup.sh"
+record "0|no" "with no notifier state directory, it does nothing and exits 0" "$?|$([ -e "$tmp/nostate" ] && echo yes || echo no)"
+rm -f "$PR_NOTIFIER_HOME/signups/$SID2.json" "$PR_NOTIFIER_HOME/signups/$SID3.json"
+nt $((CUT + 10)) check
+record "aaaaaaaa|true|$CUT|$PATH" 'the next check takes it in as an auto watch' \
+	"$(watches)|$(jq -r '.usage_watches[0] | "\(.auto)|\(.signed_at)|\(.path)"' "$PR_NOTIFIER_HOME/registry.json")"
+record 'no|yes|no' 'leaves no spool file, logs it, and the check ran with nothing else to do' \
+	"$(ls "$PR_NOTIFIER_HOME/signups/"*.json >/dev/null 2>&1 && echo yes || echo no)|$(logged 'usage-watch session=aaaaaaaa root=default via=hook')|$(logged 'check skipped=no-subscriptions')"
+record yes 'status marks it' "$(nt $((CUT + 10)) status | grep -q '^usage-watch session=aaaaaaaa .* via=hook ' && echo yes || echo no)"
+
+# From the hook's sign-up to the reset wake, and the watch ends with the episode.
+reset
+nt "$T0" unsubscribe o/r#7 --session "$SID" >/dev/null
+turn "$SID" $((T0 + 50))
+cutoff "$SID" "$CUT" "$RESET"
+hookrun "$CUT" "$SID" rate_limit CLAUDE_CODE_SESSION_ID="$SID"
+nt $((CUT + 10)) check
+record yes 'the cut-off the hook signed up for is read' "$(logged 'usage-cut session=aaaaaaaa limit=five_hour')"
+nt "$UWAKE" check
+record 1 'and woken once it resets' "$(wakes)"
+turn "$SID" $((UWAKE + 5))
+nt $((UWAKE + 70)) check
+record "|yes" "a reply newer than the sign-up ends the auto watch" "$(watches)|$(logged 'usage-unwatch session=aaaaaaaa reason=recovered')"
+
+# A reply older than the sign-up (the one before the cut-off, read before
+# the cut-off shows) doesn't end it.
+reset
+nt "$T0" unsubscribe o/r#7 --session "$SID" >/dev/null
+turn "$SID" $((T0 + 50))
+hookrun "$CUT" "$SID" rate_limit
+nt $((CUT + 10)) check
+record aaaaaaaa 'an older reply leaves the auto watch' "$(watches)"
+cutoff "$SID" "$CUT" "$RESET"
+nt $((CUT + 70)) check
+record yes 'so the cut-off is read when it shows' "$(logged 'usage-cut session=aaaaaaaa')"
+
+# One that never sees a cut-off (an API 429 fires the hook too) goes after hold_bound.
+reset
+nt "$T0" unsubscribe o/r#7 --session "$SID" >/dev/null
+hookrun "$CUT" "$SID" rate_limit
+nt $((CUT + 10)) check
+nt $((CUT + 1000)) check
+record aaaaaaaa 'an auto watch with no cut-off waits hold_bound' "$(watches)"
+nt $((CUT + 1810)) check
+record "|yes" 'then goes' "$(watches)|$(logged 'usage-unwatch session=aaaaaaaa reason=no-cut')"
+
+# A watch made by hand stays a standing one across a hook sign-up.
+ureset
+hookrun "$CUT" "$SID" rate_limit
+nt $((CUT + 10)) check
+record null 'a hook sign-up for a session watched by hand keeps the watch standing' \
+	"$(jq -r '.usage_watches[0].auto' "$PR_NOTIFIER_HOME/registry.json")"
+turn "$SID" $((CUT + 20))
+nt $((CUT + 80)) check
+record aaaaaaaa 'and a reply ends nothing' "$(watches)"
+
+# usage_watch: false drops a sign-up unread.
+reset
+nt "$T0" unsubscribe o/r#7 --session "$SID" >/dev/null
+settings '{"usage_watch":false}'
+hookrun "$CUT" "$SID" rate_limit
+nt $((CUT + 10)) check
+record '|no' 'usage_watch false drops the sign-up, and watches nothing' \
+	"$(watches)|$(ls "$PR_NOTIFIER_HOME/signups/"*.json >/dev/null 2>&1 && echo yes || echo no)"
+
 # usage_watch: false also drops a reset wake already queued, and keeps the PR events held with it.
 reset
 CLAUDE_CODE_SESSION_ID=$SID nt "$T0" usage-watch >/dev/null

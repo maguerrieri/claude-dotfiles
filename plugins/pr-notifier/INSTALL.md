@@ -119,6 +119,12 @@ if that `PATH` doesn't find `claude`, `gh`, `jq` and `bash`, or leaves out `/usr
 `/bin`, where the base system's tools live: the shim, the CLI, the job and every woken
 session use many of them.
 
+The usage-limit reset wake (#367) needs nothing more from the job, but its sign-up is the
+plugin's own `StopFailure` hook, which runs only in sessions whose config root has the
+plugin enabled. So enable it in each of bot's roots whose sessions should be woken after a
+usage limit resets (`enabledPlugins` in each root's `settings.json`, or `claude plugin
+install` run under that root's `CLAUDE_CONFIG_DIR`).
+
 ### 2. The LaunchDaemon (your own shell, as root)
 
 Run the root script from **your own checkout** of this repo, never from bot's checkout or
