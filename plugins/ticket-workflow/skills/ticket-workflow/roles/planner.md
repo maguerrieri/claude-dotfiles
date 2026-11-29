@@ -141,10 +141,13 @@ that PR, or will touch a file that PR touches, or bump a version that PR
 bumps (a plugin's `version` in its `plugin.json`, here). `gh pr diff <pr>
 --name-only` lists what one PR touches, and `gh pr list --state open -L 500
 --json number,headRefName,baseRefName,files` lists every open PR's files at
-once. The PR must be one a trusted author opened (START Step 2). File the
-issue, or edit it, so that the tip's issue (below) is its one declared
-dependency (`Depends on #<n>` on GitHub; the tracker's `DEPS` form
-elsewhere), then spawn it, and its START bases it on that PR
+once. The PR must be one a trusted author opened (START Step 2). When the
+work builds on the line's tip (below), file the issue, or edit it, so that
+the tip's issue is its one declared dependency (`Depends on #<n>` on
+GitHub; the tracker's `DEPS` form elsewhere), then spawn it, and its START
+bases it on the tip. For overlap alone, or work that builds on a layer
+below the tip, spawn it with a per-issue `Base branch: <the tip's head
+branch>` instead, and record no dependency it doesn't have
 (`phases/spawn.md` Step 1).
 
 **When to hold instead, and say why.** Hold new work only when stacking
@@ -165,8 +168,10 @@ on the default branch, each other layer on the head branch of the one
 below it, and no layer has two open PRs based on it. Keep one line per
 area (a plugin, here), and stack new work on its **tip**, the layer no open
 PR is based on. Find the tip from any layer by walking up: `gh pr list
---state open --base <head branch> -L 500 --json number,headRefName` until it
-prints `[]`. The owner lands from the bottom, and a layer still in review
+--state open --base <head branch> -L 500 --json
+number,headRefName,author,isCrossRepository` until it lists no layer, counting
+only the PRs START Step 7's walk rule counts (a trusted author's, from this
+repository). The owner lands from the bottom, and a layer still in review
 holds every layer above it, so order a line least contentious lowest:
 settled designs and small fixes below, the work most likely to draw rounds
 of feedback on top. New work goes on the tip; to reorder, move layers
