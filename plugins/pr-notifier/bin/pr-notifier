@@ -1525,6 +1525,18 @@ deliver() { # deliver <session id>: the spike's state table, first match wins
 	jq -e --arg s "$sid" '.pending[$s].gone_since == null' "$work_state" >/dev/null ||
 		edit "$work_state" --arg s "$sid" '.pending[$s] |= del(.gone_since)'
 	IFS=$us read -r id cwd pid status st kind <<<"$row"
+	# A reset wake goes to a background session only (usage_queue); its row's
+	# kind is read again here, since the row it was queued on may be gone. A
+	# terminal session's reset wake is dropped, its PR events kept.
+	if [ "$kind" != background ] &&
+		jq -e --arg s "$sid" 'any(.pending[$s].events[]?; .kind == "usage-reset")' "$work_state" >/dev/null; then
+		log "usage-skip session=$(short "$sid") kind=${kind:-unknown}: not a background session, so not woken"
+		edit "$work_state" --arg s "$sid" '
+			(if .usage[$s].cut then .usage[$s] |= (.skipped = .cut.uuid | del(.queued)) else . end)
+			| .pending[$s].events = [.pending[$s].events[] | select(.kind != "usage-reset")]
+			| if (.pending[$s].events | length) == 0 then .pending |= del(.[$s]) else . end'
+		jq -e --arg s "$sid" '.pending[$s] != null' "$work_state" >/dev/null || return
+	fi
 	if [ -z "$pid" ]; then
 		# The listing can be seconds old, and resuming a session that has
 		# started since would fork it, so read its row afresh first.
@@ -1827,8 +1839,11 @@ usage_note() { # usage_note <session id> <config dir> <what usage_entry printed>
 		case $since in '' | *[!0-9]*) since=$now ;; esac
 		read -r was new <<<"$(jq -r --arg s "$sid" '.usage[$s] // {} | "\(.cut.limit // "-") \(if .woken then "woken" else "-" end)"' "$work_state")"
 		[ "$was" = - ] || log "usage-recovered session=$(short "$sid") limit=$was$([ "$new" != woken ] || echo ' after-wake=yes')"
+		# The root keeps its newest reply's time (last_reply_at) too, so a
+		# rehit older than it, read later in the same pass, holds no one.
 		edit "$work_state" --arg s "$sid" --arg k "$key" --argjson now "$now" --argjson at "$since" '
 			.usage[$s] = {read_at: $now}
+			| .usage_roots[$k] = ((.usage_roots[$k] // {}) | .last_reply_at = ([.last_reply_at // 0, $at] | max))
 			| if .usage_roots[$k].hold_until and $at > (.usage_roots[$k].hold_at // 0)
 			  then .usage_roots[$k] |= del(.hold_until, .hold_limit, .hold_at) else . end
 			| if .pending[$s] then
@@ -1857,26 +1872,33 @@ usage_note() { # usage_note <session id> <config dir> <what usage_entry printed>
 			return
 		fi
 		# A rehit is a new cut-off after the previous cut-off's own reset wake
-		# went out: one that landed (woken), or one relayed that may have
-		# landed late, after its check, which deliver hasn't reconciled yet
-		# (its relay_msgs). A cut-off after one that got no wake (past
-		# usage_rehits, or skipped) is the session's own turns running into
-		# the limit again, not the wake's.
+		# went out, and no older than it: one that landed (woken, dated by its
+		# queueing), or one relayed that may have landed late, after its
+		# check, which deliver hasn't reconciled yet (its relay_msgs, dated by
+		# the queued event). A cut-off after one that got no wake (past
+		# usage_rehits, or skipped), or older than the wake, is the session's
+		# own turns running into the limit again, not the wake's.
 		#
 		# An account-wide rehit holds its root: hold_until is the latest wake
 		# time of such rehits, and hold_at the newest such cut-off's time,
 		# advanced even when the deadline is the same, since only a reply
 		# newer than every rehit shows the limit is gone (the clear branch).
+		# A rehit no newer than the root's last reply (last_reply_at, which a
+		# reply read earlier in the same pass may have set) holds no one: the
+		# account worked after it.
 		edit "$work_state" --arg s "$sid" --arg k "$key" --argjson e "$e" --argjson now "$now" --argjson slack "$usage_slack" "$usage_defs"'
 			(.usage[$s] // {}) as $u
+			| ([(.pending[$s].events // [])[] | select(.kind == "usage-reset" and .key == "usage-reset:\($u.cut.uuid // "")")
+			    | (.at // "") | tostring | (try fromdateiso8601 catch null)] | map(numbers) | first) as $qat
 			| ($u.cut != null
 			   and ((($u.woken.uuid // "") == $u.cut.uuid and $e.at >= $u.woken.at)
-			        or (($u.queued // "") == $u.cut.uuid
+			        or (($u.queued // "") == $u.cut.uuid and $qat != null and $e.at >= $qat
 			            and any((.pending[$s].relay_msgs // [])[]; any(.events[]?; . == "null|usage-reset:\($u.cut.uuid)"))))) as $rehit
 			| .usage[$s] = ($u + {cut: $e, read_at: $now, rehits: (($u.rehits // 0) + (if $rehit then 1 else 0 end)),
 			                      rehit: $rehit}
 			                | del(.missing_since, .skipped, .queued))
-			| if $rehit and ($e.limit == "five_hour" or $e.limit == "seven_day") then
+			| if $rehit and ($e.limit == "five_hour" or $e.limit == "seven_day")
+			     and $e.at > (.usage_roots[$k].last_reply_at // 0) then
 				($e | wake_at($slack)) as $w
 				| .usage_roots[$k] = ((.usage_roots[$k] // {})
 				    | (if (.hold_until // 0) < $w then . + {hold_until: $w, hold_limit: $e.limit} else . end)
@@ -1925,11 +1947,13 @@ usage_queue() { # queues a reset wake for each watched session whose limit has r
 		[ "$now" -ge "$held_until" ] || continue
 		[ "$count" -lt "$usage_batch" ] || continue
 		# A background session only: a terminal one would come back in the
-		# background, as for subscriptions (#312). A listing that fails is
-		# tried again on the next pass.
+		# background, as for subscriptions (#312). A listing that fails, or
+		# that has no row for the session, is tried again on the next pass:
+		# a row missing for a moment can hide a terminal session.
 		row=$(session_row "$cfg" "$sid") || continue
+		[ -n "$row" ] || continue
 		IFS=$us read -r rid rcwd rpid rstatus rst rkind <<<"$row"
-		if [ -n "$row" ] && [ "$rkind" != background ]; then
+		if [ "$rkind" != background ]; then
 			log "usage-skip session=$(short "$sid") kind=${rkind:-unknown}: not a background session, so not woken"
 			edit "$work_state" --arg s "$sid" '.usage[$s].skipped = .usage[$s].cut.uuid'
 			continue

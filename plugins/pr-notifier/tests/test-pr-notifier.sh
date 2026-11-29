@@ -1832,6 +1832,14 @@ ureset() { # a session signed up for the usage wake alone, no PR
 	CLAUDE_CODE_SESSION_ID=$SID nt "$T0" usage-watch --name 'r #7: x' >/dev/null
 }
 watches() { jq -r '[(.usage_watches // [])[] | .session_id[0:8]] | join(",")' "$PR_NOTIFIER_HOME/registry.json"; }
+hookrun() { # hookrun <epoch> <session id> [error] [env...]: runs the StopFailure hook as Claude Code would, its input on stdin
+	local at=$1 s=$2 err=${3:-rate_limit}
+	shift 3 2>/dev/null || shift $#
+	jq -cn --arg s "$s" --arg e "$err" '{session_id: $s, transcript_path: "/x.jsonl", cwd: "/x", hook_event_name: "StopFailure",
+		error: $e, last_assistant_message: "You have hit your 5-hour limit"}' |
+		env "$@" PR_NOTIFIER_NOW="$at" bash "$plugin/hooks/usage-signup.sh"
+}
+spooled() { jq -c '{session_id, config_dir, path: (.path != null), at}' "$PR_NOTIFIER_HOME/signups/$1.json" 2>/dev/null || echo none; }
 resumed() { grep -- '--bg --resume' "$STUB/claude.log" 2>/dev/null | cut -d'|' -f1 | cut -d' ' -f3 | cut -c1-8 | paste -sd, -; }
 SID3=dddddddd-1111-2222-3333-444444444444
 CUT=$((T0 + 100))
@@ -2020,6 +2028,30 @@ nt $((UWAKE + 400)) check
 record 0 'a cut-off terminal session is not woken' "$(wakes)"
 record 1 'and that is logged once' "$(grep -c 'usage-skip session=aaaaaaaa kind=interactive' "$PR_NOTIFIER_HOME/notifier.log")"
 
+# A row missing at the reset may hide a terminal session, so nothing is
+# queued until a row shows its kind (round 5 of #368's Codex review, landed
+# on its raise).
+ureset
+agents "$(agent stopped "$SID3")"
+cutoff "$SID" "$CUT" "$RESET"
+nt "$UWAKE" check
+record no 'a session with no row at its reset is not queued' "$(logged 'usage-wake session=aaaaaaaa')"
+agents "$(agent interactive-exited)"
+nt $((UWAKE + 70)) check
+nt $((UWAKE + 400)) check
+record '0|yes' 'and when its row shows a terminal session, it is skipped, not woken' \
+	"$(wakes)|$(logged 'usage-skip session=aaaaaaaa kind=interactive')"
+# And deliver reads the kind again before a reset wake queued on another row goes out.
+ureset
+agents "$(agent busy)"
+cutoff "$SID" "$CUT" "$RESET"
+nt "$UWAKE" check
+record 1 'queued while busy' "$(held)"
+agents "$(agent interactive-exited)"
+nt $((UWAKE + 70)) check
+record '0|0|yes' 'a reset wake whose session now reads terminal is dropped at delivery' \
+	"$(wakes)|$(held)|$(logged 'usage-skip session=aaaaaaaa kind=interactive')"
+
 # Not cut-offs: an API rate limit with no reset, and a subagent's limit.
 ureset
 jq -cn --arg t "$(iso "$CUT")" '{type: "assistant", uuid: "api429", timestamp: $t, isSidechain: false,
@@ -2193,6 +2225,29 @@ nt $((UWAKE + 70)) check
 nt $((UWAKE + 400)) check
 record 2 "a reply between two weekly rehits with one deadline doesn't lift the root's hold" "$(wakes)"
 
+# The converse: a newer reply read before an older rehit in the same pass
+# leaves that rehit holding no one, since the account worked after it
+# (round 5 of #368's Codex review, held at the cap and landed on its raise).
+# A is the hook's auto watch, which retires on that reply, so no later pass
+# reads it again to lift the hold.
+reset
+nt "$T0" unsubscribe o/r#7 --session "$SID" >/dev/null
+agents "$(agent stopped)" "$(agent stopped "$SID2")" "$(agent stopped "$SID3")"
+cutoff "$SID" "$CUT" "$RESET"
+hookrun "$CUT" "$SID" rate_limit
+nt $((CUT + 10)) check
+CLAUDE_CODE_SESSION_ID=$SID2 nt "$T0" usage-watch --name x >/dev/null
+CLAUDE_CODE_SESSION_ID=$SID3 nt "$T0" usage-watch --name x >/dev/null
+record 'aaaaaaaa,bbbbbbbb,dddddddd' 'A, the auto watch, is read first' "$(watches)"
+cutoff "$SID2" $((T0 + 150)) "$RESET"
+cutoff "$SID3" $((T0 + 200)) "$RESET"
+nt "$UWAKE" check
+turn "$SID" $((UWAKE + 30))
+cutoff "$SID2" $((UWAKE + 20)) "$WEEK" seven_day
+nt $((UWAKE + 70)) check
+nt $((UWAKE + 400)) check
+record 3 'an older weekly rehit read after a newer reply holds no one: the third session goes' "$(wakes)"
+
 # A reset wake relayed but not yet confirmed counts as gone out: the session
 # may have taken it late, so the cut-off it then ran into is a rehit
 # (#368's Codex review of e86e957).
@@ -2206,6 +2261,21 @@ record '1|0' 'the reset wake is relayed, unconfirmed' "$(relays)|$(wakes)"
 cutoff "$SID" $((UWAKE + 10)) $((T0 + 9000))
 nt $((UWAKE + 70)) check
 record yes 'the cut-off after it is a rehit' "$(logged 'usage-gave-up session=aaaaaaaa rehits=1')"
+
+# But a cut-off older than that relayed wake's queueing is the session's
+# own, not the wake's (round 5 of #368's Codex review, landed on its raise).
+ureset
+settings '{"usage_rehits":1,"relay_wait":0}'
+agents "$(agent idle-blocked)"
+echo held >"$STUB/relay.mode"
+cutoff "$SID" "$CUT" "$RESET"
+nt $((UWAKE - 30)) check
+cutoff "$SID" $((UWAKE - 10)) $((T0 + 9000))
+nt "$UWAKE" check
+record 1 'the reset wake is relayed, unconfirmed, before the newer cut-off is read' "$(relays)"
+nt $((UWAKE + 40)) check
+record 'no|yes' 'a cut-off older than the queued wake is no rehit' \
+	"$(logged usage-gave-up)|$(logged "at=$(iso $((UWAKE - 10))) rehits=0")"
 
 # And when deliver confirms that relay late, before the cut-off it led to
 # is read, the wake still counts from when it was queued (the final
@@ -2304,15 +2374,6 @@ nt $((UWAKE + 70 + 1800)) check
 record yes 'but stale once busy for hold_bound' "$(logged 'stale session=aaaaaaaa')"
 
 # --- the StopFailure hook signs a session up at the cut-off -------------------------
-
-hookrun() { # hookrun <epoch> <session id> [error] [env...]: runs the hook as Claude Code would, its input on stdin
-	local at=$1 s=$2 err=${3:-rate_limit}
-	shift 3 2>/dev/null || shift $#
-	jq -cn --arg s "$s" --arg e "$err" '{session_id: $s, transcript_path: "/x.jsonl", cwd: "/x", hook_event_name: "StopFailure",
-		error: $e, last_assistant_message: "You have hit your 5-hour limit"}' |
-		env "$@" PR_NOTIFIER_NOW="$at" bash "$plugin/hooks/usage-signup.sh"
-}
-spooled() { jq -c '{session_id, config_dir, path: (.path != null), at}' "$PR_NOTIFIER_HOME/signups/$1.json" 2>/dev/null || echo none; }
 
 reset
 nt "$T0" unsubscribe o/r#7 --session "$SID" >/dev/null

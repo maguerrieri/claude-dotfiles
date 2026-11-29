@@ -569,8 +569,11 @@ sessions), never by spending an allowance to cause one:
   minutes after the cut-off itself, in case a reset was already past), a `usage-reset`
   event joins the session's held events and goes through the usual delivery: a relay to a
   live, idle session, or a resume of a stopped one, with every hold and fallback below.
-  Each cut-off gets one wake. A terminal session is skipped and logged (`usage-skip`), as
-  it is never subscribed (#312).
+  Each cut-off gets one wake. Only a session whose `claude agents` row shows it a
+  background one is queued (a row missing for a moment waits for the next check, since it
+  can hide a terminal session), and delivery reads the kind again before the wake goes
+  out. A terminal session is skipped and logged (`usage-skip`), as it is never subscribed
+  (#312).
 - **The stagger.** Sessions on one account reach their reset together, and waking them
   all at once can spend the fresh allowance at once and trip the limit again. So at most
   `usage_batch` (2) reset wakes go out per root per `usage_spacing` (five minutes), oldest
@@ -582,14 +585,15 @@ sessions), never by spending an allowance to cause one:
   into a limit again (another limit still applied, or a spend cap). It waits for that
   limit's reset, and after `usage_rehits` (3) such wakes in a row it gets none until a turn
   of its own goes through. Only a wake that went out counts, one that landed or one
-  relayed that may have landed late: a cut-off while the wake is still queued (the
-  session's own turn ran into the limit) drops that queued wake and waits for its own
-  reset instead. When the limit it ran into is account-wide (`five_hour`,
-  `seven_day`), the root's other reset wakes wait for that reset too, since they would
-  only run into it as well, unless a watched session's reply newer than every such
-  rehit's cut-off shows the limit is gone sooner (an older one, read in the same pass,
-  doesn't). A model's own
-  limit (`seven_day_overage_included`) holds no one else back.
+  relayed that may have landed late, and only a cut-off no older than that wake's
+  queueing: a cut-off while the wake is still queued (the session's own turn ran into the
+  limit) drops that queued wake and waits for its own reset instead. When the limit it ran
+  into is account-wide (`five_hour`, `seven_day`), the root's other reset wakes wait for
+  that reset too, since they would only run into it as well, unless a watched session's
+  reply newer than every such rehit's cut-off shows the limit is gone sooner (an older one,
+  read in the same pass, doesn't). A rehit no newer than the root's last such reply holds
+  no one, whichever session was read first. A model's own limit
+  (`seven_day_overage_included`) holds no one else back.
 - **What it shows.** `status` lists each watch with its cut-off, reset and wake time, the
   reset wake sent for it and any rehits, and each root held for a rehit; `status --json`
   adds `usage_watches`, `usage` and `usage_roots`.
