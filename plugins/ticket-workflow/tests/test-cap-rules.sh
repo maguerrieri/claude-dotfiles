@@ -126,9 +126,14 @@ for part in '**When.**' '**Decide the held findings.**' '**The convergence test,
 done
 record 1 "the too-fiddly trigger carries the owner's thresholds" \
 	"$(has "$profile" 'are at least 5 and outnumber the commits it opened with, or are 10 or more whatever the ratio,')"
+record 1 "a too-fiddly flag means look, not act" "$(has "$profile" '**A flag means look, not act.**')"
+record 1 "a converging review under a flag carries on, said in a Cap call: converging comment" \
+	"$(tr '\n' ' ' <"$profile" | sed -E 's/ +/ /g' | grep -cF '`Cap call: converging — <the counts that flagged it, and the rounds'"'"' numbers>`, and the child carries on')"
 for f in roles/planner.md roles/epic-coordinator.md; do
 	record 1 "$f carries the too-fiddly thresholds" \
 		"$(tr '\n' ' ' <"$skill/$f" | sed -E 's/ +/ /g' | grep -cF 'at least 5 fix commits and more than it opened with, or 10 or more')"
+	record 1 "$f looks before it acts on a too-fiddly flag" \
+		"$(tr '\n' ' ' <"$skill/$f" | sed -E 's/ +/ /g' | grep -cF 'is a flag to look: run the convergence test first')"
 done
 record 1 "Who raises says a spawner needs no word from the owner" \
 	"$(has "$profile" 'A spawner needs no word from the owner: it raises')"

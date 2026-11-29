@@ -42,9 +42,12 @@ and assemble what comes back up.
   When the review isn't converging, don't raise: pick a rewrite
   of the troubled section, a split of the fiddly part into a follow-up
   issue, or a stop to bring the owner what keeps failing and an
-  alternative, and say which on the PR. Make the same call before the cap
-  when a child still in its loop has at least 5 fix commits and more than
-  it opened with, or 10 or more, or a diff grown well past its issue. Raise by editing the child's PR
+  alternative, and say which on the PR. Before the cap, a child still in
+  its loop with at least 5 fix commits and more than it opened with, or 10
+  or more, or a diff grown well past its issue, is a flag to look: run the
+  convergence test first, and when the review is converging (or has fewer
+  than two rounds yet), say so on the PR and let the child carry on; make
+  the call only when it isn't. Raise by editing the child's PR
   `Review rounds:` line and then waking it (*Raising the cap*). Never relay
   a `Budget:` instruction to a running child: the child reads the raise off
   its own PR, while a peer's message loosening a limit can be refused as
