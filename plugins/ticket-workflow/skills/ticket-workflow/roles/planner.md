@@ -196,10 +196,13 @@ so each rebases onto its parent's final head and none restacks twice:
    that its version bump goes above the parent's, and send its implementer
    the same line by SendMessage, since the pr-notifier never wakes a session
    for a comment from the sessions' own login (`notifier.md`);
-3. wait until its branch contains the parent's head (`git fetch origin
+3. wait until its branch contains the parent's head and nothing else but
+   its own commits, START Step 8's moved-form test (`git fetch origin
    <parent branch> <branch>`, then `git merge-base --is-ancestor
-   origin/<parent branch> origin/<branch>`; its `pushed:` or `done:` is the
-   hint), then go on to the next layer.
+   origin/<parent branch> origin/<branch>`, and every subject `git log
+   --format=%s origin/<parent branch>..origin/<branch>` prints carries the
+   layer's own issue; its `pushed:` or `done:` is the hint), then go on to the
+   next layer.
 
 A layer whose restack comes back `blocked:` stops the move there: the
 layers above it stay where they are until it's settled or moved out. The
@@ -212,7 +215,9 @@ top rather than hold them: re-parent the layer above it onto the layer
 below it (or onto the default branch, for a stuck bottom), as steps 1 to 3
 above do, and its restack drops the stuck layer's commits (START Step 8).
 Then restack each layer above that one the same way, bottom up, since each
-still carries the stuck layer's commits. Once the line is restacked,
+still carries the stuck layer's commits. Step 3's test is what shows they
+are gone: a layer that merely contains its new parent's head can still
+carry them. Once the line is restacked,
 retarget the stuck layer onto the new tip and request its restack, which
 rebases it onto the whole line and re-bumps its version.
 
