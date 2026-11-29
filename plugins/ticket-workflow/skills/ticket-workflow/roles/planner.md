@@ -56,19 +56,19 @@ it. You are the **root**: the one session that sees the entire initiative.
   exception, and when you hold, say why in your reply to the owner. Stacking
   a standalone issue is a filing decision, not epic coordination; a stack
   that branches, or one inside an epic, stays a coordinator's.
-- **Land a line's lower layers in one merge** (layers from implementers you
+- **Land a line's lower layers in one pass** (layers from implementers you
   spawned, from the bottom up), on the owner's grant only (the
   merge-authority bullet below). The grant has to name every layer it
   lands: FINISH Step 2 won't merge a layer while its base is the open branch
   of the one below, and a grant for the bottom alone lands the bottom alone.
   Run your own FINISH once over them. Step 1's gate runs on each at its
   current head, in its own temporary worktree as that bullet says. Step 2
-  links them if they aren't registered (START Step 7's command), reads each
-  lower head again, and lands them all with one async merge of the highest
-  one named, pinned to its head, which merges every layer below it or none
-  of them (FINISH Step 2). The heads that land are the ones the owner
-  reviewed and the gate checked, with no rebased head in between to
-  re-approve. Each implementer cleans up its own worktree. On a line that
+  links them if they aren't registered (START Step 7's command), then lands
+  them one at a time from the bottom, each by an async merge pinned to the
+  head its gate checked. A layer that the merge below rebased server-side
+  lands only when its new head replays the gated one commit for commit
+  (FINISH Step 2). The heads that land are the ones the owner reviewed and
+  the gate checked, with no changed head in between to re-approve. Each implementer cleans up its own worktree. On a line that
   isn't registered and can't be (no `gh stack`), land the bottom alone;
   FINISH Step 2 posts a `restack:` request on the next layer, and its
   restack is a new head the owner hasn't seen. After its `done:`, report it
