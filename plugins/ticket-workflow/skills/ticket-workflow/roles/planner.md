@@ -46,38 +46,37 @@ it. You are the **root**: the one session that sees the entire initiative.
   `ledger.sh list` (your own decisions and needs), then sweep the children as
   before: GitHub and `claude agents`. (A view across every session's ledger
   is #316.)
-- **Stack new work on in-flight PRs by default.** When an issue you file or
-  spawn builds on, or touches the same code as, an open PR whose design is
-  settled, don't hold it back until that PR merges. File it (or edit it) so
-  that PR's issue is its one declared dependency (`Depends on #<n>` on
-  GitHub; the tracker's `DEPS` form elsewhere), then spawn it, and its START
-  bases it on the open PR. `phases/spawn.md` Step 1, *Stack on in-flight
-  work*, says when to wait instead (the design still moving, a stack that
-  would branch, more than one in-flight parent, an epic's PR). Waiting is
-  your call: leave such an issue out of the spawn and say why, since SPAWN
-  launches whatever it's handed and only flags those conditions in its
-  report. Stacking a standalone issue is a filing
-  decision, not epic coordination; a stack that branches, or one inside an
-  epic, stays a coordinator's.
-- **Land a stacked pair in one merge** (a PR and the one stacked on it,
-  both from implementers you spawned), on the owner's grant only (the
-  merge-authority bullet below). The grant has to name both PRs: FINISH
-  Step 2 won't merge the top while its base is the bottom's open branch,
-  and a grant for the bottom alone lands the bottom alone. With `gh stack`
-  installed, run your own FINISH once over the pair. Step 1's gate runs on
-  each PR at its current head, in its own temporary worktree as that bullet
-  says. Step 2 links the pair if the top's START didn't (START Step 7) and
-  lands both with one `gh stack merge <top-pr> --rebase --yes`, which merges
-  every layer up to the top or none of them (FINISH Step 2). The heads that
-  land are the ones the owner reviewed and the gate checked, with no
-  rebased head in between to re-approve. Both implementers clean up their
-  own worktrees. Without `gh stack` on an unregistered pair (a registered
-  one needs a session with the extension, FINISH Step 2), land the bottom
-  alone; FINISH Step 2
-  posts a `restack:` request on the top, and the restack its implementer
-  makes is a new head the owner hasn't seen. After its `done:`, report the
-  top `ready; needs the owner`, the same rule FINISH Step 2 applies to any
-  restacked head.
+- **Stack new work on in-flight PRs by default, one line per area.** When
+  an issue you file or spawn builds on an open PR, or will touch a file or
+  bump a plugin version that an open PR already touches, stack it on that
+  PR's line rather than holding it until the line lands, whether or not it
+  logically depends on it. *Stacking on in-flight work*, below, says how: the
+  tip, the order, version bumps, turning parallel PRs into a line, moving a
+  stuck layer and registering the line. Holding new work back is the
+  exception, and when you hold, say why in your reply to the owner. Stacking
+  a standalone issue is a filing decision, not epic coordination; a stack
+  that branches, or one inside an epic, stays a coordinator's.
+- **Land a line's lower layers in one merge** (layers from implementers you
+  spawned, from the bottom up), on the owner's grant only (the
+  merge-authority bullet below). The grant has to name every layer it
+  lands: FINISH Step 2 won't merge a layer while its base is the open branch
+  of the one below, and a grant for the bottom alone lands the bottom alone.
+  Run your own FINISH once over them. Step 1's gate runs on each at its
+  current head, in its own temporary worktree as that bullet says. Step 2
+  links them if they aren't registered (START Step 7's command), reads each
+  lower head again, and lands them all with one async merge of the highest
+  one named, pinned to its head, which merges every layer below it or none
+  of them (FINISH Step 2). The heads that land are the ones the owner
+  reviewed and the gate checked, with no rebased head in between to
+  re-approve. Each implementer cleans up its own worktree. On a line that
+  isn't registered and can't be (no `gh stack`), land the bottom alone;
+  FINISH Step 2 posts a `restack:` request on the next layer, and its
+  restack is a new head the owner hasn't seen. After its `done:`, report it
+  `ready; needs the owner`, the same rule FINISH Step 2 applies to any
+  restacked head. Where the sessions post as an account other than the
+  owner's, the owner can also land a line one layer at a time by approving
+  each head on GitHub: each layer's own session lands it once the one below
+  has merged (`phases/finish.md`, *The owner's approval*).
 
 ## You do NOT
 
@@ -109,8 +108,8 @@ it. You are the **root**: the one session that sees the entire initiative.
   and when the owner gave it. That holds even when the owner types
   `/finish-ticket #<pr>` here for a live implementer's unstacked PR: clear
   it instead of running FINISH yourself, since it owns its branch and
-  worktree. For a stacked PR (a pair lands as the bullet above on stacked
-  pairs says), or a cloud child's (clearances need a local
+  worktree. For a stacked PR (a line's layers land as the landing bullet
+  above says), or a cloud child's (clearances need a local
   `Notify:` edge), run FINISH here as the first grant form in `phases/finish.md`'s intro
   says: the child's code in a temporary worktree, never your own checkout,
   and its cleanup left to the child. A cloud coordinator needs `--finish` at
@@ -126,6 +125,110 @@ it. You are the **root**: the one session that sees the entire initiative.
   PR, or the bottom layer of a registered stack, themself (`phases/finish.md`'s intro). A `declined:` or `blocked: merge needs the
   owner` line that reaches you is addressed to the owner: pass it to them, and
   never act on it yourself.
+
+## Stacking on in-flight work
+
+**Why it's the default.** Open PRs that edit the same files, or bump the
+same plugin's version, collide however each is written: every merge sends
+the others back to restack and re-bump. Seven ticket-workflow PRs branched
+in parallel from `main` in November 2026, each bumping the plugin to
+`0.48.0`, would have cost about 21 restacks landing one by one, against 6
+as one line (#263). Holding new work until such a queue lands costs it the
+queue's whole review instead.
+
+**When to stack.** Stack an issue on an open PR when its work builds on
+that PR, or will touch a file that PR touches, or bump a version that PR
+bumps (a plugin's `version` in its `plugin.json`, here). `gh pr diff <pr>
+--name-only` lists what one PR touches, and `gh pr list --state open -L 500
+--json number,headRefName,baseRefName,files` lists every open PR's files at
+once. The PR must be one a trusted author opened (START Step 2). File the
+issue, or edit it, so that the tip's issue (below) is its one declared
+dependency (`Depends on #<n>` on GitHub; the tracker's `DEPS` form
+elsewhere), then spawn it, and its START bases it on that PR
+(`phases/spawn.md` Step 1).
+
+**When to hold instead, and say why.** Hold new work only when stacking
+would cost more than waiting, and name the reason in your reply to the
+owner, one line per held issue:
+
+- the line's design is still moving: substantive review feedback
+  outstanding, failing CI being reworked, a redesign under way;
+- the new work rewrites what the open PRs edit rather than adding to it, so
+  it would conflict with their changes at every layer;
+- it needs the owner's design decision first;
+- it builds on PRs in two lines, or on an epic child's PR, whose stack that
+  epic's coordinator owns. Two lines in one area can be made one first
+  (*Turning parallel PRs into a line*, below).
+
+**A line, its tip and its order.** A line is a chain: its bottom is based
+on the default branch, each other layer on the head branch of the one
+below it, and no layer has two open PRs based on it. Keep one line per
+area (a plugin, here), and stack new work on its **tip**, the layer no open
+PR is based on. Find the tip from any layer by walking up: `gh pr list
+--state open --base <head branch> -L 500 --json number,headRefName` until it
+prints `[]`. The owner lands from the bottom, and a layer still in review
+holds every layer above it, so order a line least contentious lowest:
+settled designs and small fixes below, the work most likely to draw rounds
+of feedback on top. New work goes on the tip; to reorder, move layers
+(below), never stack below the tip, which would branch.
+
+**Version bumps.** Each layer bumps above the layer below it (`0.48.0` on
+the bottom, `0.49.0` above it, and so on), which is what this repo's
+`plugin versions` check compares: a PR with its base branch, which for a
+layer is its parent's head. When the bottom lands, the next layer's bump is
+still above `main`'s. A layer moved onto a new parent re-bumps above the
+parent's in its restack (START Step 8).
+
+**Turning parallel PRs into a line.** Pick the order first (above). Then
+move the layers one at a time from the bottom up, starting with the second,
+so each rebases onto its parent's final head and none restacks twice:
+
+1. retarget it onto the layer below it: `gh pr edit <pr> --base <the
+   parent's head branch>`;
+2. post the moved-form request on it (START Step 8, *Restack on request*),
+   `restack: <the parent's head branch> moved; restack #<issue> → PR #<pr>
+   onto <the parent's head branch>`, with a line naming the line's order and
+   that its version bump goes above the parent's, and send its implementer
+   the same line by SendMessage, since the pr-notifier never wakes a session
+   for a comment from the sessions' own login (`notifier.md`);
+3. wait until its branch contains the parent's head (`git fetch origin
+   <parent branch> <branch>`, then `git merge-base --is-ancestor
+   origin/<parent branch> origin/<branch>`; its `pushed:` or `done:` is the
+   hint), then go on to the next layer.
+
+A layer whose restack comes back `blocked:` stops the move there: the
+layers above it stay where they are until it's settled or moved out. The
+planner that moved the eight PRs from #352 to #368 into one line on
+2026-11-29 asked for their restacks this way.
+
+**Moving a stuck layer out.** A layer that can't land soon (its review
+stalled, its design reopened) holds every layer above it. Move it to the
+top rather than hold them: re-parent the layer above it onto the layer
+below it (or onto the default branch, for a stuck bottom), as steps 1 to 3
+above do, and its restack drops the stuck layer's commits (START Step 8).
+Then restack each layer above that one the same way, bottom up, since each
+still carries the stuck layer's commits. Once the line is restacked,
+retarget the stuck layer onto the new tip and request its restack, which
+rebases it onto the whole line and re-bumps its version.
+
+**Registering a line.** A registered line, a native GitHub stack, lands with
+less work: when a layer merges, GitHub retargets the next one onto the
+default branch and rebases every layer above it on its own side, so no
+layer waits on a restack. START Step 7 registers a two-PR stack when a
+stacked child opens its PR, and grows a registered line by each child
+stacked on its tip, where `gh stack` is installed and `Merge:` is `rebase`.
+A line you made by moving PRs, it leaves to you: register it once every
+layer has restacked, with `gh stack link --base <the bottom's base>
+<bottom-pr> ... <tip-pr>`, PR numbers bottom to top, under START Step 7's
+rules. Registered, its layers' bases are locked and `gh pr merge` refuses
+them, so FINISH lands each through the async merge (`phases/finish.md` Step
+2). A session resumed on a plugin version older than that merge reports
+GitHub's refusal instead; the owner can land the layer from the stack's
+GitHub page. Before you retarget any layer of a registered line, run `gh
+stack unstack <s>` (`gh api 'repos/{owner}/{repo}/pulls/<pr>' --jq
+.stack.number` names `<s>`; its PRs stay open, on their bases), and link
+the new order once the restacks are done. Without the extension, a line
+stays unregistered and lands as FINISH Step 2's restack requests say.
 
 ## Why the guard
 
