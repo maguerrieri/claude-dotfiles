@@ -459,7 +459,7 @@ cmd_status() {
 		      + " read=\(if $u.read_at then ($u.read_at | todate) else "never" end)"),
 		  (($st.usage_roots // {}) | to_entries[] | select((.value.hold_until // 0) > $now)
 		    | "usage-root \(.key) held until=\(.value.hold_until | todate) limit=\(.value.hold_limit // "unknown")"),
-		  ($p | to_entries[] | "held session=\(.key[0:8]) events=\(.value.events | length) for=\(ago(.value.first_at)) last=\(.value.last_hold // "none")\(if $now - .value.first_at >= $bound then " STALE" else "" end)"),
+		  ($p | to_entries[] | "held session=\(.key[0:8]) events=\(.value.events | length) for=\(ago(.value.first_at)) last=\(.value.last_hold // "none")\(if $now - .value.first_at >= $bound and ((.value.last_hold // "") | startswith("usage-limit ") | not) then " STALE" else "" end)"),
 		  (($st.feed // {}) | "feed last=\(.last_poll_iso // "never") status=\(.last_status // "none")"),
 		  (($st.pr_poll // {}) | if $on != "true" then "pr-poll off"
 		    else "pr-poll last=\(.last_iso // "never") status=\(.last_status // "none") mode=\(.mode // "normal") prs=\(.prs // 0) unread=\(.unread // 0) cost=\(.cost // "?") remaining=\(.remaining // "?")/\(.limit // "?") next=\(if (.next_at // 0) > 0 then (.next_at | todate) else "now" end)" end)'
@@ -1053,9 +1053,9 @@ listing_doubt() { # listing_doubt <config dir> <session id>: why that root's lis
 	listing=$(agents "$1") || return 0
 	jq -r --arg c "$1" --arg s "$2" --argjson l "$listing" '
 		if any($l[]; (.sessionId | type) == "string") | not then "the listing shows no session"
-		else [.subscriptions[] | select((.config_dir // "") == $c and .session_id != $s) | .session_id] | unique
+		else [(.subscriptions[], (.usage_watches // [])[]) | select((.config_dir // "") == $c and .session_id != $s) | .session_id] | unique
 		  | if length > 0 and (any(.[]; . as $o | any($l[]; .sessionId == $o)) | not)
-		    then "no other session subscribed in its root is listed either" else empty end
+		    then "no other session subscribed or watched in its root is listed either" else empty end
 		end' "$work_registry"
 }
 
@@ -1422,10 +1422,10 @@ deliver() { # deliver <session id>: the spike's state table, first match wins
 	# wake now starts a turn the limit rejects, which costs nothing but loses
 	# the wake (the #367 spike). So its events wait, and go with its reset
 	# wake (usage_pass).
-	local until ulimit
-	read -r until ulimit <<<"$(usage_hold_until "$sid")"
-	if [ -n "$until" ]; then
-		hold "$sid" "usage-limit $ulimit until $(iso "$until")"
+	local uhold
+	uhold=$(usage_hold "$sid")
+	if [ -n "$uhold" ]; then
+		hold "$sid" "$uhold"
 		return
 	fi
 	row=$(session_row "$cfg" "$sid") || {
@@ -1664,11 +1664,21 @@ session_cfg() { # session_cfg <session id>: the config dir its subscriptions or 
 	jq -r --arg s "$1" '[(.subscriptions[], (.usage_watches // [])[]) | select(.session_id == $s)] | last | .config_dir // empty' "$work_registry"
 }
 
-usage_hold_until() { # usage_hold_until <session id>: "<epoch> <limit>" while a watched session's limit hasn't reset, else nothing
+usage_hold() { # usage_hold <session id>: why a watched session's PR events wait for its reset wake, or nothing
+	# They wait while its limit hasn't reset, then until its reset wake is
+	# queued (usage_queue, which applies the stagger and a root's rehit
+	# hold), so they go out with it, never ahead of it. A cut-off no reset
+	# wake will follow (a terminal session's, or one past usage_rehits)
+	# holds them only until the reset.
 	[ "$usage_on" = true ] || return 0
-	jq -r --arg s "$1" --argjson now "$now" --argjson slack "$usage_slack" --slurpfile reg "$work_registry" "$usage_defs"'
+	jq -r --arg s "$1" --argjson now "$now" --argjson slack "$usage_slack" --argjson max "$usage_rehits" \
+		--slurpfile reg "$work_registry" "$usage_defs"'
 		select(any(($reg[0].usage_watches // [])[]; .session_id == $s))
-		| .usage[$s].cut // empty | wake_at($slack) as $w | select($now < $w) | "\($w) \(.limit)"' "$work_state"
+		| (.usage[$s] // {}) as $u | $u.cut // empty | wake_at($slack) as $w
+		| if $now < $w then "usage-limit \(.limit) until \($w | todate)"
+		  elif ($u.woken.uuid // "") != .uuid and ($u.skipped // "") != .uuid and ($u.rehits // 0) < $max
+		  then "usage-limit \(.limit) reset; its reset wake waits its turn"
+		  else empty end' "$work_state"
 }
 
 usage_tail=1048576 # bytes of a transcript read from its end: past many turns' bookkeeping lines, and its last turn
@@ -1749,10 +1759,14 @@ usage_note() { # usage_note <session id> <config dir> <what usage_entry printed>
 			edit "$work_state" --arg s "$sid" --argjson now "$now" '.usage[$s].read_at = $now | .usage[$s] |= del(.missing_since)'
 			return
 		fi
+		# A rehit needs the previous cut-off's own reset wake to have gone out:
+		# a cut-off after one that got none (past usage_rehits, or skipped) is
+		# the session's own turns running into the limit again, not the wake's.
 		edit "$work_state" --arg s "$sid" --arg k "$key" --argjson e "$e" --argjson now "$now" --argjson slack "$usage_slack" "$usage_defs"'
 			(.usage[$s] // {}) as $u
-			| ($u.woken != null and $e.at >= $u.woken.at) as $rehit
-			| .usage[$s] = ($u + {cut: $e, read_at: $now, rehits: (($u.rehits // 0) + (if $rehit then 1 else 0 end))}
+			| ($u.woken != null and $u.cut != null and $u.woken.uuid == $u.cut.uuid and $e.at >= $u.woken.at) as $rehit
+			| .usage[$s] = ($u + {cut: $e, read_at: $now, rehits: (($u.rehits // 0) + (if $rehit then 1 else 0 end)),
+			                      rehit: $rehit}
 			                | del(.missing_since, .skipped))
 			| if $rehit and ($e.limit == "five_hour" or $e.limit == "seven_day") then
 				($e | wake_at($slack)) as $w
@@ -1763,9 +1777,10 @@ usage_note() { # usage_note <session id> <config dir> <what usage_entry printed>
 				.pending[$s].events = [.pending[$s].events[] | select(.kind != "usage-reset")]
 				| if (.pending[$s].events | length) == 0 then .pending |= del(.[$s]) else . end
 			  else . end'
-		read -r was new <<<"$(jq -r --arg s "$sid" '.usage[$s] | "\(.rehits // 0) \(.cut | "limit=\(.limit) reset=\(.resets_at | todate) at=\(.at | todate)")"' "$work_state")"
+		read -r since was new <<<"$(jq -r --arg s "$sid" '.usage[$s] | "\(.rehit // false) \(.rehits // 0) \(.cut | "limit=\(.limit) reset=\(.resets_at | todate) at=\(.at | todate)")"' "$work_state")"
 		log "usage-cut session=$(short "$sid") $new rehits=$was"
-		[ "$was" -lt "$usage_rehits" ] ||
+		# Once, on the rehit that reaches the cap.
+		[ "$since" != true ] || [ "$was" -ne "$usage_rehits" ] ||
 			log "usage-gave-up session=$(short "$sid") rehits=$was: reset wakes ran into a limit $was times in a row; none until it is going again"
 		;;
 	esac
@@ -1805,7 +1820,9 @@ usage_queue() { # queues a reset wake for each watched session whose limit has r
 			| .pending[$s].events = [.pending[$s].events[] | select(.kind != "usage-reset")]
 				+ [{kind: "usage-reset", key: "usage-reset:\($c.uuid)", at: $iso,
 				    details: {limit: $c.limit, reset: ($c.resets_at | todate), cut: ($c.at | todate)}}]
-			| .pending[$s] |= del(.relay_unconfirmed)
+			# The usage hold is over, so whatever holds these events next is a
+			# hold of its own: its clock and stale report start now.
+			| .pending[$s] |= (del(.relay_unconfirmed, .stale_reported) | .first_at = $now)
 			| .usage[$s].woken = {uuid: $c.uuid, at: $now}
 			| .usage_roots[$k] = ((.usage_roots[$k] // {})
 			    | .woken = ([(.woken // [])[] | select(. > $now - $sp)] + [$now]))'
@@ -1830,8 +1847,11 @@ usage_pass() { # reads each watched session's last turn, once a usage_interval, 
 
 report_stale() {
 	local line
+	# A usage-limit hold isn't stuck: it ends at the reset, hours or days
+	# out, and its clock starts over when the reset wake is queued.
 	jq -r --argjson now "$now" --argjson bound "$hold_bound" '
 		.pending | to_entries[] | select(($now - .value.first_at) >= $bound and (.value.stale_reported | not))
+		| select((.value.last_hold // "") | startswith("usage-limit ") | not)
 		| "\(.key) \((($now - .value.first_at) / 60) | floor) \(.value.last_hold // "none" | gsub(" "; "_"))"' \
 		"$work_state" >"$run_tmp/stale"
 	while read -r sid mins why; do

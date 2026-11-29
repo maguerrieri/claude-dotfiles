@@ -31,7 +31,8 @@
 #      a session that isn't a background one
 #   1  the notifier ran and failed, this session has no id, or subscribe or
 #      usage-watch couldn't tell whether it runs in the background; the line
-#      says why
+#      says why. An unsubscribe that dropped the subscription but not the
+#      usage watch exits 1 too, and its line says which
 #   2  usage error
 #
 # Only a background session subscribes or signs up. The notifier resumes a
@@ -189,7 +190,10 @@ if [ "$cmd" = unsubscribe ]; then
 	if [ "$rc" -eq 0 ]; then
 		line="$first; ${out:-its usage watch dropped}"
 	elif [ "$rc" -ne 2 ]; then
-		say "$first; but pr-notifier usage-unwatch failed (exit $rc): ${out:-no output}"
+		# The subscription is gone, so the line says so first. Exit 1 all the
+		# same: a watch left behind can wake a replaced session beside its
+		# successor once a usage limit resets, and the caller only reports it.
+		say "$first; but its usage watch wasn't dropped: pr-notifier usage-unwatch failed (exit $rc): ${out:-no output}"
 		exit 1
 	fi
 fi

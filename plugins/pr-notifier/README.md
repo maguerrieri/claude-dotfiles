@@ -530,7 +530,12 @@ sessions), never by spending an allowance to cause one:
   changes nothing.
 - **Holding.** While a watched session's limit hasn't reset, delivery holds its PR events
   (`hold … reason=usage-limit <limit> until <time>`) instead of waking it into the limit,
-  where the wake would be lost.
+  where the wake would be lost, and after the reset until its reset wake is queued
+  (`usage-limit <limit> reset; its reset wake waits its turn`), so they go out with it,
+  under the stagger. A usage hold is never reported stale, however long the limit lasts,
+  and its clock starts over when the reset wake is queued. A cut-off no reset wake will
+  follow (a terminal session's, or one past `usage_rehits`) holds them only until the
+  reset.
 - **Waking.** Once `resetsAt` plus `usage_slack` has passed (and never sooner than five
   minutes after the cut-off itself, in case a reset was already past), a `usage-reset`
   event joins the session's held events and goes through the usual delivery: a relay to a
