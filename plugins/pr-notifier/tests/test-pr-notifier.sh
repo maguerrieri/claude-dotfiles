@@ -2107,6 +2107,43 @@ record yes 'a session gone with every other one watched in its root is kept' \
 	"$(logged 'reason=session-gone; kept: no other session subscribed or watched in its root is listed either')"
 record 'o/r#7@aaaaaaaa' 'its subscription stays' "$(subs)"
 
+# Reset wakes held for a busy session count against the batch until they
+# land, so wakes that waited can't go out together (#368's Codex review).
+ureset
+for s in "$SID2" "$SID3"; do CLAUDE_CODE_SESSION_ID=$s nt "$T0" usage-watch --name x >/dev/null; done
+agents "$(agent busy)" "$(agent busy "$SID2")" "$(agent busy "$SID3")"
+settings '{"usage_batch":1}'
+cutoff "$SID" "$CUT" "$RESET"
+cutoff "$SID2" $((T0 + 200)) "$RESET"
+cutoff "$SID3" $((T0 + 300)) "$RESET"
+nt "$UWAKE" check
+nt $((UWAKE + 300)) check
+nt $((UWAKE + 600)) check
+record 1 'three busy cut-offs over three windows queue one reset wake, which waits to land' \
+	"$(grep -c 'usage-wake session=' "$PR_NOTIFIER_HOME/notifier.log")"
+agents "$(agent stopped)" "$(agent stopped "$SID2")" "$(agent stopped "$SID3")"
+nt $((UWAKE + 660)) check
+record aaaaaaaa 'once they stop, only that one is resumed' "$(resumed)"
+nt $((UWAKE + 900)) check
+record aaaaaaaa 'and the window counts from when it landed' "$(resumed)"
+nt $((UWAKE + 960)) check
+record 'aaaaaaaa,bbbbbbbb' 'then the next goes' "$(resumed)"
+
+# usage_watch: false also drops a reset wake already queued, and keeps the PR events held with it.
+reset
+CLAUDE_CODE_SESSION_ID=$SID nt "$T0" usage-watch >/dev/null
+agents "$(agent busy)"
+cutoff "$SID" "$CUT" "$RESET"
+nt "$UWAKE" check
+record 1 'a busy session holds its queued reset wake' "$(held)"
+timeline 7 "$(comment 7 101 mari User "$T1")"
+settings '{"usage_watch":false}'
+agents "$(agent stopped)"
+nt $((UWAKE + 400)) check
+record 1 'turned off, the session is woken for its PR event only' "$(wakes)"
+record '0|1' 'with no usage line, the PR event delivered' "$(prompt | grep -c usage-reset)|$(prompt | events | grep -c '^- comment')"
+record yes 'the dropped reset wake is logged' "$(logged 'usage-off dropped=queued-reset-wakes')"
+
 # usage_watch: false turns it off.
 ureset
 settings '{"usage_watch":false}'

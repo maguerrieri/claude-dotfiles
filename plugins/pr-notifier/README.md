@@ -545,7 +545,9 @@ sessions), never by spending an allowance to cause one:
 - **The stagger.** Sessions on one account reach their reset together, and waking them
   all at once can spend the fresh allowance at once and trip the limit again. So at most
   `usage_batch` (2) reset wakes go out per root per `usage_spacing` (five minutes), oldest
-  cut-off first.
+  cut-off first. The batch counts the wakes that landed in the window and those queued but
+  still waiting to be delivered (a busy session's, a refused resume's), so wakes that
+  waited can't all go out together.
 - **Rehits.** A session whose next turn after a reset wake is another cut-off ran into a
   limit again (another limit still applied, or a spend cap). It waits for that limit's
   reset, and after `usage_rehits` (3) such wakes in a row it gets none until a turn of its
@@ -646,7 +648,7 @@ budget of its own.
 | `owner_text_cap` | `500` | Characters of one item's quoted text (at least 20, at most 100000); a longer one is cut and marked `text=truncated` |
 | `owner_text_budget` | `4000` | Characters of quoted text in one wake (at most 100000); an item that doesn't fit in what is left of it is marked `text=omitted` |
 | `wake_path` | the notifier's own `PATH` | The `PATH` every `claude` call gets, and the one a resume merges behind the session's own |
-| `usage_watch` | `true` | `false` turns the usage-limit reset wake off: no transcript is read, no PR event held for it, and no session woken |
+| `usage_watch` | `true` | `false` turns the usage-limit reset wake off: no transcript is read, no PR event held for it, a reset wake already queued is dropped (the PR events with it stay), and no session woken for a reset |
 | `usage_interval` | `60` | Seconds between reads of a watched session's transcript, less five of slack |
 | `usage_slack` | `60` | Seconds after a limit's reset before its session is woken |
 | `usage_batch` | `2` | Reset wakes per root per `usage_spacing` (at least 1) |

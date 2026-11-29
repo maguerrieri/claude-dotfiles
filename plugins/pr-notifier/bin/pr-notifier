@@ -1106,6 +1106,13 @@ finish_wake() { # finish_wake <session id> <how> [log detail] [event ids, a JSON
 	jq -c --arg s "$sid" --argjson ids "$ids" \
 		'[.pending[$s].events[] | select("\(.pr)|\(.key)" as $i | $ids | index($i))]' "$work_state" >"$run_tmp/landed"
 	log "wake session=$(short "$sid") how=$2 prs=$(jq -r '[.[].pr | strings] | unique | join(",")' "$run_tmp/landed") events=$(jq -r length "$run_tmp/landed")$(jq -r 'if any(.[]; .kind == "usage-reset") then " usage-reset=yes" else "" end' "$run_tmp/landed")${3:+ $3}"
+	# A reset wake that landed counts toward its root's usage_batch for
+	# usage_spacing (usage_queue).
+	if jq -e 'any(.[]; .kind == "usage-reset")' "$run_tmp/landed" >/dev/null; then
+		ref=$(session_cfg "$sid")
+		edit "$work_state" --arg k "${ref:-default}" --argjson now "$now" --argjson sp "$usage_spacing" \
+			'.usage_roots[$k] = ((.usage_roots[$k] // {}) | .woken = ([(.woken // [])[] | select(. > $now - $sp)] + [$now]))'
+	fi
 	# The final wake for a PR that merged or closed ends its subscription, if
 	# the PR is still merged or closed as last read: one reopened since its
 	# close was queued keeps its subscribers.
@@ -1798,8 +1805,16 @@ usage_queue() { # queues a reset wake for each watched session whose limit has r
 	while IFS=$us read -r sid cfg; do
 		[ -n "$sid" ] || continue
 		key=${cfg:-default}
-		read -r held_until count <<<"$(jq -r --arg k "$key" --argjson now "$now" --argjson sp "$usage_spacing" '
-			.usage_roots[$k] // {} | "\(.hold_until // 0 | floor) \([(.woken // [])[] | select(. > $now - $sp)] | length)"' "$work_state")"
+		# The root's reset wakes in this window: those that landed within
+		# usage_spacing (finish_wake records them) and those queued but not
+		# yet delivered (a busy session's, a refused resume's), so wakes that
+		# wait can't pile up and go out together.
+		read -r held_until count <<<"$(jq -r --arg k "$key" --argjson now "$now" --argjson sp "$usage_spacing" \
+			--slurpfile reg "$work_registry" '. as $st
+			| [($reg[0].usage_watches // [])[] | select((.config_dir // "default") == $k) | .session_id] as $mine
+			| ($st.usage_roots[$k] // {}) as $r
+			| "\($r.hold_until // 0 | floor) \(([($r.woken // [])[] | select(. > $now - $sp)] | length)
+			    + ([$mine[] | select(any(($st.pending[.].events // [])[]; .kind == "usage-reset"))] | length))"' "$work_state")"
 		# The root's limit came back for a session woken earlier (usage_note),
 		# or this window's wakes are spent: the rest wait, in the same order.
 		[ "$now" -ge "$held_until" ] || continue
@@ -1823,16 +1838,23 @@ usage_queue() { # queues a reset wake for each watched session whose limit has r
 			# The usage hold is over, so whatever holds these events next is a
 			# hold of its own: its clock and stale report start now.
 			| .pending[$s] |= (del(.relay_unconfirmed, .stale_reported) | .first_at = $now)
-			| .usage[$s].woken = {uuid: $c.uuid, at: $now}
-			| .usage_roots[$k] = ((.usage_roots[$k] // {})
-			    | .woken = ([(.woken // [])[] | select(. > $now - $sp)] + [$now]))'
+			| .usage[$s].woken = {uuid: $c.uuid, at: $now}'
 		log "usage-wake session=$(short "$sid") root=$key $(jq -r --arg s "$sid" '.usage[$s].cut | "limit=\(.limit) reset=\(.resets_at | todate) at=\(.at | todate)"' "$work_state")"
 	done <"$run_tmp/usage-due"
 }
 
 usage_pass() { # reads each watched session's last turn, once a usage_interval, then queues the reset wakes due
-	[ "$usage_on" = true ] || return 0
 	local sid cfg read_at
+	if [ "$usage_on" != true ]; then
+		# Off: a reset wake queued before it was turned off goes too, so no
+		# session is woken for a reset alone. PR events held with it stay.
+		if jq -e '[.pending[]?.events[]? | select(.kind == "usage-reset")] | length > 0' "$work_state" >/dev/null; then
+			edit "$work_state" '.pending |= (map_values(.events |= map(select(.kind != "usage-reset")))
+				| with_entries(select((.value.events | length) > 0)))'
+			log "usage-off dropped=queued-reset-wakes"
+		fi
+		return 0
+	fi
 	jq -r '(.usage_watches // [])[] | "\(.session_id)\u001f\(.config_dir // "")"' "$work_registry" >"$run_tmp/watches"
 	[ -s "$run_tmp/watches" ] || return 0
 	while IFS=$us read -r sid cfg; do
