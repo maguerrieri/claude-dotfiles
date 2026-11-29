@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# replay-check.sh — does one range of commits replay another exactly?
+#
+#   replay-check.sh <old-base> <old-head> <new-base> <new-head>
+#
+# Exits 0 when <new-base>..<new-head> replays <old-base>..<old-head> commit
+# for commit: both linear (no merge commit on either side), as many commits,
+# and each new commit's tree exactly its old counterpart merged onto the new
+# commit before it (git merge-tree --write-tree --merge-base, the merge a
+# cherry-pick makes). The same changes, in the same places, with nothing
+# added, byte for byte. git cherry and git range-diff don't promise that:
+# cherry compares patch ids, which ignore whitespace, range-diff compares
+# patches, in which two different binary files read the same, and neither
+# sees a merge commit. A server-side rebase of a registered GitHub stack
+# passes, and so does a plain git rebase onto a new base that needed no
+# conflict resolution, even where the new base changed the lines around a
+# change.
+#
+# Exits 1 otherwise, with one line on stderr saying why: a merge commit, a
+# count that differs, a replayed commit whose tree differs, a merge that
+# conflicts, a commit missing from this checkout, more than 200 commits, an
+# empty old range, or a git too old for merge-tree's --merge-base (before
+# 2.40). Exits 2 on a usage error. Reads only this checkout, so fetch both
+# ranges first.
+#
+# For ticket-workflow's START Step 8 (starting from the remote after a
+# server-side rebase) and FINISH Steps 1 and 2, in skills/ticket-workflow/.
+# Standalone on purpose (git only), and written for macOS's /bin/bash 3.2.
+set -uo pipefail
+
+usage="usage: replay-check.sh <old-base> <old-head> <new-base> <new-head>"
+if [ $# -ne 4 ]; then
+	echo "$usage" >&2
+	exit 2
+fi
+
+sha_re='^[0-9a-f]{40}$'
+no() {
+	echo "replay-check.sh: $*" >&2
+	exit 1
+}
+commit() { # commit <rev>: its full sha, or nothing
+	local c
+	c=$(git rev-parse --verify --quiet "$1^{commit}" 2>/dev/null) || return 1
+	[[ $c =~ $sha_re ]] && printf '%s\n' "$c"
+}
+
+ob=$(commit "$1") || no "no commit $1 in this checkout"
+oh=$(commit "$2") || no "no commit $2 in this checkout"
+nb=$(commit "$3") || no "no commit $3 in this checkout"
+nh=$(commit "$4") || no "no commit $4 in this checkout"
+[ "$ob" != "$oh" ] || no "$1..$2 is empty"
+git merge-base --is-ancestor "$ob" "$oh" 2>/dev/null || no "$1 isn't an ancestor of $2"
+git merge-base --is-ancestor "$nb" "$nh" 2>/dev/null || no "$3 isn't an ancestor of $4"
+[ -z "$(git rev-list --merges "$ob..$oh" 2>/dev/null)" ] || no "$1..$2 holds a merge commit"
+[ -z "$(git rev-list --merges "$nb..$nh" 2>/dev/null)" ] || no "$3..$4 holds a merge commit"
+
+old_list=$(git rev-list --reverse "$ob..$oh" 2>/dev/null) || no "can't list $1..$2"
+new_list=$(git rev-list --reverse "$nb..$nh" 2>/dev/null) || no "can't list $3..$4"
+n=$(printf '%s' "$old_list" | grep -c . || true)
+m=$(printf '%s' "$new_list" | grep -c . || true)
+[ "$n" -le 200 ] || no "$1..$2 has more than 200 commits"
+[ "$m" = "$n" ] || no "$3..$4 has $m commits, and $1..$2 has $n"
+
+prev_o=$ob
+prev_n=$nb
+i=1
+while [ "$i" -le "$n" ]; do
+	o=$(printf '%s\n' "$old_list" | sed -n "${i}p")
+	c=$(printf '%s\n' "$new_list" | sed -n "${i}p")
+	tree=$(git merge-tree --write-tree --no-messages --merge-base="$prev_o" "$prev_n" "$o" 2>/dev/null) ||
+		no "commit $i of $1..$2 ($o) doesn't replay cleanly onto $prev_n (a conflict, or a git before 2.40)"
+	tree=$(printf '%s\n' "$tree" | head -n 1)
+	[[ $tree =~ $sha_re ]] || no "git merge-tree printed no tree for commit $i (a git before 2.40?)"
+	[ "$tree" = "$(git rev-parse --verify --quiet "$c^{tree}" 2>/dev/null)" ] ||
+		no "commit $i of $3..$4 ($c) isn't commit $i of $1..$2 ($o) replayed: its tree differs"
+	prev_o=$o
+	prev_n=$c
+	i=$((i + 1))
+done
+exit 0

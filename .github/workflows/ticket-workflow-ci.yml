@@ -35,6 +35,8 @@ jobs:
         run: bash plugins/ticket-workflow/tests/test-gh-rest-list.sh
       - name: GitHub-verified check tests
         run: bash plugins/ticket-workflow/tests/test-gh-verified.sh
+      - name: Replay check tests
+        run: bash plugins/ticket-workflow/tests/test-replay-check.sh
       - name: Owner-check tests
         run: bash plugins/ticket-workflow/tests/test-owner-check.sh
       - name: Owner-approval tests (the owner's approving review as a merge grant)
