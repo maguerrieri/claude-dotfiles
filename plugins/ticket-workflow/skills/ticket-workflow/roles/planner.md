@@ -61,10 +61,11 @@ it. You are the **root**: the one session that sees the entire initiative.
   merge-authority bullet below). The grant has to name every layer it
   lands: FINISH Step 2 won't merge a layer while its base is the open branch
   of the one below, and a grant for the bottom alone lands the bottom alone.
-  Run your own FINISH once over them. Step 1's gate runs on each at its
-  current head, in its own temporary worktree as that bullet says. Step 2
-  links them if they aren't registered (START Step 7's command), then lands
-  them one at a time from the bottom, each by an async merge pinned to the
+  Register them first if they aren't (*Registering a line*, below), since
+  FINISH registers no more than two layers itself, then run your own FINISH
+  once over them. Step 1's gate runs on each at its current head, in its own
+  temporary worktree as that bullet says. Step 2 lands them one at a time
+  from the bottom, each by an async merge pinned to the
   head its gate checked. A layer that the merge below rebased server-side
   lands only when its new head replays the gated one commit for commit
   (FINISH Step 2). The heads that land are the ones the owner reviewed and
