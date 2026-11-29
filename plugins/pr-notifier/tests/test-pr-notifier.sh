@@ -2328,6 +2328,20 @@ turn "$SID" $((CUT + 20))
 nt $((CUT + 80)) check
 record aaaaaaaa 'and a reply ends nothing' "$(watches)"
 
+# Dropping a watch cancels a sign-up no check has taken in yet, watch or
+# not, so a replaced session isn't watched again (round 4 of #368's Codex review).
+reset
+hookrun "$CUT" "$SID" rate_limit
+out=$(nt "$CUT" unsubscribe o/r#7 --session "$SID" --with-usage-watch)
+nt $((CUT + 10)) check
+record "|pr-notifier: unsubscribed aaaaaaaa from o/r#7, and stopped watching it for a usage-limit reset" \
+	'unsubscribe --with-usage-watch cancels a pending sign-up, with no watch yet' "$(watches)|$out"
+record yes 'and logs it' "$(logged 'usage-unwatch session=aaaaaaaa reason=requested dropped=sign-up')"
+hookrun "$CUT" "$SID2" rate_limit
+nt "$CUT" usage-unwatch --session "$SID2" >/dev/null
+nt $((CUT + 20)) check
+record '' 'so does usage-unwatch' "$(watches)"
+
 # usage_watch: false drops a sign-up unread.
 reset
 nt "$T0" unsubscribe o/r#7 --session "$SID" >/dev/null
