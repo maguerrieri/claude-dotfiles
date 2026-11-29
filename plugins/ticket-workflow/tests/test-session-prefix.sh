@@ -247,7 +247,7 @@ for sh in "${shells[@]}"; do
 done
 
 # Every copy of the ID filter in the docs is the same filter.
-filters=$(grep -rhoE 'def issue_id: [^;]*;' "$skill" "$plugin/commands" | sort -u | wc -l | tr -d ' ')
+filters=$(grep -rhoE 'def issue_id: [^;]*;' "$plugin/skills" | sort -u | wc -l | tr -d ' ')
 record '1' 'one issue_id filter across the docs' "$filters"
 
 finish

@@ -1,8 +1,11 @@
 ---
+name: spawn-epic
 description: Use when asked to run a whole epic hands-off in the background ("kick off the auth epic while I'm away"), or when /spawn-epic appears anywhere in the message
 argument-hint: <epic-id> [briefing] [--finish] [--coordinate | --independent]
 ---
 Spawn a background epic run for: **$ARGUMENTS**
+
+When the line above shows no arguments (this skill loaded on its own trigger rather than typed), take them from the request instead, wherever the steps below use them.
 
 Thin launcher over `/start-epic`: spawn ONE background session that runs the full EPIC cycle, then hand back immediately. Don't run any EPIC step yourself — no fetching the epic beyond its title (step 3, and only for a repo that declares `Session projects:`), no enumerating children, no Step 0 beyond the model lookup in step 2 and step 3's reads; the spawned session does all of it.
 
@@ -39,7 +42,7 @@ launch_dir=$(git worktree list --porcelain 2>/dev/null | head -1 | sed 's/^workt
 
    With a model resolved in step 2, the last line gains `--model "<model>"`, quoted, right after `--bg`, and nothing else in it changes (`… env -u CLAUDE_SESSION_ID claude --bg --model "<model>" --name …`).
 
-   **Cloud** — one `create_session` call; the prompt travels as JSON, so no shell quoting applies (`$ARGUMENTS` below is this command's argument placeholder, substituted into the text before you see it — the same token the local heredoc carries — not a shell variable; what you pass is the user's actual arguments). `outcome_branch: epic-<epic-id-lower>-orchestrator` — the orchestrator pushes no branch of its own (its children get theirs from the EPIC phase's Step 5), but without `outcome_branch` the session has no resolved repo and files under "Other" in the sidebar (`backends/cloud.md`); the name is for attribution and never reaches origin unless the orchestrator pushes, which it doesn't. No `Notify:` (no cross-session channel on cloud). `source_revision` only when the briefing pins a base branch (the directive also travels in the prompt, and EPIC Step 4 gives a briefing `Base branch:` first precedence, so the orchestrator's checkout and its roots' bases agree); `model` only when step 2 resolved one, as one more field (`"model": "<model>"`), and omitted otherwise; `source_url` always — the clone URL of the repo the work targets (`git remote get-url origin` when that's the current checkout; the named repo's URL when the briefing names another):
+   **Cloud** — one `create_session` call; the prompt travels as JSON, so no shell quoting applies (`$ARGUMENTS` below is this skill's argument placeholder, substituted into the text before you see it — the same token the local heredoc carries — not a shell variable; what you pass is the user's actual arguments). `outcome_branch: epic-<epic-id-lower>-orchestrator` — the orchestrator pushes no branch of its own (its children get theirs from the EPIC phase's Step 5), but without `outcome_branch` the session has no resolved repo and files under "Other" in the sidebar (`backends/cloud.md`); the name is for attribution and never reaches origin unless the orchestrator pushes, which it doesn't. No `Notify:` (no cross-session channel on cloud). `source_revision` only when the briefing pins a base branch (the directive also travels in the prompt, and EPIC Step 4 gives a briefing `Base branch:` first precedence, so the orchestrator's checkout and its roots' bases agree); `model` only when step 2 resolved one, as one more field (`"model": "<model>"`), and omitted otherwise; `source_url` always — the clone URL of the repo the work targets (`git remote get-url origin` when that's the current checkout; the named repo's URL when the briefing names another):
 
 ```
 create_session({
@@ -51,7 +54,7 @@ create_session({
 })
 ```
 
-   Mind `backends/cloud.md`'s slash-command caveat: a prompt that *begins* with `/start-epic` is dispatched as a command before the model runs, and an environment where the plugin isn't installed rejects the launch ("Unknown command"). The child inherits your environment, so if *you* reached this command as a slash command the prompt above is right; if you are following this file because the command wasn't there, open the prompt with prose instead — `Run the epic <epic-id>. Read <path>/plugins/ticket-workflow/skills/ticket-workflow/SKILL.md and its phases/epic.md and follow the EPIC phase for: $ARGUMENTS` — then the `Role: epic-coordinator` line.
+   Mind `backends/cloud.md`'s slash-command caveat: a prompt that *begins* with `/start-epic` is dispatched as a command before the model runs, and an environment where the plugin isn't installed rejects the launch ("Unknown command"). The child inherits your environment, so if *you* reached this skill as a slash command or through the Skill tool, the plugin is installed and the prompt above is right; if you are following this file from a checkout because the skill wasn't there, open the prompt with prose instead — `Run the epic <epic-id>. Read <path>/plugins/ticket-workflow/skills/ticket-workflow/SKILL.md and its phases/epic.md and follow the EPIC phase for: $ARGUMENTS` — then the `Role: epic-coordinator` line.
 
    `<quick description>`: an under-5-word summary of the epic, recognizable in the session list. The `epic —` marker distinguishes this orchestrator session from the `<epic-id-lower>-<id-lower>` child sessions it will spawn.
 
