@@ -1798,6 +1798,271 @@ timeline 7 "$(comment 7 101 mari User "$T1")"
 nt "$T" check
 record '0|1' "an unreadable claude agents listing holds" "$(wakes)|$(held)"
 
+# --- the usage-limit reset wake (#367) ----------------------------------------------
+
+# A transcript's last turns, as Claude Code writes them (the README's spike):
+# an ordinary reply, or the synthetic entry a usage limit leaves instead,
+# followed by bookkeeping lines that are no turn.
+turn() { # turn <session id> <at epoch> [type]: an ordinary last turn
+	local f=$HOME/.claude/projects/p/$1.jsonl
+	mkdir -p "${f%/*}"
+	jq -cn --arg t "$(iso "$2")" --arg ty "${3:-assistant}" '{type: $ty, uuid: "ok-\($t)", timestamp: ($t | sub("Z$"; ".000Z")),
+		isSidechain: false, message: {model: "claude-opus-5-5", content: [{type: "text", text: "done"}], stop_reason: "end_turn"}}' >>"$f"
+}
+cutoff() { # cutoff <session id> <at epoch> <resets_at epoch> [limit] [sidechain]: the entry a usage limit leaves
+	local f=$HOME/.claude/projects/p/$1.jsonl
+	mkdir -p "${f%/*}"
+	jq -cn --arg t "$(iso "$2")" --argjson r "$3" --arg l "${4:-five_hour}" --argjson side "${5:-false}" '{type: "assistant",
+		uuid: "cut-\($t)", timestamp: ($t | sub("Z$"; ".335Z")), isSidechain: $side,
+		message: {model: "<synthetic>", role: "assistant", content: [{type: "text", text: "You have hit your 5-hour limit"}],
+		          usage: {input_tokens: 0, output_tokens: 0}},
+		apiError: "usage_limit_reached", apiErrorStatus: 429, error: "rate_limit", isApiErrorMessage: true,
+		apiErrorParams: {rate_limit_info: {status: "rejected", resetsAt: $r, rateLimitType: $l, overageStatus: "rejected"}},
+		quotaLimits: {status: "rejected", resetsAt: $r, rateLimitType: $l}}' >>"$f"
+	printf '%s\n' '{"type":"last-prompt"}' '{"type":"cost-state"}' >>"$f"
+}
+ureset() { # a session signed up for the usage wake alone, no PR
+	reset
+	nt "$T0" unsubscribe o/r#7 --session "$SID" >/dev/null
+	CLAUDE_CODE_SESSION_ID=$SID nt "$T0" usage-watch --name 'r #7: x' >/dev/null
+}
+watches() { jq -r '[(.usage_watches // [])[] | .session_id[0:8]] | join(",")' "$PR_NOTIFIER_HOME/registry.json"; }
+resumed() { grep -- '--bg --resume' "$STUB/claude.log" 2>/dev/null | cut -d'|' -f1 | cut -d' ' -f3 | cut -c1-8 | paste -sd, -; }
+SID3=dddddddd-1111-2222-3333-444444444444
+CUT=$((T0 + 100))
+RESET=$((T0 + 3600))
+UWAKE=$((RESET + 60)) # the reset, plus usage_slack
+
+ureset
+record 'aaaaaaaa|r #7: x|null' 'usage-watch records the session, its name, and no root when unset' \
+	"$(jq -r '.usage_watches[0] | "\(.session_id[0:8])|\(.name)|\(.config_dir)"' "$PR_NOTIFIER_HOME/registry.json")"
+record "$PATH" "and the session's own PATH" "$(jq -r '.usage_watches[0].path' "$PR_NOTIFIER_HOME/registry.json")"
+record yes 'and logs it' "$(logged 'usage-watch session=aaaaaaaa name="r #7: x" root=default')"
+CLAUDE_CODE_SESSION_ID=$SID nt "$T0" usage-watch >/dev/null
+record 1 'watching again keeps one watch' "$(jq '.usage_watches | length' "$PR_NOTIFIER_HOME/registry.json")"
+CLAUDE_CODE_SESSION_ID=$SID PATH="/sub/bin:$PATH" nt "$T0" subscribe o/r#7 >/dev/null
+record "/sub/bin:$PATH" "a subscribe from the session moves its watch's PATH too" "$(jq -r '.usage_watches[0].path' "$PR_NOTIFIER_HOME/registry.json")"
+PATH="/shell/bin:$PATH" nt "$T0" usage-watch --session "$SID" >/dev/null
+record "/sub/bin:$PATH" "a usage-watch for the session from another shell keeps the recorded PATH" \
+	"$(jq -r '.usage_watches[0].path' "$PR_NOTIFIER_HOME/registry.json")"
+nt "$T0" usage-watch >/dev/null 2>&1
+record 1 'usage-watch with no session id is refused' $?
+nt "$T0" usage-watch --session nope >/dev/null 2>&1
+record 1 'and with a malformed one' $?
+nt "$T0" usage-unwatch --session "$SID" >/dev/null
+record '' 'usage-unwatch removes the watch' "$(watches)"
+record 'o/r#7@aaaaaaaa' 'and leaves the subscription' "$(subs)"
+
+# A session that finished normally is never woken, however long it waits.
+ureset
+turn "$SID" "$CUT"
+nt $((T0 + 200)) check
+nt $((T0 + 90000)) check
+record 0 'a watched session whose last turn is an ordinary one is never woken' "$(wakes)"
+record no 'and the check ran, watches alone being enough' "$(logged 'check skipped=no-subscriptions')"
+record no 'and read no PR: a watch costs GitHub nothing' "$(has "$STUB/gh.log" notifications)"
+
+# The cut-off, the wait, and the reset wake.
+ureset
+cutoff "$SID" "$CUT" "$RESET"
+nt $((T0 + 200)) check
+record 0 'a cut-off session is not woken before its limit resets' "$(wakes)"
+record yes 'the cut-off is logged with its limit, reset and time' \
+	"$(logged "usage-cut session=aaaaaaaa limit=five_hour reset=$(iso "$RESET") at=$(iso "$CUT") rehits=0")"
+st=$(nt $((T0 + 200)) status | grep '^usage-watch ')
+record yes 'status shows the watch with its cut-off and when it will wake' \
+	"$(case $st in *"cut=five_hour at=$(iso "$CUT") reset=$(iso "$RESET") wake=$(iso "$UWAKE") read=$(iso $((T0 + 200)))"*) echo yes ;; *) echo "no: $st" ;; esac)"
+record "aaaaaaaa|five_hour|$RESET" 'and status --json the watch and what it read' \
+	"$(nt $((T0 + 200)) status --json | jq -r '"\(.usage_watches[0].session_id[0:8])|\(.usage[.usage_watches[0].session_id].cut | "\(.limit)|\(.resets_at)")"')"
+nt "$RESET" check
+record 0 'nor at the reset itself, within usage_slack' "$(wakes)"
+nt "$UWAKE" check
+record 1 'once it has reset, the stopped session is resumed' "$(wakes)"
+record "pr-notifier wake v1: the usage limit that cut this session off appears to have reset." 'with the usage header' \
+	"$(prompt | head -1 | sed 's/\. .*/./')"
+record yes 'which says it may carry on, and that a finished session has nothing to do' \
+	"$(prompt | head -1 | grep -q 'you may carry on with it, after re-deriving where you were from your branch, your PR and your tracker rather than from memory. If you had finished, there is nothing to do.$' && echo yes || echo no)"
+record "usage-reset limit=five_hour reset=$(iso "$RESET") cut=$(iso "$CUT")" 'then the usage-reset line' "$(prompt | sed -n 2p)"
+record 2 'and nothing else' "$(prompt | wc -l | tr -d ' ' | awk '{ print $1 + 1 }')"
+record 'yes|yes' 'the queue and the wake are logged' \
+	"$(logged "usage-wake session=aaaaaaaa root=default limit=five_hour")|$(logged 'wake session=aaaaaaaa how=stopped prs= events=1 usage-reset=yes')"
+nt $((UWAKE + 300)) check
+record 1 'the same cut-off wakes it once' "$(wakes)"
+
+# A cut-off session that never signed up is left alone.
+reset
+cutoff "$SID" "$CUT" "$RESET"
+nt $((T0 + 90000)) check
+record 0 'a cut-off session with no watch is never woken for the reset' "$(wakes)"
+
+# Its PR's events wait for the reset, and go in the one wake.
+reset
+CLAUDE_CODE_SESSION_ID=$SID nt "$T0" usage-watch >/dev/null
+cutoff "$SID" "$CUT" "$RESET"
+timeline 7 "$(comment 7 101 mari User "$T1")"
+nt "$T" check
+record '0|1' "an owner comment for a cut-off watched session waits, held" "$(wakes)|$(held)"
+record yes 'and the hold says why and until when' "$(logged "hold session=aaaaaaaa reason=usage-limit five_hour until $(iso "$UWAKE")")"
+nt "$UWAKE" check
+record 1 'at the reset one wake carries both' "$(wakes)"
+record 'pr-notifier wake v1: GitHub activity' 'the PR header first' "$(prompt | head -1 | cut -c1-36)"
+record '- comment https://github.com/o/r/pull/7#issuecomment-101' 'then the PR event' "$(prompt | events | sed -n 2p)"
+record usage-reset 'and the usage-reset line last' "$(prompt | tail -1 | cut -d' ' -f1)"
+record 'o/r#7@aaaaaaaa|aaaaaaaa' 'and the subscription and the watch both stay' "$(subs)|$(watches)"
+
+# A watched session that finished normally gets its PR's events at once.
+reset
+CLAUDE_CODE_SESSION_ID=$SID nt "$T0" usage-watch >/dev/null
+turn "$SID" "$CUT"
+timeline 7 "$(comment 7 101 mari User "$T1")"
+nt "$T" check
+record 1 "a watched session that isn't cut off is woken for its PR as before" "$(wakes)"
+record 'pr-notifier wake v1: GitHub activity|0' 'with no usage line' "$(prompt | head -1 | cut -c1-36)|$(prompt | grep -c usage-reset)"
+
+# The stagger: usage_batch a root per usage_spacing, oldest cut-off first.
+ureset
+for s in "$SID2" "$SID3"; do CLAUDE_CODE_SESSION_ID=$s nt "$T0" usage-watch --name x >/dev/null; done
+agents "$(agent stopped)" "$(agent stopped "$SID2")" "$(agent stopped "$SID3")"
+cutoff "$SID" $((T0 + 300)) "$RESET"
+cutoff "$SID2" "$CUT" "$RESET"
+cutoff "$SID3" $((T0 + 200)) "$RESET"
+nt "$UWAKE" check
+record 2 'with three cut-offs due at once, two are woken' "$(wakes)"
+record 'bbbbbbbb,dddddddd' 'the two oldest cut-offs' "$(resumed | tr ',' '\n' | sort | paste -sd, -)"
+nt $((UWAKE + 120)) check
+record 2 'the third waits out usage_spacing' "$(wakes)"
+nt $((UWAKE + 300)) check
+record 'aaaaaaaa' 'then goes next' "$(resumed | cut -d, -f3)"
+ureset
+for s in "$SID2" "$SID3"; do CLAUDE_CODE_SESSION_ID=$s nt "$T0" usage-watch --name x >/dev/null; done
+agents "$(agent stopped)" "$(agent stopped "$SID2")" "$(agent stopped "$SID3")"
+for s in "$SID" "$SID2" "$SID3"; do cutoff "$s" "$CUT" "$RESET"; done
+settings '{"usage_batch":3}'
+nt "$UWAKE" check
+record 3 'usage_batch sets how many at a time' "$(wakes)"
+
+# A reset wake that runs into a limit again waits for that one, and an
+# account-wide one holds the root's other reset wakes until it resets too.
+ureset
+CLAUDE_CODE_SESSION_ID=$SID2 nt "$T0" usage-watch --name x >/dev/null
+agents "$(agent stopped)" "$(agent stopped "$SID2")"
+settings '{"usage_batch":1}'
+cutoff "$SID" "$CUT" "$RESET"
+cutoff "$SID2" $((T0 + 200)) "$RESET"
+nt "$UWAKE" check
+record aaaaaaaa 'with a batch of one, the oldest cut-off goes first' "$(resumed)"
+WEEK=$((T0 + 90000))
+cutoff "$SID" $((UWAKE + 10)) "$WEEK" seven_day
+nt $((UWAKE + 70)) check
+record yes 'its new cut-off counts as a rehit' \
+	"$(logged "usage-cut session=aaaaaaaa limit=seven_day reset=$(iso "$WEEK") at=$(iso $((UWAKE + 10))) rehits=1")"
+nt $((UWAKE + 400)) check
+record 1 "the root's other session waits for the weekly reset too" "$(wakes)"
+record yes 'and status shows the root held' \
+	"$(nt $((UWAKE + 400)) status | grep -q "^usage-root default held until=$(iso $((WEEK + 60))) limit=seven_day$" && echo yes || echo no)"
+nt $((WEEK + 60)) check
+record 'aaaaaaaa,bbbbbbbb' 'then it goes, before the session that hit the limit again, whose cut-off is newer' "$(resumed)"
+
+# usage_rehits reset wakes in a row that run into a limit end the watch's wakes until the session is going again.
+ureset
+settings '{"usage_rehits":1}'
+cutoff "$SID" "$CUT" "$RESET"
+nt "$UWAKE" check
+cutoff "$SID" $((UWAKE + 10)) $((T0 + 9000))
+nt $((UWAKE + 70)) check
+record yes 'one rehit too many is logged' "$(logged 'usage-gave-up session=aaaaaaaa rehits=1')"
+nt $((T0 + 90000)) check
+record 1 'and no reset wake follows' "$(wakes)"
+turn "$SID" $((T0 + 90010))
+nt $((T0 + 90100)) check
+record yes 'an ordinary turn clears it' "$(logged 'usage-recovered session=aaaaaaaa limit=five_hour after-wake=yes')"
+cutoff "$SID" $((T0 + 90200)) $((T0 + 95000))
+nt $((T0 + 90300)) check
+nt $((T0 + 95060)) check
+record 2 'so the next cut-off is woken again' "$(wakes)"
+
+# A session going again before its reset wake is delivered doesn't get it.
+ureset
+agents "$(agent busy)"
+cutoff "$SID" "$CUT" "$RESET"
+nt "$UWAKE" check
+record '0|1' 'a busy session holds its reset wake' "$(wakes)|$(held)"
+turn "$SID" $((UWAKE + 5)) user
+nt $((UWAKE + 70)) check
+record 0 'and once its last turn is an ordinary one, the reset wake is dropped' "$(held)"
+agents "$(agent stopped)"
+nt $((UWAKE + 140)) check
+record '0|0' 'and nothing is sent' "$(wakes)|$(relays)"
+
+# A live, idle session gets it by relay.
+ureset
+agents "$(agent blocked)"
+cutoff "$SID" "$CUT" "$RESET"
+nt "$UWAKE" check
+record '0|1' 'a live, idle cut-off session gets the reset wake by relay' "$(wakes)|$(relays)"
+record 'pr-notifier wake v1: the usage limit' 'the usage wake' "$(relayed | head -1 | cut -c1-36)"
+record yes 'and the relay lands' "$(logged 'wake session=aaaaaaaa how=relay prs= events=1 usage-reset=yes')"
+
+# A terminal session isn't woken: it would come back in the background.
+ureset
+agents "$(agent interactive-exited)"
+cutoff "$SID" "$CUT" "$RESET"
+nt "$UWAKE" check
+nt $((UWAKE + 400)) check
+record 0 'a cut-off terminal session is not woken' "$(wakes)"
+record 1 'and that is logged once' "$(grep -c 'usage-skip session=aaaaaaaa kind=interactive' "$PR_NOTIFIER_HOME/notifier.log")"
+
+# Not cut-offs: an API rate limit with no reset, and a subagent's limit.
+ureset
+jq -cn --arg t "$(iso "$CUT")" '{type: "assistant", uuid: "api429", timestamp: $t, isSidechain: false,
+	isApiErrorMessage: true, error: "rate_limit", apiErrorStatus: 429,
+	message: {model: "<synthetic>", content: [{type: "text", text: "API Error: Request rejected (429)"}]}}' \
+	>>"$HOME/.claude/projects/p/$SID.jsonl"
+nt $((T0 + 200)) check
+record no 'an API 429 with no reset time is no cut-off' "$(logged usage-cut)"
+cutoff "$SID" $((T0 + 300)) "$RESET" five_hour true
+nt $((T0 + 400)) check
+record no "nor is a subagent's limit, on a sidechain" "$(logged usage-cut)"
+
+# A transcript past usage_tail is read from its end.
+ureset
+head -c 1100000 /dev/zero | tr '\0' 'x' >>"$HOME/.claude/projects/p/$SID.jsonl"
+echo >>"$HOME/.claude/projects/p/$SID.jsonl"
+cutoff "$SID" "$CUT" "$RESET"
+nt $((T0 + 200)) check
+record yes 'a cut-off at the end of a long transcript is found' "$(logged 'usage-cut session=aaaaaaaa limit=five_hour')"
+
+# Reads are paced by usage_interval.
+ureset
+nt $((T0 + 200)) check
+cutoff "$SID" "$CUT" "$RESET"
+nt $((T0 + 230)) check
+record no 'a transcript is read at most once a usage_interval' "$(logged usage-cut)"
+nt $((T0 + 260)) check
+record yes 'and then again' "$(logged usage-cut)"
+
+# The watch goes when the session can't be woken.
+ureset
+rm -f "$HOME/.claude/projects/p/$SID.jsonl"
+nt $((T0 + 200)) check
+record aaaaaaaa 'a watch whose transcript is missing is kept for hold_bound' "$(watches)"
+nt $((T0 + 200 + 1800)) check
+record '' 'then dropped' "$(watches)"
+record yes 'and the log says why' "$(logged 'usage-unwatch session=aaaaaaaa reason=transcript-gone')"
+ureset
+agents "$(agent stopped "$SID" "$tmp/gone")"
+cutoff "$SID" "$CUT" "$RESET"
+nt "$UWAKE" check
+record '0|' "a stopped session whose cwd is gone isn't resumed, and its watch goes with it" "$(wakes)|$(watches)"
+
+# usage_watch: false turns it off.
+ureset
+settings '{"usage_watch":false}'
+cutoff "$SID" "$CUT" "$RESET"
+nt $((T0 + 90000)) check
+record '0|no' 'usage_watch false reads nothing and wakes nothing' "$(wakes)|$(logged usage-cut)"
+record yes 'and status says so' "$(nt $((T0 + 90000)) status | grep -q '^usage-watch session=aaaaaaaa .* off read=never$' && echo yes || echo no)"
+
 # --- the wake environment ---------------------------------------------------------
 
 reset

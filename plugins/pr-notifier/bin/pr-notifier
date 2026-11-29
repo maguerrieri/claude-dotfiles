@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
 # pr-notifier: wake the local Claude Code session that owns a PR when the
-# owner or a configured review bot acts on it, or when it merges or closes.
+# owner or a configured review bot acts on it, or when it merges or closes,
+# and, for a session that signed up, when the usage limit that cut it off
+# resets (#367).
 # The plugin's README has the design; skills/pr-notifier/SKILL.md has the
 # contract sessions rely on (the stable path and the wake prompt).
 #
 #   pr-notifier subscribe <owner>/<repo>#<n> [--session <id>] [--name <name>]
 #   pr-notifier unsubscribe <owner>/<repo>#<n> [--session <id>]
+#   pr-notifier usage-watch [--session <id>] [--name <name>]
+#   pr-notifier usage-unwatch [--session <id>]
 #   pr-notifier status [--json]
 #   pr-notifier check
 #
 # State lives in $PR_NOTIFIER_HOME (default ~/.local/state/pr-notifier), for
-# the one macOS user the notifier serves: registry.json (subscriptions),
-# state.json (cursors and held events), config.json (optional settings),
+# the one macOS user the notifier serves: registry.json (subscriptions and
+# usage watches), state.json (cursors, held events and what each watched
+# session's transcript last showed), config.json (optional settings),
 # notifier.log (append-only), and lock/ (held by any command that writes).
 #
 # Test seams: PR_NOTIFIER_GH, PR_NOTIFIER_CLAUDE, PR_NOTIFIER_PS and
@@ -49,6 +54,8 @@ usage() {
 	cat >&2 <<'USAGE_EOF'
 usage: pr-notifier subscribe <owner>/<repo>#<n> [--session <id>] [--name <name>]
        pr-notifier unsubscribe <owner>/<repo>#<n> [--session <id>]
+       pr-notifier usage-watch [--session <id>] [--name <name>]
+       pr-notifier usage-unwatch [--session <id>]
        pr-notifier status [--json]
        pr-notifier check
 USAGE_EOF
@@ -134,12 +141,31 @@ load_settings() {
 	[ "$pr_poll_interval" -ge 5 ] || pr_poll_interval=5
 	graphql_reserve=$(number_setting graphql_reserve 1000)
 	rest_reserve=$(number_setting rest_reserve 1000)
+	# The usage-limit reset wake (#367): how often a watched session's
+	# transcript is read, how long after a reset it is woken, how many of a
+	# root's sessions are woken per usage_spacing, and how many reset wakes
+	# in a row may run into a limit again before it is left alone.
+	case $(lc "$(setting usage_watch true)") in false | 0 | no | off) usage_on=false ;; *) usage_on=true ;; esac
+	usage_interval=$(number_setting usage_interval 60)
+	usage_slack=$(number_setting usage_slack 60)
+	usage_batch=$(number_setting usage_batch 2)
+	[ "$usage_batch" -ge 1 ] || usage_batch=1
+	usage_spacing=$(number_setting usage_spacing 300)
+	usage_rehits=$(number_setting usage_rehits 3)
+	[ "$usage_rehits" -ge 1 ] || usage_rehits=1
 	# The PATH every claude the notifier runs gets. A resumed session keeps
 	# its waker's PATH as its tool PATH (the spike's Trap 2), so a resume
 	# passes the session's own recorded PATH in front of this one
 	# (resume_path); everything else runs under this alone.
 	wake_path=$(setting wake_path "$PATH")
 }
+
+# When a session a usage limit cut off may be woken: once its limit resets,
+# plus usage_slack, but never sooner than five minutes after the cut-off
+# itself, so a reset time already past when the limit was hit can't wake it
+# at once, and then again at each new cut. The one rule, for status, the
+# hold on its PR events and the reset wake alike.
+usage_defs='def wake_at($slack): ([.resets_at, (.at + 300)] | max) + $slack; '
 
 # --- files and the lock ---------------------------------------------------
 
@@ -289,7 +315,10 @@ cmd_subscribe() {
 			+ [{pr: $pr, session_id: $sid, name: $name,
 			    config_dir: (if $cfg == "" then null else $cfg end),
 			    path: $p,
-			    subscribed_at: ($old.subscribed_at // $at)}]' || die "can't update the registry"
+			    subscribed_at: ($old.subscribed_at // $at)}]
+		| if $path == "" or (has("usage_watches") | not) then .
+		  else .usage_watches |= map(if .session_id == $sid then .path = $path else . end) end' ||
+		die "can't update the registry"
 	save "$work_registry" "$registry"
 	log "subscribe pr=$ref session=$(short "$sid") name=$(jq -rn --arg n "$name" '$n | @json') root=${cfg:-default} path=$(if [ -n "$own_path" ]; then printf '%s' "$own_path" | awk -F: '{ print NF " entries" }' | tr ' ' _; else echo kept; fi)"
 	echo "pr-notifier: subscribed $(short "$sid") to $ref"
@@ -316,6 +345,76 @@ cmd_unsubscribe() {
 	echo "pr-notifier: unsubscribed $(short "$sid") from $ref"
 }
 
+session_arg() { # session_arg <id>: the lowercased full session id, or dies
+	[ -n "$1" ] || die "no session id: run this from a Claude Code session (CLAUDE_CODE_SESSION_ID) or pass --session"
+	[[ $1 =~ $session_re ]] || die "'$1' isn't a full session id"
+	lc "$1"
+}
+
+cmd_usage_watch() { # a standing wish: if a usage limit cuts this session off, wake it once the limit resets
+	local sid=${CLAUDE_CODE_SESSION_ID:-} name= have_name= cfg=${CLAUDE_CONFIG_DIR:-} own_path=
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--session) [ $# -ge 2 ] || usage; sid=$2; shift 2 ;;
+		--name) [ $# -ge 2 ] || usage; name=$2; have_name=1; shift 2 ;;
+		*) usage ;;
+		esac
+	done
+	sid=$(session_arg "$sid") || exit 1
+	cfg=${cfg%/}
+	[ "$cfg" != "$HOME/.claude" ] || cfg=
+	if [ -z "$have_name" ]; then
+		name=$("$claude_bin" agents --json --all 2>/dev/null </dev/null |
+			jq -r --arg s "$sid" '[.[]? | select(.sessionId == $s) | .name // empty] | last // empty' 2>/dev/null)
+	fi
+	load_settings
+	lock 300 || die "another pr-notifier command has held $lock_dir for five minutes; try again"
+	load_files
+	# The PATH rule is subscribe's: only the session's own call records it,
+	# and it goes on the session's subscriptions too.
+	[ "$sid" != "$(lc "${CLAUDE_CODE_SESSION_ID:-}")" ] || own_path=${PATH:-}
+	edit "$work_registry" --arg sid "$sid" --arg name "$name" --arg cfg "$cfg" --arg at "$now_iso" --arg path "$own_path" '
+		((.usage_watches // []) | map(select(.session_id == $sid)) | first) as $old
+		| (if $path == "" then ([(.subscriptions[], (.usage_watches // [])[]) | select(.session_id == $sid) | .path | strings] | last)
+		   else $path end) as $p
+		| .subscriptions |= map(if .session_id == $sid then .path = $p else . end)
+		| .usage_watches = [(.usage_watches // [])[] | select(.session_id != $sid)]
+			+ [{session_id: $sid, name: $name, config_dir: (if $cfg == "" then null else $cfg end),
+			    path: $p, since: ($old.since // $at)}]' || die "can't update the registry"
+	save "$work_registry" "$registry"
+	log "usage-watch session=$(short "$sid") name=$(jq -rn --arg n "$name" '$n | @json') root=${cfg:-default}"
+	echo "pr-notifier: watching $(short "$sid") for a usage-limit reset"
+}
+
+cmd_usage_unwatch() {
+	local sid=${CLAUDE_CODE_SESSION_ID:-}
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--session) [ $# -ge 2 ] || usage; sid=$2; shift 2 ;;
+		*) usage ;;
+		esac
+	done
+	sid=$(session_arg "$sid") || exit 1
+	lock 300 || die "another pr-notifier command has held $lock_dir for five minutes; try again"
+	load_files
+	usage_unwatch "$sid" requested
+	save_files
+	echo "pr-notifier: stopped watching $(short "$sid") for a usage-limit reset"
+}
+
+usage_unwatch() { # usage_unwatch <session id> <reason>: drops the watch, what it read, and a reset wake not yet delivered
+	local sid=$1
+	jq -e --arg s "$sid" 'any((.usage_watches // [])[]; .session_id == $s)' "$work_registry" >/dev/null || return 0
+	edit "$work_registry" --arg s "$sid" '.usage_watches |= map(select(.session_id != $s))'
+	edit "$work_state" --arg s "$sid" '
+		(if .usage[$s] then .usage |= del(.[$s]) else . end)
+		| if .pending[$s] then
+			.pending[$s].events = [.pending[$s].events[] | select(.kind != "usage-reset")]
+			| if (.pending[$s].events | length) == 0 then .pending |= del(.[$s]) else . end
+		  else . end'
+	log "usage-unwatch session=$(short "$sid") reason=$2"
+}
+
 unsubscribe() { # unsubscribe <ref> <session id> <reason>: drops the subscription and its held events
 	local ref=$1 sid=$2
 	jq -e --arg pr "$ref" --arg sid "$sid" 'any(.subscriptions[]; .pr == $pr and .session_id == $sid)' \
@@ -340,14 +439,26 @@ cmd_status() {
 	load_settings
 	if [ -n "$json" ]; then
 		jq -n --argjson reg "$reg" --argjson st "$st" \
-			'{subscriptions: $reg.subscriptions, pending: ($st.pending // {}), feed: ($st.feed // {}), pr_poll: ($st.pr_poll // {})}'
+			'{subscriptions: $reg.subscriptions, usage_watches: ($reg.usage_watches // []), pending: ($st.pending // {}),
+			  usage: ($st.usage // {}), usage_roots: ($st.usage_roots // {}), feed: ($st.feed // {}), pr_poll: ($st.pr_poll // {})}'
 		return
 	fi
-	jq -nr --argjson reg "$reg" --argjson st "$st" --argjson now "$now" --argjson bound "$hold_bound" --arg on "$pr_poll_on" '
+	jq -nr --argjson reg "$reg" --argjson st "$st" --argjson now "$now" --argjson bound "$hold_bound" --arg on "$pr_poll_on" \
+		--arg uon "$usage_on" --argjson slack "$usage_slack" "$usage_defs"'
 		def ago($t): "\((($now - $t) / 60) | floor)m";
 		($st.pending // {}) as $p
 		| "pr-notifier: \($reg.subscriptions | length) subscription(s), \($p | length) session(s) with held events",
 		  ($reg.subscriptions[] | "subscription \(.pr) session=\(.session_id[0:8]) name=\(.name | @json) root=\(.config_dir // "default") since=\(.subscribed_at) path=\(if (.path | type) == "string" then "recorded" else "none" end)"),
+		  (($reg.usage_watches // [])[] | (($st.usage // {})[.session_id] // {}) as $u
+		    | "usage-watch session=\(.session_id[0:8]) name=\(.name | @json) root=\(.config_dir // "default") since=\(.since)"
+		      + (if $uon != "true" then " off"
+		         elif $u.cut then " cut=\($u.cut.limit) at=\($u.cut.at | todate) reset=\($u.cut.resets_at | todate) wake=\($u.cut | wake_at($slack) | todate)"
+		         else " cut=none" end)
+		      + (if $u.woken then " woken=\($u.woken.at | todate)" else "" end)
+		      + (if ($u.rehits // 0) > 0 then " rehits=\($u.rehits)" else "" end)
+		      + " read=\(if $u.read_at then ($u.read_at | todate) else "never" end)"),
+		  (($st.usage_roots // {}) | to_entries[] | select((.value.hold_until // 0) > $now)
+		    | "usage-root \(.key) held until=\(.value.hold_until | todate) limit=\(.value.hold_limit // "unknown")"),
 		  ($p | to_entries[] | "held session=\(.key[0:8]) events=\(.value.events | length) for=\(ago(.value.first_at)) last=\(.value.last_hold // "none")\(if $now - .value.first_at >= $bound then " STALE" else "" end)"),
 		  (($st.feed // {}) | "feed last=\(.last_poll_iso // "never") status=\(.last_status // "none")"),
 		  (($st.pr_poll // {}) | if $on != "true" then "pr-poll off"
@@ -923,12 +1034,13 @@ hold() { # hold <session id> <reason>: logged when the reason changes, and every
 	log "hold session=$(short "$1") reason=$2"
 }
 
-drop_session() { # drop_session <session id> <reason>: it can't be woken, so its subscriptions go
+drop_session() { # drop_session <session id> <reason>: it can't be woken, so its subscriptions and usage watch go
 	local sid=$1 ref
 	jq -r --arg s "$sid" '.subscriptions[] | select(.session_id == $s) | .pr' "$work_registry" >"$run_tmp/drop"
 	while IFS= read -r ref; do
 		[ -z "$ref" ] || unsubscribe "$ref" "$sid" "$2"
 	done <"$run_tmp/drop"
+	usage_unwatch "$sid" "$2"
 	edit "$work_state" --arg s "$sid" '.pending |= del(.[$s])'
 }
 
@@ -979,7 +1091,7 @@ resume_path() { # resume_path <session id>: its recorded PATH, then any of wake_
 	# Absolute entries only, each once. Merging means a PATH recorded while
 	# degraded (say, by a session once woken under a bare one) can't persist.
 	local rec
-	rec=$(jq -r --arg s "$1" '[.subscriptions[] | select(.session_id == $s) | .path | strings] | last // empty' "$work_registry")
+	rec=$(jq -r --arg s "$1" '[(.subscriptions[], (.usage_watches // [])[]) | select(.session_id == $s) | .path | strings] | last // empty' "$work_registry")
 	jq -rn --arg a "$rec" --arg b "$wake_path" '
 		[($a, $b) | split(":")[] | select(startswith("/"))]
 		| reduce .[] as $e ([]; if any(.[]; . == $e) then . else . + [$e] end) | join(":")'
@@ -993,7 +1105,7 @@ finish_wake() { # finish_wake <session id> <how> [log detail] [event ids, a JSON
 	[ -n "$ids" ] || ids=$(jq -c --arg s "$sid" '[.pending[$s].events[] | "\(.pr)|\(.key)"]' "$work_state")
 	jq -c --arg s "$sid" --argjson ids "$ids" \
 		'[.pending[$s].events[] | select("\(.pr)|\(.key)" as $i | $ids | index($i))]' "$work_state" >"$run_tmp/landed"
-	log "wake session=$(short "$sid") how=$2 prs=$(jq -r '[.[].pr] | unique | join(",")' "$run_tmp/landed") events=$(jq -r length "$run_tmp/landed")${3:+ $3}"
+	log "wake session=$(short "$sid") how=$2 prs=$(jq -r '[.[].pr | strings] | unique | join(",")' "$run_tmp/landed") events=$(jq -r length "$run_tmp/landed")$(jq -r 'if any(.[]; .kind == "usage-reset") then " usage-reset=yes" else "" end' "$run_tmp/landed")${3:+ $3}"
 	# The final wake for a PR that merged or closed ends its subscription, if
 	# the PR is still merged or closed as last read: one reopened since its
 	# close was queued keeps its subscribers.
@@ -1287,7 +1399,7 @@ find_transcripts() { # find_transcripts <config dir> <session id>: sets found_tr
 deliver() { # deliver <session id>: the spike's state table, first match wins
 	local sid=$1 cfg row id cwd pid status st kind next tries outstanding why ids late evs inflight updated tempo worker at files=()
 	! over_budget "$sid" || return
-	cfg=$(jq -r --arg s "$sid" '[.subscriptions[] | select(.session_id == $s)] | last | .config_dir // empty' "$work_registry")
+	cfg=$(session_cfg "$sid")
 	# Relays sent but not yet taken (relay_msgs, the last five) may have been
 	# taken since: a held message, approved. Each one that was is the wake for
 	# whatever it carried that is still held. A later relay doesn't replace an
@@ -1305,6 +1417,16 @@ deliver() { # deliver <session id>: the spike's state table, first match wins
 			[ "$evs" = "[]" ] || finish_wake "$sid" relay-late "msg=$late" "$evs"
 			jq -e --arg s "$sid" '.pending[$s] != null' "$work_state" >/dev/null || return
 		done <<<"$ids"
+	fi
+	# A watched session a usage limit cut off, whose limit hasn't reset: a
+	# wake now starts a turn the limit rejects, which costs nothing but loses
+	# the wake (the #367 spike). So its events wait, and go with its reset
+	# wake (usage_pass).
+	local until ulimit
+	read -r until ulimit <<<"$(usage_hold_until "$sid")"
+	if [ -n "$until" ]; then
+		hold "$sid" "usage-limit $ulimit until $(iso "$until")"
+		return
 	fi
 	row=$(session_row "$cfg" "$sid") || {
 		hold "$sid" listing-failed
@@ -1527,6 +1649,185 @@ stop_and_resume() { # stop_and_resume <session id> <config dir> <short id> <cwd>
 	wake "$sid" "$cfg" live-idle
 }
 
+# --- check: the usage-limit reset wake (#367) -------------------------------------
+
+# A session a usage limit cuts off gets no turn: Claude Code writes a
+# synthetic assistant entry to its transcript instead, with no model call and
+# no tokens, which names the limit and the exact time it resets (the README's
+# spike). claude agents shows such a session as blocked, as it does one that
+# is waiting on the owner, so only the transcript tells them apart. A session
+# that signed up (usage-watch) has its transcript's last turn read once a
+# usage_interval; once the limit that cut it off resets, it is woken through
+# the usual delivery (deliver), a few sessions per root at a time.
+
+session_cfg() { # session_cfg <session id>: the config dir its subscriptions or usage watch recorded, or nothing
+	jq -r --arg s "$1" '[(.subscriptions[], (.usage_watches // [])[]) | select(.session_id == $s)] | last | .config_dir // empty' "$work_registry"
+}
+
+usage_hold_until() { # usage_hold_until <session id>: "<epoch> <limit>" while a watched session's limit hasn't reset, else nothing
+	[ "$usage_on" = true ] || return 0
+	jq -r --arg s "$1" --argjson now "$now" --argjson slack "$usage_slack" --slurpfile reg "$work_registry" "$usage_defs"'
+		select(any(($reg[0].usage_watches // [])[]; .session_id == $s))
+		| .usage[$s].cut // empty | wake_at($slack) as $w | select($now < $w) | "\($w) \(.limit)"' "$work_state"
+}
+
+usage_tail=1048576 # bytes of a transcript read from its end: past many turns' bookkeeping lines, and its last turn
+
+usage_entry() { # usage_entry <config dir> <session id>: its last turn as a cut-off (JSON), or clear, unknown or missing
+	# clear is a last turn that no usage limit stopped; unknown is a tail with
+	# no turn in it (one turn longer than usage_tail, say), which changes
+	# nothing; missing is no transcript at all. Only the main conversation's
+	# turns count: a subagent's cut-off is its parent's to report, and the
+	# parent's own turn then carries it.
+	local f size
+	find_transcripts "$1" "$2"
+	if [ ${#found_transcripts[@]} -eq 0 ]; then
+		echo missing
+		return
+	fi
+	# A transcript moves with EnterWorktree, so the newest file holds the last turn.
+	f=$(ls -t -- "${found_transcripts[@]}" 2>/dev/null | head -n 1)
+	size=$(wc -c <"$f" 2>/dev/null | tr -d ' ')
+	case $size in '' | *[!0-9]*) size=0 ;; esac
+	# A tail that starts mid-file starts mid-line, so its first line goes.
+	{ if [ "$size" -gt "$usage_tail" ]; then tail -c "$usage_tail" -- "$f" | tail -n +2; else cat -- "$f"; fi; } 2>/dev/null |
+		jq -rcnR --argjson now "$now" '
+		[inputs | fromjson? | select(type == "object" and (.type == "user" or .type == "assistant") and .isSidechain != true)]
+		| last
+		| if . == null then "unknown"
+		  elif .type == "assistant" and .isApiErrorMessage == true and .error == "rate_limit"
+		       and ((.apiErrorParams.rate_limit_info.resetsAt // .quotaLimits.resetsAt) | type) == "number" then
+		    ((.apiErrorParams.rate_limit_info.resetsAt // .quotaLimits.resetsAt) | floor) as $r
+		    | ((.timestamp // "") | tostring | sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch null) as $at
+		    | {limit: ((.apiErrorParams.rate_limit_info.rateLimitType // .quotaLimits.rateLimitType)
+		               | if type == "string" and test("^[a-z0-9_]{1,40}$") then . else "unknown" end),
+		       resets_at: $r, at: ($at // $now),
+		       uuid: ((.uuid // "") | tostring | if test("^[A-Za-z0-9-]{1,64}$") then . else "at-\($at // $r)" end)}
+		  else "clear" end' 2>/dev/null || echo unknown
+}
+
+usage_note() { # usage_note <session id> <config dir> <what usage_entry printed>: records it, logging what changed
+	local sid=$1 key=${2:-default} e=$3 since was new
+	case $e in
+	unknown)
+		edit "$work_state" --arg s "$sid" --argjson now "$now" '.usage[$s] = ((.usage[$s] // {}) + {read_at: $now} | del(.missing_since))'
+		;;
+	missing)
+		# No transcript: deleted, or a session id typed wrong. Held for
+		# hold_bound, as a session with no listing row is, then dropped.
+		since=$(jq -r --arg s "$sid" '.usage[$s].missing_since // empty' "$work_state")
+		if [ -n "$since" ] && [ $((now - since)) -ge "$hold_bound" ]; then
+			usage_unwatch "$sid" transcript-gone
+			return
+		fi
+		edit "$work_state" --arg s "$sid" --argjson now "$now" \
+			'.usage[$s] = ((.usage[$s] // {}) + {read_at: $now} | .missing_since //= $now)'
+		;;
+	clear)
+		# Its last turn is an ordinary one: it was never cut off, or it is
+		# going again (reset wake or not). A queued reset wake is moot, and a
+		# woken session that is going again shows its root's limit is gone.
+		read -r was new <<<"$(jq -r --arg s "$sid" '.usage[$s] // {} | "\(.cut.limit // "") \(if .woken then "woken" else "" end)"' "$work_state")"
+		[ -z "$was" ] || log "usage-recovered session=$(short "$sid") limit=$was${new:+ after-wake=yes}"
+		edit "$work_state" --arg s "$sid" --arg k "$key" --argjson now "$now" --arg woken "$new" '
+			.usage[$s] = {read_at: $now}
+			| if $woken != "" and .usage_roots[$k] then .usage_roots[$k] |= del(.hold_until, .hold_limit) else . end
+			| if .pending[$s] then
+				.pending[$s].events = [.pending[$s].events[] | select(.kind != "usage-reset")]
+				| if (.pending[$s].events | length) == 0 then .pending |= del(.[$s]) else . end
+			  else . end'
+		;;
+	*)
+		# A cut-off. The same entry as last read changes nothing. A new one
+		# that follows a reset wake ran into a limit again (another limit still
+		# applied, or the owner's spend cap), so it counts toward
+		# usage_rehits, and an account-wide limit (five_hour, seven_day) holds
+		# the root's other reset wakes until it resets too: they would only
+		# run into it as well.
+		new=$(jq -r --arg s "$sid" --argjson e "$e" '(.usage[$s].cut.uuid // "") != $e.uuid' "$work_state")
+		if [ "$new" != true ]; then
+			edit "$work_state" --arg s "$sid" --argjson now "$now" '.usage[$s].read_at = $now | .usage[$s] |= del(.missing_since)'
+			return
+		fi
+		edit "$work_state" --arg s "$sid" --arg k "$key" --argjson e "$e" --argjson now "$now" --argjson slack "$usage_slack" "$usage_defs"'
+			(.usage[$s] // {}) as $u
+			| ($u.woken != null and $e.at >= $u.woken.at) as $rehit
+			| .usage[$s] = ($u + {cut: $e, read_at: $now, rehits: (($u.rehits // 0) + (if $rehit then 1 else 0 end))}
+			                | del(.missing_since, .skipped))
+			| if $rehit and ($e.limit == "five_hour" or $e.limit == "seven_day") then
+				($e | wake_at($slack)) as $w
+				| .usage_roots[$k] = ((.usage_roots[$k] // {})
+				    | if (.hold_until // 0) < $w then . + {hold_until: $w, hold_limit: $e.limit} else . end)
+			  else . end
+			| if .pending[$s] then
+				.pending[$s].events = [.pending[$s].events[] | select(.kind != "usage-reset")]
+				| if (.pending[$s].events | length) == 0 then .pending |= del(.[$s]) else . end
+			  else . end'
+		read -r was new <<<"$(jq -r --arg s "$sid" '.usage[$s] | "\(.rehits // 0) \(.cut | "limit=\(.limit) reset=\(.resets_at | todate) at=\(.at | todate)")"' "$work_state")"
+		log "usage-cut session=$(short "$sid") $new rehits=$was"
+		[ "$was" -lt "$usage_rehits" ] ||
+			log "usage-gave-up session=$(short "$sid") rehits=$was: reset wakes ran into a limit $was times in a row; none until it is going again"
+		;;
+	esac
+}
+
+usage_queue() { # queues a reset wake for each watched session whose limit has reset, oldest cut-off first, usage_batch per root per usage_spacing
+	local sid cfg key held_until count row rid rcwd rpid rstatus rst rkind
+	jq -r --slurpfile reg "$work_registry" --argjson now "$now" --argjson slack "$usage_slack" --argjson max "$usage_rehits" "$usage_defs"'
+		. as $st
+		| [($reg[0].usage_watches // [])[] | ($st.usage[.session_id] // {}) as $u
+		   | select($u.cut != null and ($u.woken.uuid // "") != $u.cut.uuid and ($u.skipped // "") != $u.cut.uuid
+		            and ($u.rehits // 0) < $max and $now >= ($u.cut | wake_at($slack)))
+		   | {sid: .session_id, root: (.config_dir // ""), at: $u.cut.at}]
+		| sort_by(.at) | .[] | "\(.sid)\u001f\(.root)"' "$work_state" >"$run_tmp/usage-due"
+	while IFS=$us read -r sid cfg; do
+		[ -n "$sid" ] || continue
+		key=${cfg:-default}
+		read -r held_until count <<<"$(jq -r --arg k "$key" --argjson now "$now" --argjson sp "$usage_spacing" '
+			.usage_roots[$k] // {} | "\(.hold_until // 0 | floor) \([(.woken // [])[] | select(. > $now - $sp)] | length)"' "$work_state")"
+		# The root's limit came back for a session woken earlier (usage_note),
+		# or this window's wakes are spent: the rest wait, in the same order.
+		[ "$now" -ge "$held_until" ] || continue
+		[ "$count" -lt "$usage_batch" ] || continue
+		# A background session only: a terminal one would come back in the
+		# background, as for subscriptions (#312). A listing that fails is
+		# tried again on the next pass.
+		row=$(session_row "$cfg" "$sid") || continue
+		IFS=$us read -r rid rcwd rpid rstatus rst rkind <<<"$row"
+		if [ -n "$row" ] && [ "$rkind" != background ]; then
+			log "usage-skip session=$(short "$sid") kind=${rkind:-unknown}: not a background session, so not woken"
+			edit "$work_state" --arg s "$sid" '.usage[$s].skipped = .usage[$s].cut.uuid'
+			continue
+		fi
+		edit "$work_state" --arg s "$sid" --arg k "$key" --argjson now "$now" --arg iso "$now_iso" --argjson sp "$usage_spacing" '
+			.usage[$s].cut as $c
+			| .pending[$s] //= {first_at: $now, events: []}
+			| .pending[$s].events = [.pending[$s].events[] | select(.kind != "usage-reset")]
+				+ [{kind: "usage-reset", key: "usage-reset:\($c.uuid)", at: $iso,
+				    details: {limit: $c.limit, reset: ($c.resets_at | todate), cut: ($c.at | todate)}}]
+			| .pending[$s] |= del(.relay_unconfirmed)
+			| .usage[$s].woken = {uuid: $c.uuid, at: $now}
+			| .usage_roots[$k] = ((.usage_roots[$k] // {})
+			    | .woken = ([(.woken // [])[] | select(. > $now - $sp)] + [$now]))'
+		log "usage-wake session=$(short "$sid") root=$key $(jq -r --arg s "$sid" '.usage[$s].cut | "limit=\(.limit) reset=\(.resets_at | todate) at=\(.at | todate)"' "$work_state")"
+	done <"$run_tmp/usage-due"
+}
+
+usage_pass() { # reads each watched session's last turn, once a usage_interval, then queues the reset wakes due
+	[ "$usage_on" = true ] || return 0
+	local sid cfg read_at
+	jq -r '(.usage_watches // [])[] | "\(.session_id)\u001f\(.config_dir // "")"' "$work_registry" >"$run_tmp/watches"
+	[ -s "$run_tmp/watches" ] || return 0
+	while IFS=$us read -r sid cfg; do
+		[ -n "$sid" ] || continue
+		read_at=$(jq -r --arg s "$sid" '.usage[$s].read_at // 0 | floor' "$work_state")
+		# Five seconds of slack, so a check that launchd starts a moment early still reads.
+		[ $((now - read_at)) -ge $((usage_interval - 5)) ] || continue
+		usage_note "$sid" "$cfg" "$(usage_entry "$cfg" "$sid")"
+	done <"$run_tmp/watches"
+	usage_queue
+}
+
 report_stale() {
 	local line
 	jq -r --argjson now "$now" --argjson bound "$hold_bound" '
@@ -1550,7 +1851,7 @@ cmd_check() {
 	fi
 	load_files
 	claude_path=$(command -v "$claude_bin" 2>/dev/null) || claude_path=$claude_bin
-	if jq -e '(.subscriptions | length) == 0' "$work_registry" >/dev/null &&
+	if jq -e '(.subscriptions | length) == 0 and ((.usage_watches // []) | length) == 0' "$work_registry" >/dev/null &&
 		jq -e '(.pending // {} | length) == 0' "$work_state" >/dev/null; then
 		# Logged once an hour, not every 15 seconds: the line shows the job
 		# runs, and job.last shows it too.
@@ -1561,9 +1862,11 @@ cmd_check() {
 		save_files
 		return 0
 	fi
-	poll_feed
+	# Usage watches alone read no PR, so they cost GitHub nothing.
+	! jq -e '(.subscriptions | length) > 0' "$work_registry" >/dev/null || poll_feed
 	poll_prs
 	examine_due
+	usage_pass
 	local sid off
 	# Sessions take turns going first: a few slow ones early in a fixed order
 	# could otherwise spend delivery_budget on every check, and the rest
@@ -1584,6 +1887,8 @@ cmd_check() {
 case ${1:-} in
 subscribe) shift; cmd_subscribe "$@" ;;
 unsubscribe) shift; cmd_unsubscribe "$@" ;;
+usage-watch) shift; cmd_usage_watch "$@" ;;
+usage-unwatch) shift; cmd_usage_unwatch "$@" ;;
 status) shift; cmd_status "$@" ;;
 check) shift; cmd_check "$@" ;;
 *) usage ;;
