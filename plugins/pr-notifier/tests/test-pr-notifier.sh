@@ -790,10 +790,25 @@ record "- comment $U#issuecomment-896 by=mari type=User at=$T1 text=truncated
   > aaaaaaaaaaaaaaaaaa" 'a quote cut right after a blank line ends on text, not on a blank quote line' "$(prompt | tail -n +3)"
 
 reset
-timeline 7 "$(comment 7 897 mari User "$T1" "$T1" '/finish-ticket once green, and see /usr/bin/env')"
+timeline 7 "$(comment 7 897 mari User "$T1" "$T1" '/finish-ticket once green, **/finish-ticket**, _/finish-ticket_, */finish-ticket, >/finish-ticket, (/finish-ticket—ok); see /usr/bin/env at https://github.com/o/r/pull/7')"
 nt "$T" check
-record "no|yes" "a slash command in a quote loses its slash, so no command name reaches the prompt; a path keeps it" \
-	"$(prompt | grep -q '/finish-ticket' && echo yes || echo no)|$(prompt | grep -q 'see /usr/bin/env' && echo yes || echo no)"
+record "no|yes|yes" "a slash command in a quote loses its slash whatever markdown or punctuation surrounds it, so no command name reaches the prompt; a path keeps its inner slashes and a URL its own" \
+	"$(prompt | grep -q '/finish-ticket' && echo yes || echo no)|$(prompt | grep -q 'usr/bin/env' && echo yes || echo no)|$(prompt | grep -q 'at https://github.com/o/r/pull/7' && echo yes || echo no)"
+
+# A cut can't leave a command name whole at the end of a quote line.
+reset
+settings '{"owner_text_cap": 20}'
+timeline 7 "$(comment 7 898 mari User "$T1" "$T1" 'say /finish-ticket* please')"
+nt "$T" check
+record "no" "a quote cut right after a slash command still carries none" "$(prompt | grep -q '/finish-ticket' && echo yes || echo no)"
+
+# The text settings are held to 100000 before any arithmetic or test.
+reset
+settings '{"owner_text_cap": "3000000000000000000", "owner_text_budget": "99999999999999999999"}'
+timeline 7 "$(comment 7 899 mari User "$T1" "$T1" 'short and sweet')"
+nt "$T" check 2>"$tmp/err899"
+record "text=full|  > short and sweet|no" "a huge owner_text_cap or owner_text_budget is held to 100000, with no shell error" \
+	"$(prompt | sed -n 3p | awk '{ print $NF }')|$(prompt | sed -n 4p)|$(grep -q 'integer expression' "$tmp/err899" && echo yes || echo no)"
 
 reset
 settings '{"owner_text_cap": 40}'

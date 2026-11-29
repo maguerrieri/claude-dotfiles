@@ -489,8 +489,8 @@ unconfirmed, as before.
 | `hold_bound` | `1800` | Seconds before a held session is reported stale, and before one with no row is unsubscribed |
 | `drop_comment` | `true` | `false` unsubscribes a session with no row without commenting on its PRs |
 | `owner_text` | `true` | `false` quotes no comment text in the wake, the owner's included |
-| `owner_text_cap` | `500` | Characters of one item's quoted text (at least 20); a longer one is cut and marked `text=truncated` |
-| `owner_text_budget` | `4000` | Characters of quoted text in one wake; past it, an item is marked `text=omitted` |
+| `owner_text_cap` | `500` | Characters of one item's quoted text (at least 20, at most 100000); a longer one is cut and marked `text=truncated` |
+| `owner_text_budget` | `4000` | Characters of quoted text in one wake (at most 100000); past it, an item is marked `text=omitted` |
 | `wake_path` | the notifier's own `PATH` | The `PATH` every `claude` call gets, and the one a resume merges behind the session's own |
 
 The install sets `wake_path` to the user's full login-shell `PATH`, captured once, and

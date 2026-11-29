@@ -78,10 +78,12 @@ def capped($cap):
       | (if $part == "" then . else .lines += [$part] end) | .cut = true
     else .lines += [$l] | .n += ($l | length) + 1 end)
   | .lines |= (until(length == 0 or .[-1] != ""; .[:-1]));
-# A word of the owner's text that would read as a slash command
-# (/finish-ticket) gets its slash as U+2215, so a quote in a resume prompt,
-# which is the session's own user turn, never carries a command name.
-def defang: gsub("(?<p>^|[\\s(\\[{\"'`])/(?<c>[A-Za-z][A-Za-z0-9_-]*(:[A-Za-z0-9_-]+)?)(?=$|[\\s.,;:!?)\\]}\"'`])"; "\(.p)\u2215\(.c)");
+# Any slash in the owner's text that starts a word (one no letter, digit
+# or slash precedes, and a letter follows) becomes U+2215, so a
+# quote in a resume prompt, which is the session's own user turn, never
+# carries a command name, whatever markdown or punctuation surrounds it
+# (**/finish-ticket**). A path keeps its inner slashes, and a URL its own.
+def defang: gsub("(?<![A-Za-z0-9/])/(?=[A-Za-z])"; "\u2215");
 
 # One rendered unit: a line of the template, and the details' text, if any,
 # to quote under it at the given indent. An owner's item whose text the
@@ -109,7 +111,7 @@ def unit($line; $ind; $d):
                   | join(" ")); "    "; $c))) ] as $units
 | [ foreach $units[] as $u ({left: $budget, out: []};
       if $u.text == null then .out = [$u.line]
-      else ($u.text.raw | clean | map(defang) | capped($cap)) as $c
+      else ($u.text.raw | clean | map(defang) | capped($cap) | .lines |= map(defang)) as $c
         | ($c.lines | map(length + 1) | add // 0) as $cost
         # A cut text that cleans to nothing is still cut: the rest is unread.
         | if ($c.lines | length) == 0 then .out = ["\($u.line) text=\(if $u.text.cut then "truncated" else "empty" end)"]
