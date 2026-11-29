@@ -461,7 +461,7 @@ cmd_status() {
 		| "pr-notifier: \($reg.subscriptions | length) subscription(s), \($p | length) session(s) with held events",
 		  ($reg.subscriptions[] | "subscription \(.pr) session=\(.session_id[0:8]) name=\(.name | @json) root=\(.config_dir // "default") since=\(.subscribed_at) path=\(if (.path | type) == "string" then "recorded" else "none" end)"),
 		  (($reg.usage_watches // [])[] | (($st.usage // {})[.session_id] // {}) as $u
-		    | "usage-watch session=\(.session_id[0:8]) name=\(.name | @json) root=\(.config_dir // "default") since=\(.since)"
+		    | "usage-watch session=\(.session_id[0:8]) name=\(.name | @json) root=\(.config_dir // "default") since=\(.since)\(if .auto == true then " via=hook" else "" end)"
 		      + (if $uon != "true" then " off"
 		         elif $u.cut then " cut=\($u.cut.limit) at=\($u.cut.at | todate) reset=\($u.cut.resets_at | todate) wake=\($u.cut | wake_at($slack) | todate)"
 		         else " cut=none" end)
@@ -1807,6 +1807,14 @@ usage_note() { # usage_note <session id> <config dir> <what usage_entry printed>
 				.pending[$s].events = [.pending[$s].events[] | select(.kind != "usage-reset")]
 				| if (.pending[$s].events | length) == 0 then .pending |= del(.[$s]) else . end
 			  else . end'
+		# An auto watch (the hook's) lasts one cut-off: a reply newer than its
+		# sign-up shows the session going again, and its next cut-off signs it
+		# up again. An older reply is the one before the cut-off, which the
+		# transcript may not show yet, and changes nothing.
+		if jq -e --arg s "$sid" --argjson at "$since" \
+			'any((.usage_watches // [])[]; .session_id == $s and .auto == true and $at > (.signed_at // 0))' "$work_registry" >/dev/null; then
+			usage_unwatch "$sid" recovered
+		fi
 		;;
 	*)
 		# A cut-off. The same entry as last read changes nothing. A new one
@@ -1900,8 +1908,39 @@ usage_queue() { # queues a reset wake for each watched session whose limit has r
 	done <"$run_tmp/usage-due"
 }
 
+usage_signups() { # takes in the sign-ups hooks/usage-signup.sh left, each as an auto watch
+	# The StopFailure hook writes one file per session it signed up, without
+	# the lock. Each becomes a watch marked auto, signed_at its time: one
+	# that lasts a cut-off episode (usage_pass ends it). A watch made by hand
+	# (usage-watch) stays a standing one. With usage_watch off, they're
+	# dropped unread.
+	local f dir=$home/signups sid
+	[ -d "$dir" ] || return 0
+	for f in "$dir"/*.json; do
+		[ -f "$f" ] || continue
+		if [ "$usage_on" = true ] &&
+			jq -e --arg re "$session_re" '(.session_id | type == "string" and test($re)) and (.at | type == "number")
+				and (.config_dir == null or (.config_dir | type == "string")) and (.path == null or (.path | type == "string"))' \
+				"$f" >/dev/null 2>&1; then
+			sid=$(jq -r '.session_id | ascii_downcase' "$f")
+			edit "$work_registry" --slurpfile su "$f" --arg s "$sid" '
+				($su[0] + {session_id: $s}) as $u
+				| ((.usage_watches // []) | map(select(.session_id == $s)) | first) as $old
+				| ($u.path // ([(.subscriptions[], (.usage_watches // [])[]) | select(.session_id == $s) | .path | strings] | last)) as $p
+				| .subscriptions |= map(if .session_id == $s and $u.path != null then .path = $u.path else . end)
+				| .usage_watches = [(.usage_watches // [])[] | select(.session_id != $s)]
+					+ [{session_id: $s, name: ($old.name // ""), config_dir: $u.config_dir, path: $p,
+					    since: ($old.since // ($u.at | todate))}
+					   + (if $old != null and ($old.auto != true) then {} else {auto: true, signed_at: ($u.at | floor)} end)]'
+			log "usage-watch session=$(short "$sid") root=$(jq -r '.config_dir // "default"' "$f") via=hook"
+		fi
+		rm -f "$f"
+	done
+}
+
 usage_pass() { # reads each watched session's last turn, once a usage_interval, then queues the reset wakes due
 	local sid cfg read_at
+	usage_signups
 	if [ "$usage_on" != true ]; then
 		# Off: a reset wake queued before it was turned off goes too, so no
 		# session is woken for a reset alone. PR events held with it stay.
@@ -1922,6 +1961,13 @@ usage_pass() { # reads each watched session's last turn, once a usage_interval, 
 		# Five seconds of slack, so a check that launchd starts a moment early still reads.
 		[ $((now - read_at)) -ge $((usage_interval - 5)) ] || continue
 		usage_note "$sid" "$cfg" "$(usage_entry "$cfg" "$sid")"
+		# An auto watch whose transcript showed no cut-off within hold_bound
+		# of its sign-up (the hook fires for an API 429 too) has nothing to wait for.
+		if jq -e --arg s "$sid" --argjson now "$now" --argjson b "$hold_bound" --slurpfile st "$work_state" '
+			any((.usage_watches // [])[]; .session_id == $s and .auto == true and ($now - (.signed_at // 0)) >= $b)
+			and ($st[0].usage[$s].cut == null)' "$work_registry" >/dev/null; then
+			usage_unwatch "$sid" no-cut
+		fi
 	done <"$run_tmp/watches"
 	usage_queue
 }
@@ -1954,7 +2000,8 @@ cmd_check() {
 	load_files
 	claude_path=$(command -v "$claude_bin" 2>/dev/null) || claude_path=$claude_bin
 	if jq -e '(.subscriptions | length) == 0 and ((.usage_watches // []) | length) == 0' "$work_registry" >/dev/null &&
-		jq -e '(.pending // {} | length) == 0' "$work_state" >/dev/null; then
+		jq -e '(.pending // {} | length) == 0' "$work_state" >/dev/null &&
+		! ls "$home/signups/"*.json >/dev/null 2>&1; then
 		# Logged once an hour, not every 15 seconds: the line shows the job
 		# runs, and job.last shows it too.
 		if [ $((now - $(jq -r '.idle_logged_at // 0 | floor' "$work_state"))) -ge 3600 ]; then

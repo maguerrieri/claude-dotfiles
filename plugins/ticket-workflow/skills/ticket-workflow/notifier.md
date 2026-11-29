@@ -1,6 +1,6 @@
 # The pr-notifier: subscribe, handle a wake, unsubscribe
 
-Read-on-demand, like `messaging.md`: START Step 4 signs the session up for the usage-limit reset wake, START Step 9 subscribes at each hand-back, a wake (text that opens `pr-notifier wake v1:`, as a prompt or in a cross-session message) is handled here, and FINISH Step 3 unsubscribes. Unqualified "Step N" references are START's, in `SKILL.md`; FINISH steps live in `phases/finish.md`.
+Read-on-demand, like `messaging.md`: START Step 9 subscribes at each hand-back, a wake (text that opens `pr-notifier wake v1:`, as a prompt or in a cross-session message, a usage-limit reset wake included) is handled here, and FINISH Step 3 unsubscribes. Unqualified "Step N" references are START's, in `SKILL.md`; FINISH steps live in `phases/finish.md`.
 
 A local session can't see its own PR: the harness's PR events reach only cloud sessions, and a background session is stopped once it idles. The **pr-notifier** plugin (epic #290) is a local program that wakes the session that subscribed a PR when one of these happens on it:
 
@@ -91,13 +91,7 @@ A wake can also end with a `usage-reset` line, or be nothing but one: the next s
 
 ## Usage-limit reset wake
 
-A session that a usage limit cuts off gets no turn: Claude Code writes a synthetic entry to its transcript instead (`You've hit your 5-hour limit · resets 4pm …`), with no model call, and the session stays as it was, stopped or idle, until something starts a turn. Nothing does once the limit resets, so a cut-off implementer sat idle, in the #367 spike, for hours past its reset. **So START Step 4 signs the session up**, ahead of time, since a session can't do it once it's cut off:
-
-```bash
-bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/pr-subscription.sh" usage-watch
-```
-
-Its rules are subscribe's: only a background session signs up; a cloud session, a terminal one, or a machine without the notifier skips, which is fine; a notifier older than pr-notifier 0.7.0 has no usage watch, and the line says so; and nothing waits on it. Put a line that says it failed in the hand-back report. The notifier then reads the session's transcript about once a minute. While its last turn is a usage-limit entry, it holds the session's PR events instead of waking it into the limit, where the wake would be lost, and once the limit that entry names has reset it wakes the session once, a few sessions per account at a time, oldest cut-off first. A session whose last turn is an ordinary one is never woken for this.
+A session that a usage limit cuts off gets no turn: Claude Code writes a synthetic entry to its transcript instead (`You've hit your 5-hour limit · resets 4pm …`), with no model call, and the session stays as it was, stopped or idle, until something starts a turn. Nothing does once the limit resets, so a cut-off implementer sat idle, in the #367 spike, for hours past its reset. **Nothing in a phase signs the session up**: the pr-notifier plugin's own `StopFailure` hook does, at the moment a rate limit ends the turn, in every session the plugin is enabled in, so no step depends on a model remembering to. The notifier then reads the session's transcript about once a minute. While its last turn is a usage-limit entry, it holds the session's PR events instead of waking it into the limit, where the wake would be lost, and once the limit that entry names has reset it wakes the session once, a few sessions per account at a time, oldest cut-off first. Only a background session is woken (a terminal one would come back in the background), and the watch ends once the session is going again.
 
 **The wake** comes the same two ways as any wake, and also opens `pr-notifier wake v1:`. With nothing else to carry, its first line is the usage header, and its only other line is the `usage-reset` line:
 

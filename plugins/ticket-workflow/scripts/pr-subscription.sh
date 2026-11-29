@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # pr-subscription.sh — subscribe this session's PR to the pr-notifier, or
-# unsubscribe it, and sign this session up for the notifier's usage-limit
-# reset wake, through the notifier's stable path. The skill's notifier.md
-# says when START and FINISH run it, and how a woken session handles the wake.
+# unsubscribe it, and drop a session's usage watch, through the notifier's
+# stable path. The skill's notifier.md says when START and FINISH run it, and
+# how a woken session handles the wake.
 #
 #   pr-subscription.sh subscribe <pr>
 #   pr-subscription.sh unsubscribe <pr> [--session <session id>]
-#   pr-subscription.sh usage-watch
 #   pr-subscription.sh usage-unwatch [--session <session id>]
 #
 # <pr> is the PR's github.com URL (https://github.com/<owner>/<repo>/pull/<n>,
@@ -16,29 +15,29 @@
 # to remove the worktree of, or the one a takeover replaces (notifier.md says
 # when).
 #
-# usage-watch (START Step 4) is a standing wish: if a usage limit cuts this
-# session off, wake it once the limit resets (#367). unsubscribe drops the
-# same session's usage watch too, since a session done with its PR is done
-# with its issue's work; usage-unwatch drops the watch alone, for a session
-# that has no PR.
+# A usage watch (#367) wakes a session once the usage limit that cut it off
+# resets. The pr-notifier plugin's StopFailure hook signs a session up at the
+# cut-off, so nothing here does. unsubscribe drops the same session's watch
+# too, since a session done with its PR is done with its issue's work;
+# usage-unwatch drops the watch alone, for a session that has no PR (a
+# takeover's old session).
 #
 # Being woken is a convenience, never something a step depends on, so this
 # prints one line saying what happened and exits:
 #
 #   0  done; or skipped where there is nothing to do: a cloud session (the
 #      harness's own PR events reach it), no notifier installed here, a
-#      notifier too old for usage-watch, or, for subscribe and usage-watch,
-#      a session that isn't a background one
-#   1  the notifier ran and failed, this session has no id, or subscribe or
-#      usage-watch couldn't tell whether it runs in the background; the line
-#      says why
+#      notifier too old for usage watches (usage-unwatch), or, for
+#      subscribe, a session that isn't a background one
+#   1  the notifier ran and failed, this session has no id, or subscribe
+#      couldn't tell whether it runs in the background; the line says why
 #   2  usage error
 #
-# Only a background session subscribes or signs up. The notifier resumes a
-# stopped session with claude --bg --resume, so a terminal session (an
-# interactive claude) would come back as a background one after its owner
-# closed it. Both read this session's row from claude agents --json --all:
-# its kind, the field the notifier itself checks, skipping any kind but
+# Only a background session subscribes. The notifier resumes a stopped
+# subscriber with claude --bg --resume, so a terminal session (an interactive
+# claude) would come back as a background one after its owner closed it.
+# subscribe reads this session's row from claude agents --json --all: its
+# kind, the field the notifier itself checks, skipping any kind but
 # background (#312 covers notifying a terminal session without resuming it),
 # and its name, passed on so the notifier needn't list the sessions again.
 #
@@ -54,13 +53,13 @@ set -uo pipefail
 
 me=pr-subscription
 usage() {
-	echo "usage: pr-subscription.sh subscribe <pr> | unsubscribe <pr> [--session <session id>] | usage-watch | usage-unwatch [--session <session id>]" >&2
+	echo "usage: pr-subscription.sh subscribe <pr> | unsubscribe <pr> [--session <session id>] | usage-unwatch [--session <session id>]" >&2
 	exit 2
 }
 say() { printf '%s: %s\n' "$me" "$*"; }
 
 cmd=${1:-}
-case $cmd in subscribe | unsubscribe | usage-watch | usage-unwatch) ;; *) usage ;; esac
+case $cmd in subscribe | unsubscribe | usage-unwatch) ;; *) usage ;; esac
 shift
 pr=
 other=
@@ -107,7 +106,6 @@ usage-*) ;;
 esac
 # How each line names what didn't happen: "<what> wasn't <done>".
 case $cmd in
-usage-watch) what="this session" done="signed up for the usage-limit reset wake" only="only a background session signs up" ;;
 usage-unwatch) what="the usage watch" done=dropped only= ;;
 *) what=$ref done=${cmd}d only="only a background session subscribes" ;;
 esac
@@ -133,7 +131,7 @@ fi
 
 args=("$cmd")
 [ -z "$pr" ] || args+=("$ref")
-if [ "$cmd" = subscribe ] || [ "$cmd" = usage-watch ]; then
+if [ "$cmd" = subscribe ]; then
 	# This session's row, by its full id (the last one if the listing repeats
 	# it), as "<kind> <name>": an empty kind reads as unknown.
 	command -v jq >/dev/null 2>&1 || {

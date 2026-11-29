@@ -26,6 +26,7 @@ LaunchDaemon. [INSTALL.md](INSTALL.md) has the checklist Mari runs, what
 | Path | What |
 |---|---|
 | `bin/pr-notifier` | The CLI: `subscribe`, `unsubscribe`, `usage-watch`, `usage-unwatch`, `status`, `check` |
+| `hooks/hooks.json`, `hooks/usage-signup.sh` | The `StopFailure` hook that signs a session up for the usage-limit reset wake when a rate limit ends its turn |
 | `lib/examine.jq` | The filter: one PR's issue timeline and state, turned into wake events and their details |
 | `lib/wake.jq` | The wake prompt: renders a session's held events, checking every value as it enters |
 | `scripts/owner-check.sh` | Vendored from ticket-workflow (#291), below |
@@ -84,6 +85,8 @@ macOS user and shared by all of that user's config roots:
   `check`'s stderr, rotated the same way), its last run's outcome, and the `jq` the
   install found on `wake_path`, which the job reads `config.json` with
   ([INSTALL.md](INSTALL.md)).
+- `signups/`: one file per session the `StopFailure` hook signed up, written without the
+  lock and taken in (and removed) by the next `check` (*The usage-limit reset wake*).
 - `lock/`: held by any command that writes, so a `subscribe` never races a `check`.
   `subscribe` and `unsubscribe` wait up to five minutes for it; `check` skips its turn
   if it's held. A lock whose holder died, or that has been held over 30 minutes (a dead
@@ -451,8 +454,9 @@ whole environment, since it restarts nothing.
 A background session that runs into its account's usage limit stops mid-task and stays
 stopped: nothing brings it back when the limit resets, and with a dozen sessions across
 three accounts, working out which were cut off and resuming each by hand is routine work.
-A session that signs up (`usage-watch`, which ticket-workflow's START runs at Step 4) is
-woken once the limit resets, and only if a usage limit is what stopped it.
+This plugin's `StopFailure` hook signs a session up at the moment a rate limit ends its
+turn, in every session the plugin is enabled in, and the notifier wakes it once the limit
+resets, but only a background session, and only if a usage limit is what stopped it.
 
 ### The spike
 
@@ -492,13 +496,19 @@ sessions), never by spending an allowance to cause one:
    reach only a live session, and each started a turn that ran into the limit again (up to
    8 in a row).
 2. **Whether a session can sign up when it's cut off.** Not by itself: it has no turn to
-   run a command in. A hook could: Claude Code 2.1.332 has a `StopFailure` event ("fires
+   run a command in. A hook can: Claude Code 2.1.332 has a `StopFailure` event ("fires
    instead of Stop when an API error (rate limit, auth failure, etc.) ended the turn",
-   fire-and-forget), whose input carries `session_id`, `transcript_path`, `error`
-   (`rate_limit`) and `last_assistant_message` (read from the binary, not run). The design
-   doesn't need one: the transcript already records the cut-off and its reset, so the
-   sign-up stays ahead of time, as the issue proposed, and a session that never signed up
-   is never woken.
+   fire-and-forget, its output ignored), matched on the error (`rate_limit` among its
+   values). Checked at no cost with a headless run on a model that doesn't exist, which
+   the API rejects before spending a token: the hook fired with `session_id`,
+   `transcript_path`, `cwd`, `error` (`model_not_found` there) and
+   `last_assistant_message`, under the session's own `CLAUDE_CODE_SESSION_ID` and `PATH`,
+   and the transcript already held the synthetic entry. A headless `claude -p` exits right
+   after its failed turn and cut a one-second hook short; a background session's process
+   outlives the turn, and a plugin copy of this hook, in a throwaway background session on
+   that missing model, left its sign-up. The issue proposed signing up
+   ahead of time; the owner chose the hook instead (on #368), since it doesn't depend on a
+   model remembering to, and for every background session, not only those that asked.
 3. **How fresh the status line's cache is.** `cache/statusline/latest.json` is written
    only while some session in that root renders a status line, and in the sprue-works
    root's last day of history it once went 7.3 hours unwritten. Its `resets_at` stays true
@@ -518,13 +528,20 @@ sessions), never by spending an allowance to cause one:
 
 ### How it works
 
-- **Signing up.** `usage-watch` records the session, its name, its root and its `PATH`
-  under subscribe's rules (*The session's PATH*). `usage-unwatch` drops the watch, and so
-  does `unsubscribe --with-usage-watch`, under the same lock, which ticket-workflow's
-  `pr-subscription.sh unsubscribe` passes. The notifier drops a watch along with its
-  session (no row for `hold_bound`, or a cwd that's gone: *Delivery*), with its last
-  subscription when a PR's final wake ends that, and when the session's transcript stays
-  missing for `hold_bound`.
+- **Signing up.** The hook (`hooks/usage-signup.sh`, for `StopFailure` on `rate_limit`)
+  writes one small file, `signups/<session id>.json` in the state directory, with the
+  session's id, its root and its `PATH` under subscribe's rules (*The session's PATH*). It
+  never takes the lock, which a check can hold for minutes, and never runs the notifier:
+  a hook is fire-and-forget. The next check takes the file in as an **auto watch**, which
+  lasts one cut-off: it ends once a model reply newer than the sign-up shows the session
+  going again, or after `hold_bound` with no cut-off in the transcript (an API 429 fires
+  the hook too), and the next cut-off signs the session up again. `usage-watch`, run by
+  hand, makes a **standing** watch instead, which only an unwatch ends. `usage-unwatch`
+  drops either, and so does `unsubscribe --with-usage-watch`, under the same lock, which
+  ticket-workflow's `pr-subscription.sh unsubscribe` passes. The notifier drops a watch
+  along with its session (no row for `hold_bound`, or a cwd that's gone: *Delivery*), with
+  its last subscription when a PR's final wake ends that, and when the session's
+  transcript stays missing for `hold_bound`.
 - **Reading.** Each check reads each watched session's newest transcript file, at most
   once a `usage_interval`: its last megabyte, for the last `user` or `assistant` entry not
   on a sidechain. A cut-off (the entry above, with a numeric `resetsAt`) is recorded with
@@ -569,7 +586,7 @@ sessions), never by spending an allowance to cause one:
   adds `usage_watches`, `usage` and `usage_roots`.
 
 Not here: predicting or pacing usage, choosing which sessions deserve the allowance beyond
-the stated order, waking a session that never signed up, cloud sessions, and telling a
+the stated order, cloud sessions, and telling a
 terminal session about a reset (#312).
 
 ## The wake prompt

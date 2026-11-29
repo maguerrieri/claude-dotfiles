@@ -302,12 +302,6 @@ Two paths from here; pick by whether `<branch>` is already checked out:
 
 Tell the user the worktree path. Optionally run the adapter's `START` to mark the issue in-progress (assign yourself / move the card) — keep it light; skip if the tracker has no transition.
 
-Then sign this session up for the pr-notifier's **usage-limit reset wake**, so a usage limit that cuts it off mid-work doesn't leave it stopped once the limit resets (`notifier.md`, *Usage-limit reset wake*, which says how to handle the wake; signing up again is harmless, and it skips a cloud or terminal session or a machine with no notifier, which is fine):
-
-```bash
-bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/pr-subscription.sh" usage-watch
-```
-
 **Stop here** if the "setup only" opt-out applies.
 
 ### Step 5 — Implement
