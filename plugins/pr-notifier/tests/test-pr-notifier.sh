@@ -1712,7 +1712,7 @@ timeline 7 "$(comment 7 101 mari User "$T1")"
 nt "$T" check
 nt $((T + 1801)) check 2>/dev/null
 record "o/r#7@aaaaaaaa,o/r#7@bbbbbbbb|1" 'two subscribed, neither listed: both kept' "$(subs)|$(held)"
-record yes 'logged' "$(logged 'reason=session-gone; kept: no other session subscribed in its root is listed either')"
+record yes 'logged' "$(logged 'reason=session-gone; kept: no other session subscribed or watched in its root is listed either')"
 record 0 'and nothing posted' "$(cat "$STUB/posts" 2>/dev/null | wc -l | tr -d ' ')"
 agents "$(agent busy "$SID2")"
 nt $((T + 1900)) check 2>/dev/null
@@ -1870,8 +1870,11 @@ record 0 'a cut-off session is not woken before its limit resets' "$(wakes)"
 record yes 'the cut-off is logged with its limit, reset and time' \
 	"$(logged "usage-cut session=aaaaaaaa limit=five_hour reset=$(iso "$RESET") at=$(iso "$CUT") rehits=0")"
 st=$(nt $((T0 + 200)) status | grep '^usage-watch ')
+want="cut=five_hour at=$(iso "$CUT") reset=$(iso "$RESET") wake=$(iso "$UWAKE") read=$(iso $((T0 + 200)))"
+# A plain test, not case: bash 3.2 can't parse a case pattern without its
+# opening parenthesis inside $(...).
 record yes 'status shows the watch with its cut-off and when it will wake' \
-	"$(case $st in *"cut=five_hour at=$(iso "$CUT") reset=$(iso "$RESET") wake=$(iso "$UWAKE") read=$(iso $((T0 + 200)))"*) echo yes ;; *) echo "no: $st" ;; esac)"
+	"$(if [ "${st#*"$want"}" != "$st" ]; then echo yes; else echo "no: $st"; fi)"
 record "aaaaaaaa|five_hour|$RESET" 'and status --json the watch and what it read' \
 	"$(nt $((T0 + 200)) status --json | jq -r '"\(.usage_watches[0].session_id[0:8])|\(.usage[.usage_watches[0].session_id].cut | "\(.limit)|\(.resets_at)")"')"
 nt "$RESET" check
@@ -2054,6 +2057,55 @@ agents "$(agent stopped "$SID" "$tmp/gone")"
 cutoff "$SID" "$CUT" "$RESET"
 nt "$UWAKE" check
 record '0|' "a stopped session whose cwd is gone isn't resumed, and its watch goes with it" "$(wakes)|$(watches)"
+
+# Held PR events go out with the reset wake, so the stagger holds them too,
+# and a usage hold, which can last days, is never reported stale.
+reset
+CLAUDE_CODE_SESSION_ID=$SID nt "$T0" usage-watch >/dev/null
+CLAUDE_CODE_SESSION_ID=$SID2 nt "$T0" subscribe o/r#7 --name x >/dev/null
+CLAUDE_CODE_SESSION_ID=$SID2 nt "$T0" usage-watch --name x >/dev/null
+agents "$(agent stopped)" "$(agent stopped "$SID2")"
+settings '{"usage_batch":1}'
+cutoff "$SID" "$CUT" "$RESET"
+cutoff "$SID2" $((T0 + 200)) "$RESET"
+timeline 7 "$(comment 7 101 mari User "$T1")"
+nt "$T" check
+nt $((T + 1900)) check
+record no 'a usage hold past hold_bound is not reported stale' "$(logged 'stale session=')"
+record no 'nor marked STALE in status' "$(nt $((T + 1900)) status | grep -c STALE | sed 's/^0$/no/')"
+nt "$UWAKE" check
+record 'aaaaaaaa' 'with a batch of one, only the oldest cut-off is woken, its PR event with it' "$(resumed)"
+record yes 'the other waits its turn, its PR event held' \
+	"$(logged 'hold session=bbbbbbbb reason=usage-limit five_hour reset; its reset wake waits its turn')"
+nt $((UWAKE + 300)) check
+record 'aaaaaaaa,bbbbbbbb' 'then goes next' "$(resumed)"
+record '- comment https://github.com/o/r/pull/7#issuecomment-101|usage-reset' 'with its PR event and its usage line' \
+	"$(prompt 2 | events | sed -n 2p)|$(prompt 2 | tail -1 | cut -d' ' -f1)"
+record no "and the queue restarted the hold's clock, so nothing is stale" "$(logged 'stale session=')"
+
+# After a give-up, the session's own turns that run into the limit again are no rehits.
+ureset
+settings '{"usage_rehits":1}'
+cutoff "$SID" "$CUT" "$RESET"
+nt "$UWAKE" check
+cutoff "$SID" $((UWAKE + 10)) $((T0 + 9000))
+nt $((UWAKE + 70)) check
+cutoff "$SID" $((UWAKE + 100)) $((T0 + 9000))
+nt $((UWAKE + 140)) check
+record 1 'gave-up is logged once' "$(grep -c 'usage-gave-up session=aaaaaaaa' "$PR_NOTIFIER_HOME/notifier.log")"
+record yes "and the session's own cut-off after it is no rehit" "$(logged "at=$(iso $((UWAKE + 100))) rehits=1")"
+
+# A watched session vanishing with the rest is the listing's doing, as for subscriptions.
+reset
+CLAUDE_CODE_SESSION_ID=$SID2 nt "$T0" usage-watch --name x >/dev/null
+turn "$SID2" "$CUT"
+agents "$(agent stopped "$SID3")"
+timeline 7 "$(comment 7 101 mari User "$T1")"
+nt "$T" check
+nt $((T + 1800)) check
+record yes 'a session gone with every other one watched in its root is kept' \
+	"$(logged 'reason=session-gone; kept: no other session subscribed or watched in its root is listed either')"
+record 'o/r#7@aaaaaaaa' 'its subscription stays' "$(subs)"
 
 # usage_watch: false turns it off.
 ureset

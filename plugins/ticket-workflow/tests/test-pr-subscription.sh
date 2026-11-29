@@ -220,7 +220,7 @@ record "0 pr-subscription: ok; ok" "unsubscribe drops the usage watch too, and r
 run CLAUDE_CODE_SESSION_ID=$sid STUB_UNWATCH_RC=2 STUB_OUT="pr-notifier: unsubscribed" -- unsubscribe o/r#1
 record "0 pr-subscription: pr-notifier: unsubscribed" "a notifier too old for usage watches still unsubscribes" "$rc $out"
 run CLAUDE_CODE_SESSION_ID=$sid STUB_UNWATCH_RC=1 STUB_OUT=x -- unsubscribe o/r#1
-record "1 pr-subscription: x; but pr-notifier usage-unwatch failed (exit 1): x" "a usage-unwatch that fails after unsubscribe fails" "$rc $out"
+record "1 pr-subscription: x; but its usage watch wasn't dropped: pr-notifier usage-unwatch failed (exit 1): x" "a usage-unwatch that fails after unsubscribe fails" "$rc $out"
 run CLAUDE_CODE_SESSION_ID=$sid STUB_RC=1 STUB_OUT=x -- unsubscribe o/r#1
 record "1 1" "a failed unsubscribe leaves the watch alone" "$rc $(lines "$calls")"
 
