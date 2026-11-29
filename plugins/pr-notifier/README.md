@@ -530,9 +530,10 @@ sessions), never by spending an allowance to cause one:
   changes nothing.
 - **Holding.** While a watched session's limit hasn't reset, delivery holds its PR events
   (`hold … reason=usage-limit <limit> until <time>`) instead of waking it into the limit,
-  where the wake would be lost, and after the reset until its reset wake is queued
-  (`usage-limit <limit> reset; its reset wake waits its turn`), so they go out with it,
-  under the stagger. A usage hold is never reported stale, however long the limit lasts,
+  where the wake would be lost, and after the reset until its reset wake lands: while its
+  root is held for a rehit (below), queued or not, and until the stagger queues it
+  (`usage-limit <limit> reset; its reset wake waits its turn`), so they go out with it.
+  A usage hold is never reported stale, however long the limit lasts,
   and its clock starts over when the reset wake is queued. A cut-off no reset wake will
   follow (a terminal session's, or one past `usage_rehits`) holds them only until the
   reset.
@@ -548,10 +549,12 @@ sessions), never by spending an allowance to cause one:
   cut-off first. The batch counts the wakes that landed in the window and those queued but
   still waiting to be delivered (a busy session's, a refused resume's), so wakes that
   waited can't all go out together.
-- **Rehits.** A session whose next turn after a reset wake is another cut-off ran into a
-  limit again (another limit still applied, or a spend cap). It waits for that limit's
-  reset, and after `usage_rehits` (3) such wakes in a row it gets none until a turn of its
-  own goes through. When the limit it ran into is account-wide (`five_hour`,
+- **Rehits.** A session whose next turn after a reset wake landed is another cut-off ran
+  into a limit again (another limit still applied, or a spend cap). It waits for that
+  limit's reset, and after `usage_rehits` (3) such wakes in a row it gets none until a turn
+  of its own goes through. Only a wake that landed counts: a cut-off while the wake is
+  still queued (the session's own turn ran into the limit) drops that queued wake and
+  waits for its own reset instead. When the limit it ran into is account-wide (`five_hour`,
   `seven_day`), the root's other reset wakes wait for that reset too, since they would
   only run into it as well. A model's own limit (`seven_day_overage_included`) holds no
   one else back.

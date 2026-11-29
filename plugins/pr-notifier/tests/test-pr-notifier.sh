@@ -2129,6 +2129,43 @@ record aaaaaaaa 'and the window counts from when it landed' "$(resumed)"
 nt $((UWAKE + 960)) check
 record 'aaaaaaaa,bbbbbbbb' 'then the next goes' "$(resumed)"
 
+# A root held for a rehit holds a reset wake already queued too (round 2 of
+# #368's Codex review).
+ureset
+CLAUDE_CODE_SESSION_ID=$SID2 nt "$T0" usage-watch --name x >/dev/null
+agents "$(agent stopped)" "$(agent busy "$SID2")"
+cutoff "$SID" "$CUT" "$RESET"
+cutoff "$SID2" $((T0 + 200)) "$RESET"
+nt "$UWAKE" check
+record 'aaaaaaaa|yes' 'both are queued; the stopped one is woken, the busy one waits' \
+	"$(resumed)|$(nt "$UWAKE" status | grep -q '^usage-watch session=bbbbbbbb .* reset-wake=queued ' && echo yes || echo no)"
+cutoff "$SID" $((UWAKE + 10)) "$WEEK" seven_day
+nt $((UWAKE + 70)) check
+agents "$(agent stopped)" "$(agent stopped "$SID2")"
+nt $((UWAKE + 400)) check
+record aaaaaaaa 'after an account-wide rehit, the queued one stays held once it stops' "$(resumed)"
+record yes 'and the hold says why' \
+	"$(logged "hold session=bbbbbbbb reason=usage-limit five_hour reset, but its root is held until $(iso $((WEEK + 60))) for seven_day")"
+nt $((WEEK + 60)) check
+record 'aaaaaaaa,bbbbbbbb' 'it goes at the weekly reset, with the session that hit the weekly limit, within the batch of two' \
+	"$(resumed | cut -d, -f2- | tr ',' '\n' | sort | paste -sd, -)"
+
+# Only a reset wake that landed counts toward usage_rehits: a session's own
+# turn that runs into a limit while its wake is still queued is no rehit.
+ureset
+settings '{"usage_rehits":1}'
+agents "$(agent busy)"
+cutoff "$SID" "$CUT" "$RESET"
+nt "$UWAKE" check
+cutoff "$SID" $((UWAKE + 10)) $((T0 + 9000))
+nt $((UWAKE + 70)) check
+record "no|yes" 'a new cut-off before the queued wake landed is no rehit' \
+	"$(logged usage-gave-up)|$(logged "at=$(iso $((UWAKE + 10))) rehits=0")"
+record 0 'and the stale queued wake is dropped' "$(held)"
+agents "$(agent stopped)"
+nt $((T0 + 9060)) check
+record 1 'the new cut-off gets its own reset wake' "$(wakes)"
+
 # usage_watch: false also drops a reset wake already queued, and keeps the PR events held with it.
 reset
 CLAUDE_CODE_SESSION_ID=$SID nt "$T0" usage-watch >/dev/null
