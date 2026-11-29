@@ -1990,9 +1990,9 @@ agents "$(agent busy)"
 cutoff "$SID" "$CUT" "$RESET"
 nt "$UWAKE" check
 record '0|1' 'a busy session holds its reset wake' "$(wakes)|$(held)"
-turn "$SID" $((UWAKE + 5)) user
+turn "$SID" $((UWAKE + 5))
 nt $((UWAKE + 70)) check
-record 0 'and once its last turn is an ordinary one, the reset wake is dropped' "$(held)"
+record 0 "and once its last turn is a model's reply, the reset wake is dropped" "$(held)"
 agents "$(agent stopped)"
 nt $((UWAKE + 140)) check
 record '0|0' 'and nothing is sent' "$(wakes)|$(relays)"
@@ -2165,6 +2165,39 @@ record 0 'and the stale queued wake is dropped' "$(held)"
 agents "$(agent stopped)"
 nt $((T0 + 9060)) check
 record 1 'the new cut-off gets its own reset wake' "$(wakes)"
+
+# Only a model's reply shows the account works again (round 3 of #368's
+# Codex review): a user turn still waiting for its reply, such as the wake
+# itself, changes nothing, so the cut-off it then runs into is a rehit.
+ureset
+settings '{"usage_rehits":1}'
+cutoff "$SID" "$CUT" "$RESET"
+nt "$UWAKE" check
+turn "$SID" $((UWAKE + 5)) user
+nt $((UWAKE + 70)) check
+record no 'a user turn awaiting its reply is no recovery' "$(logged usage-recovered)"
+cutoff "$SID" $((UWAKE + 80)) $((T0 + 9000))
+nt $((UWAKE + 140)) check
+record yes 'so the limit it then runs into is a rehit' "$(logged 'usage-gave-up session=aaaaaaaa rehits=1')"
+
+# A root's rehit hold is lifted only by a reply newer than the cut-off that
+# set it: an older reply read in the same pass leaves it.
+ureset
+for s in "$SID2" "$SID3"; do CLAUDE_CODE_SESSION_ID=$s nt "$T0" usage-watch --name x >/dev/null; done
+agents "$(agent stopped)" "$(agent stopped "$SID2")" "$(agent stopped "$SID3")"
+cutoff "$SID" "$CUT" "$RESET"
+cutoff "$SID2" $((T0 + 150)) "$RESET"
+cutoff "$SID3" $((T0 + 200)) "$RESET"
+nt "$UWAKE" check
+record 'aaaaaaaa,bbbbbbbb' 'the two oldest are woken' "$(resumed | tr ',' '\n' | sort | paste -sd, -)"
+turn "$SID2" $((UWAKE + 10))
+cutoff "$SID" $((UWAKE + 20)) "$WEEK" seven_day
+nt $((UWAKE + 70)) check
+nt $((UWAKE + 400)) check
+record 2 "an older reply read after the newer weekly rehit doesn't lift the root's hold" "$(wakes)"
+turn "$SID2" $((UWAKE + 410))
+nt $((UWAKE + 470)) check
+record 3 'a newer one does' "$(wakes)"
 
 # usage_watch: false also drops a reset wake already queued, and keeps the PR events held with it.
 reset
