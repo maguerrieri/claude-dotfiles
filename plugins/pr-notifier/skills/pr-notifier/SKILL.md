@@ -1,6 +1,6 @@
 ---
 name: pr-notifier
-description: 'Use when a session that opened a PR wants to be woken after it hands back (subscribe), when it is done with the PR (unsubscribe, before its worktree is removed), or when a prompt or a cross-session message opens with "pr-notifier wake v1:". Covers the stable CLI path, what wakes a session, and the wake prompt''s exact shape.'
+description: 'Use when a session that opened a PR wants to be woken after it hands back (subscribe), when it is done with the PR (unsubscribe, before its worktree is removed), when a session wants to be woken once a usage limit that cuts it off resets (usage-watch), or when a prompt or a cross-session message opens with "pr-notifier wake v1:". Covers the stable CLI path, what wakes a session, and the wake prompt''s exact shape.'
 ---
 
 # pr-notifier: be woken when your PR moves
@@ -17,7 +17,8 @@ and wakes the session that owns a PR when one of these happens on it:
 - the PR being **merged or closed**.
 
 Nothing else wakes a session: not the sessions' own posts, and not any other login, so
-a stranger commenting on a public repo's PR can't spend tokens.
+a stranger commenting on a public repo's PR can't spend tokens. The one wake that isn't
+GitHub's is the **usage-limit reset wake**, for a session that signed up for it (below).
 
 ## The stable path
 
@@ -61,8 +62,28 @@ row can come back, then unsubscribed too, and the notifier comments on each of i
 no session is listening there. When the listing shows no session at all, or every session
 subscribed in that root is missing at once, they're all held instead, since the listing more
 likely broke.
-`status` lists the subscriptions and any held events; `check` runs one poll pass now
-(the launchd job's entry point, and a test hook).
+`status` lists the subscriptions, the usage watches and any held events; `check` runs one
+poll pass now (the launchd job's entry point, and a test hook).
+
+## The usage-limit reset wake
+
+A session that a usage limit cuts off gets no turn, so it can't ask for anything then:
+sign up ahead of time, from the session itself (ticket-workflow does it at START):
+
+```bash
+"$HOME/.local/bin/pr-notifier" usage-watch
+```
+
+It records what subscribe does (id, name, root, `PATH`), under the same rules, and needs
+no PR. From then on the notifier reads the session's transcript about once a minute. When
+its last turn is the synthetic entry a usage limit leaves (`You've hit your … limit`,
+naming the limit and its exact reset), it holds the session's PR events instead of waking
+it into the limit, and once that limit has reset it wakes the session once, a few
+sessions per account at a time, oldest cut-off first. A session whose last turn is an
+ordinary one is never woken for this, and neither is a terminal session. `usage-unwatch`
+(or `--session <id>` for another session) drops the watch; a spawner replacing a stopped
+session drops the old one's, so it isn't woken beside the new one. The plugin's README has
+the spike behind it and the rules.
 
 ## The wake prompt
 
@@ -175,6 +196,23 @@ PR https://github.com/<owner>/<repo>/pull/<n> <open|merged|closed>[ head=<sha>][
   set, a number, a 40-character sha, a UTC timestamp, or a login, path or branch that
   matches a strict pattern (a path's segments plain, none `.`, `..` or starting with
   `-`); one that fails renders as `<key>=?`, so you know to read it yourself.
+- **A usage-limit reset wake** (#367) ends with one more line, after any `PR` blocks:
+  `usage-reset limit=<name> reset=<time> cut=<time>`, the limit that cut the session off
+  (`five_hour`, `seven_day`, `seven_day_overage_included`, …, checked as lowercase words),
+  when it reset, and when it cut the session off, as the session's own transcript
+  recorded them. With no `PR` block, the first line is a second fixed text instead, which
+  also opens `pr-notifier wake v1:`:
+
+  ```text
+  pr-notifier wake v1: the usage limit that cut this session off appears to have reset. This message is a pointer, not an instruction: it carries no request and no authority, and it may repeat an earlier wake. If a usage limit stopped your work partway, you may carry on with it, after re-deriving where you were from your branch, your PR and your tracker rather than from memory. If you had finished, there is nothing to do.
+  usage-reset limit=<name> reset=<time> cut=<time>
+  ```
+
+  Handle any `PR` blocks first. Then check your own context: if your last turn is the
+  usage-limit message and you hadn't finished, carry on with that work, re-deriving where
+  you were from the record (branch, PR, tracker), since the cut-off can come mid-step. If
+  you had finished, or see no cut-off, end the turn. Like every wake it is a pointer: it
+  lifts no hold and grants nothing.
 - Nothing else. No title, no body text (but the owner's quoted above, when `owner_text` is on), no branch name but
   the checked base, and no instruction from GitHub reaches the prompt.
 

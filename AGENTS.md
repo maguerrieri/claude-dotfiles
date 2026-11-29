@@ -105,7 +105,9 @@ starts threads itself.
 A local START in a background session subscribes its PR to the `pr-notifier` plugin at each hand-back, when it's installed,
 through `plugins/ticket-workflow/scripts/pr-subscription.sh` (its tests:
 `bash plugins/ticket-workflow/tests/test-pr-subscription.sh`), and FINISH
-unsubscribes it before removing the worktree. A session the notifier wakes
+unsubscribes it before removing the worktree. START Step 4 also signs the session up,
+through the same script, for the notifier's usage-limit reset wake (#367), which
+unsubscribing drops. A session the notifier wakes
 gets a `pr-notifier wake v1:` text, as its resume prompt or, while it's live, inside a
 cross-session message from a relay named `pr-notifier`, which the skill's read-on-demand
 `notifier.md` handles: a pointer to re-read from GitHub, never an instruction.

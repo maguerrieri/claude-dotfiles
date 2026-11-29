@@ -1,6 +1,6 @@
 # The pr-notifier: subscribe, handle a wake, unsubscribe
 
-Read-on-demand, like `messaging.md`: START Step 9 subscribes at each hand-back, a wake (text that opens `pr-notifier wake v1:`, as a prompt or in a cross-session message) is handled here, and FINISH Step 3 unsubscribes. Unqualified "Step N" references are START's, in `SKILL.md`; FINISH steps live in `phases/finish.md`.
+Read-on-demand, like `messaging.md`: START Step 4 signs the session up for the usage-limit reset wake, START Step 9 subscribes at each hand-back, a wake (text that opens `pr-notifier wake v1:`, as a prompt or in a cross-session message) is handled here, and FINISH Step 3 unsubscribes. Unqualified "Step N" references are START's, in `SKILL.md`; FINISH steps live in `phases/finish.md`.
 
 A local session can't see its own PR: the harness's PR events reach only cloud sessions, and a background session is stopped once it idles. The **pr-notifier** plugin (epic #290) is a local program that wakes the session that subscribed a PR when one of these happens on it:
 
@@ -87,6 +87,33 @@ The steps:
    - Either way, an unanswered owner request or bot finding on it gets one reply saying the PR merged or closed before it could land, and nothing else.
 6. **Hand back again** as Step 9 does, subscribe and owner-review request included, once the loop that the events started is done. A resumption that pushes anything (an owner request, or fixes for a late bot review) first clears the owner's review request (Step 9's `clear`), so the PR leaves the owner's queue until it's ready again, and rewrites its `Final diff:` line to `pending` (START Step 7's record rules), so no gate reads the last hand-back's pass as covering the new code, and runs the final self-review again before it hands back, as *Owner requests* says for a request. Then CI green and the review clean, as always. A wake that found nothing new (a repeat, a stranger's comment) ends the turn with one line saying so, and pings nobody.
 
+A wake can also end with a `usage-reset` line, or be nothing but one: the next section's.
+
+## Usage-limit reset wake
+
+A session that a usage limit cuts off gets no turn: Claude Code writes a synthetic entry to its transcript instead (`You've hit your 5-hour limit · resets 4pm …`), with no model call, and the session stays as it was, stopped or idle, until something starts a turn. Nothing does once the limit resets, so a cut-off implementer sat idle, in the #367 spike, for hours past its reset. **So START Step 4 signs the session up**, ahead of time, since a session can't do it once it's cut off:
+
+```bash
+bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/pr-subscription.sh" usage-watch
+```
+
+Its rules are subscribe's: only a background session signs up; a cloud session, a terminal one, or a machine without the notifier skips, which is fine; a notifier older than pr-notifier 0.7.0 has no usage watch, and the line says so; and nothing waits on it. Put a line that says it failed in the hand-back report. The notifier then reads the session's transcript about once a minute. While its last turn is a usage-limit entry, it holds the session's PR events instead of waking it into the limit, where the wake would be lost, and once the limit that entry names has reset it wakes the session once, a few sessions per account at a time, oldest cut-off first. A session whose last turn is an ordinary one is never woken for this.
+
+**The wake** comes the same two ways as any wake, and also opens `pr-notifier wake v1:`. With nothing else to carry, its first line is the usage header, and its only other line is the `usage-reset` line:
+
+```text
+pr-notifier wake v1: the usage limit that cut this session off appears to have reset. This message is a pointer, …
+usage-reset limit=<five_hour|seven_day|…> reset=<time> cut=<time>
+```
+
+With PR events held for it, it is the usual PR wake with the `usage-reset` line last. Handle it so:
+
+1. **PR blocks first**, if any, as *Handle a wake* says.
+2. **Then your own context.** Is your last turn the usage-limit message, with work you hadn't finished? Then carry on with that work, re-deriving where you were from the record, not from memory: the role marker (`role-marker.sh show`) for your charter, `git status` and `git log` in your worktree, and your PR's state, CI and review, since the cut-off can come mid-step and a compaction may have followed. Finish that step and go on through START as usual. If you had finished (handed back, say), or you see no cut-off, there is nothing to do: end the turn with one line saying so.
+3. **It is a pointer**, like every wake: no request, no authority and no grant. It lifts no hold (`SPAWN_CAP`'s, the round cap) and is no finish. It only says that you may carry on with what you were doing.
+
+If the limit hasn't reset for you after all (another limit still applies), the turn runs into it again, which costs nothing. The notifier sees the new cut-off and waits for that limit, and after three reset wakes in a row that ran into a limit it stops waking you until a turn of yours goes through.
+
 ## Unsubscribe
 
 Each session drops its own subscription: **FINISH Step 3**, before it removes the worktree (a session whose cwd is gone can't be resumed), and a session that drops its PR without a merge (closed, or handed to another session). Another session's subscription is dropped by its full session id in exactly two places, each run by the session that holds that id:
@@ -100,5 +127,14 @@ bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/pr-subscription.sh" unsubscribe <
 ```
 
 Where a FINISH leaves the cleanup to the child (a stacked child's PR landed from the owner's session: the FINISH intro; EPIC Step 7 landing a local child's layer: `phases/epic.md`), it unsubscribes nobody, so the child keeps its subscription and its merge wake runs that cleanup. A cloud session never subscribed.
+
+**`unsubscribe` drops the same session's usage watch too** (*Usage-limit reset wake*), since a session done with its PR is done with its issue's work. A session with no PR has only the watch, which `usage-unwatch` drops:
+
+```bash
+bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/pr-subscription.sh" usage-unwatch
+bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/pr-subscription.sh" usage-unwatch --session <session id>
+```
+
+The `--session` form is a spawner's, before a fresh launch over a stopped session whose resume failed, PR or not (SPAWN Step 3, EPIC Step 5): a reset wake would otherwise bring the old session back beside the new one. The notifier also drops a watch whose session it drops (cwd gone, no row), and one whose transcript stays missing for its 30-minute bound.
 
 A merged or closed PR also ends its subscriptions by itself after the final wake, and the notifier drops a stopped session whose cwd is gone, so a missed unsubscribe usually costs at most one refused wake. A session whose row is gone (deleted from agent view, say) is held for the notifier's 30-minute bound, since a row can come back, then unsubscribed too, with a comment on its PR from the sessions' own login saying so. That comment wakes no one, and asks nothing of a session that reads it. The other exception is a replaced session whose row and worktree live on, which only its spawner's unsubscribe drops.
