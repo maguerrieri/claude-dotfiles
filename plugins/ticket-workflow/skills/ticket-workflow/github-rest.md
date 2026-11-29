@@ -175,7 +175,7 @@ PR_BODY_EOF
 
 **List by base** (`gh pr list --state open --base <branch>`):
 ```bash
-bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/gh-rest-list.sh" 'repos/{owner}/{repo}/pulls' -f state=open -f base=<branch> | jq -c '.[] | {number, headRefName: .head.ref, isDraft: .draft}'
+bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/gh-rest-list.sh" 'repos/{owner}/{repo}/pulls' -f state=open -f base=<branch> | jq -c '.[] | {number, headRefName: .head.ref, isDraft: .draft, author: {login: .user.login}, isCrossRepository: ((.head.repo.full_name // "") != .base.repo.full_name)}'
 ```
 
 **List by head** (`gh pr list --head <branch>`: EPIC Step 6, *Resume before spawning* with
@@ -184,7 +184,7 @@ bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/gh-rest-list.sh" 'repos/{owner}/{
 bare branch name and returns every PR. When a step passes `-R <owner>/<repo>`, that same repo goes
 in the path and its owner in `head`.
 ```bash
-bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/gh-rest-list.sh" 'repos/<owner>/<repo>/pulls' -f head='<owner>:<branch>' -f state=open | jq -c '.[] | {number, url: .html_url, state: (if .merged_at then "MERGED" else (.state | ascii_upcase) end), isDraft: .draft, baseRefName: .base.ref, body, createdAt: .created_at, headRefOid: .head.sha}'
+bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/gh-rest-list.sh" 'repos/<owner>/<repo>/pulls' -f head='<owner>:<branch>' -f state=open | jq -c '.[] | {number, url: .html_url, state: (if .merged_at then "MERGED" else (.state | ascii_upcase) end), isDraft: .draft, baseRefName: .base.ref, body, createdAt: .created_at, headRefOid: .head.sha, author: {login: .user.login}, isCrossRepository: ((.head.repo.full_name // "") != .base.repo.full_name)}'
 ```
 `reviewDecision` has no REST equivalent, and EPIC Step 6 doesn't need it: it reads the threads
 and the review body. For `statusCheckRollup`, read CI on `headRefOid` as below.

@@ -211,15 +211,22 @@ planner that moved the eight PRs from #352 to #368 into one line on
 
 **Moving a stuck layer out.** A layer that can't land soon (its review
 stalled, its design reopened) holds every layer above it. Move it to the
-top rather than hold them: re-parent the layer above it onto the layer
-below it (or onto the default branch, for a stuck bottom), as steps 1 to 3
-above do, and its restack drops the stuck layer's commits (START Step 8).
-Then restack each layer above that one the same way, bottom up, since each
-still carries the stuck layer's commits. Step 3's test is what shows they
+top rather than hold them, but only past layers that don't depend on it. A
+layer above it that does (its issue declares the stuck layer's issue as a
+dependency, or its change builds on the stuck one's code) would lose code it
+needs without it, so it stays above the stuck layer and moves up with it,
+in order. Re-parent the lowest layer above it that doesn't depend on it onto
+the layer below the stuck one (or onto the default branch, for a stuck
+bottom), as steps 1 to 3 above do, and its restack drops the stuck layer's
+commits (START Step 8). Then restack each of the other independent layers
+the same way, bottom up, since each still carries the stuck layer's
+commits. When every layer above depends on it, there's nothing to move, and
+the line waits for it. Step 3's test is what shows they
 are gone: a layer that merely contains its new parent's head can still
 carry them. Once the line is restacked,
 retarget the stuck layer onto the new tip and request its restack, which
-rebases it onto the whole line and re-bumps its version.
+rebases it onto the whole line and re-bumps its version, then its
+dependents onto it, one at a time, in their old order.
 
 **Registering a line.** A registered line, a native GitHub stack, lands with
 less work: when a layer merges, GitHub retargets the next one onto the
