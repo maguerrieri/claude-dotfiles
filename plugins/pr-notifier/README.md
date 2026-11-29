@@ -530,9 +530,12 @@ sessions), never by spending an allowance to cause one:
 
 - **Signing up.** The hook (`hooks/usage-signup.sh`, for `StopFailure` on `rate_limit`)
   writes one small file, `signups/<session id>.json` in the state directory, with the
-  session's id, its root and its `PATH` under subscribe's rules (*The session's PATH*). It
-  never takes the lock, which a check can hold for minutes, and never runs the notifier:
-  a hook is fire-and-forget. The next check takes the file in as an **auto watch**, which
+  session's id, its root and its `PATH` under subscribe's rules (*The session's PATH*). That
+  `PATH` is the claude process's, which can differ from the tool `PATH` a subscribe records
+  from the session's Bash tool, so it is a fallback only: it never replaces one already
+  recorded. The hook never takes the lock, which a check can hold for minutes, and never
+  runs the notifier: a hook is fire-and-forget. The next check moves the file aside, so a
+  sign-up written meanwhile isn't lost, and takes it in as an **auto watch**, which
   lasts one cut-off: it ends once a model reply newer than the sign-up shows the session
   going again, or after `hold_bound` with no cut-off in the transcript (an API 429 fires
   the hook too), and the next cut-off signs the session up again. `usage-watch`, run by
@@ -557,8 +560,9 @@ sessions), never by spending an allowance to cause one:
   where the wake would be lost, and after the reset until its reset wake lands: while its
   root is held for a rehit (below), queued or not, and until the stagger queues it
   (`usage-limit <limit> reset; its reset wake waits its turn`), so they go out with it.
-  The wait for the reset is never reported stale, however long the limit lasts; the hold
-  after it is an ordinary one, whose clock starts when the wait ends, and can go stale
+  The waits for a known reset (the limit's own, or its root's rehit hold) are never
+  reported stale, however long the limit lasts; the hold after them (the stagger's, a busy
+  session's) is an ordinary one, whose clock starts when the wait ends, and can go stale
   after `hold_bound`. A cut-off no reset wake will follow (a terminal session's, or one
   past `usage_rehits`) holds them only until the reset.
 - **Waking.** Once `resetsAt` plus `usage_slack` has passed (and never sooner than five

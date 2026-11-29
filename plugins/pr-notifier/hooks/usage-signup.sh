@@ -41,7 +41,7 @@ case $at in '' | *[!0-9]*) exit 0 ;; esac
 out=$(jq -c --arg me "${CLAUDE_CODE_SESSION_ID:-}" --arg cfg "$cfg" --arg path "${PATH:-}" --argjson at "$at" '
 	select(.error == "rate_limit"
 	       and ((.session_id // "") | type == "string"
-	            and test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")))
+	            and test("\\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\z")))
 	| (.session_id | ascii_downcase) as $s
 	| {session_id: $s, config_dir: (if $cfg == "" then null else $cfg end),
 	   path: (if ($me | ascii_downcase) == $s and $path != "" then $path else null end), at: $at}' 2>/dev/null) || exit 0

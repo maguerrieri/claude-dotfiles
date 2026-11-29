@@ -166,9 +166,14 @@ load_settings() {
 # at once, and then again at each new cut. The one rule, for status, the
 # hold on its PR events and the reset wake alike.
 usage_defs='def wake_at($slack): ([.resets_at, (.at + 300)] | max) + $slack; '
-# The hold reason of a session waiting for its limit to reset (usage_hold),
-# the one hold that is never reported stale.
-usage_wait_re='^usage-limit [a-z0-9_]+ until '
+# The hold reasons of a session waiting for a usage limit to reset
+# (usage_hold): its own, or, past it, its root's for an account-wide rehit.
+# Each ends at a known reset, hours or days out, so they are the holds never
+# reported stale.
+usage_wait_re='\Ausage-limit [a-z0-9_]+ (until |reset, but its root is held until )'
+# A full session id, for jq, anchored at both ends of the string: in jq, ^
+# and $ are line anchors, so a value with a line break could pass them.
+session_jq_re='\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z'
 
 # --- files and the lock ---------------------------------------------------
 
@@ -311,7 +316,7 @@ cmd_subscribe() {
 	edit "$work_registry" --arg pr "$ref" --arg sid "$sid" --arg name "$name" --arg cfg "$cfg" \
 		--arg at "$(iso $((now - 120)))" --arg path "$own_path" '
 		(.subscriptions | map(select(.pr == $pr and .session_id == $sid)) | first) as $old
-		| (if $path == "" then ([.subscriptions[] | select(.session_id == $sid) | .path | strings] | last)
+		| (if $path == "" then ([(.subscriptions[], (.usage_watches // [])[]) | select(.session_id == $sid) | .path | strings] | last)
 		   else $path end) as $p
 		| .subscriptions = [.subscriptions[] | select((.pr == $pr and .session_id == $sid) | not)
 		                    | if .session_id == $sid then .path = $p else . end]
@@ -407,9 +412,12 @@ cmd_usage_unwatch() {
 	sid=$(session_arg "$sid") || exit 1
 	lock 300 || die "another pr-notifier command has held $lock_dir for five minutes; try again"
 	load_files
-	usage_unwatch "$sid" requested
-	save_files
-	echo "pr-notifier: stopped watching $(short "$sid") for a usage-limit reset"
+	if usage_unwatch "$sid" requested; then
+		save_files
+		echo "pr-notifier: stopped watching $(short "$sid") for a usage-limit reset"
+	else
+		echo "pr-notifier: $(short "$sid") wasn't watched for a usage-limit reset, and had no sign-up waiting"
+	fi
 }
 
 usage_unwatch() { # usage_unwatch <session id> <reason> [keep-signup]: drops the watch, what it read, a reset wake not yet delivered, and a sign-up not yet taken in; 1 if there was none
@@ -1137,13 +1145,18 @@ finish_wake() { # finish_wake <session id> <how> [log detail] [event ids, a JSON
 	log "wake session=$(short "$sid") how=$2 prs=$(jq -r '[.[].pr | strings] | unique | join(",")' "$run_tmp/landed") events=$(jq -r length "$run_tmp/landed")$(jq -r 'if any(.[]; .kind == "usage-reset") then " usage-reset=yes" else "" end' "$run_tmp/landed")${3:+ $3}"
 	# A reset wake that landed is the session's woken mark (the rehit count
 	# reads it), and counts toward its root's usage_batch for usage_spacing
-	# (usage_queue).
+	# (usage_queue). The mark's time is when the wake was queued, not this
+	# check's: a relay can land late, after its check, and the session can
+	# run into a limit again before a later check notices, and no turn can
+	# take a wake before it was queued.
 	if jq -e 'any(.[]; .kind == "usage-reset")' "$run_tmp/landed" >/dev/null; then
 		ref=$(session_cfg "$sid")
 		edit "$work_state" --arg s "$sid" --arg k "${ref:-default}" --argjson now "$now" --argjson sp "$usage_spacing" \
 			--slurpfile ev "$run_tmp/landed" '
-			([$ev[0][] | select(.kind == "usage-reset") | .key | sub("^usage-reset:"; "")] | last) as $u
-			| (if .usage[$s] then .usage[$s] |= (.woken = {uuid: $u, at: $now} | del(.queued)) else . end)
+			([$ev[0][] | select(.kind == "usage-reset")] | last) as $w
+			| ($w.key | sub("\\Ausage-reset:"; "")) as $u
+			| (($w.at // "") | tostring | try fromdateiso8601 catch $now) as $at
+			| (if .usage[$s] then .usage[$s] |= (.woken = {uuid: $u, at: $at} | del(.queued)) else . end)
 			| .usage_roots[$k] = ((.usage_roots[$k] // {}) | .woken = ([(.woken // [])[] | select(. > $now - $sp)] + [$now]))'
 	fi
 	# The final wake for a PR that merged or closed ends its subscription, if
@@ -1173,6 +1186,9 @@ finish_wake() { # finish_wake <session id> <how> [log detail] [event ids, a JSON
 		! jq -e --arg s "$sid" 'any(.subscriptions[]; .session_id == $s)' "$work_registry" >/dev/null; then
 		usage_unwatch "$sid" pr-final-wake keep-signup
 	fi
+	# The wake landed: relay's caller reads this status, so a session with
+	# no watch to drop mustn't make it look like a relay that wasn't sent.
+	return 0
 }
 
 back_off() { # back_off <session id> <failures field> <next-try field>: counts a failure; the next try is 5, 10, 20, 40, then 60 minutes on
@@ -1775,9 +1791,9 @@ usage_entry() { # usage_entry <config dir> <session id>: its last turn as a cut-
 		    ((.apiErrorParams.rate_limit_info.resetsAt // .quotaLimits.resetsAt) | floor) as $r
 		    | ((.timestamp // "") | tostring | sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch null) as $at
 		    | {limit: ((.apiErrorParams.rate_limit_info.rateLimitType // .quotaLimits.rateLimitType)
-		               | if type == "string" and test("^[a-z0-9_]{1,40}$") then . else "unknown" end),
+		               | if type == "string" and test("\\A[a-z0-9_]{1,40}\\z") then . else "unknown" end),
 		       resets_at: $r, at: ($at // $now),
-		       uuid: ((.uuid // "") | tostring | if test("^[A-Za-z0-9-]{1,64}$") then . else "at-\($at // $r)" end)}
+		       uuid: ((.uuid // "") | tostring | if test("\\A[A-Za-z0-9-]{1,64}\\z") then . else "at-\($at // $r)" end)}
 		  elif .type == "assistant" and .isApiErrorMessage != true then
 		    "clear \((.timestamp // "") | tostring | sub("\\.[0-9]+Z$"; "Z") | (try fromdateiso8601 catch $now) | floor)"
 		  else "unknown" end' 2>/dev/null || echo unknown
@@ -1938,27 +1954,35 @@ usage_signups() { # takes in the sign-ups hooks/usage-signup.sh left, each as an
 	# that lasts a cut-off episode (usage_pass ends it). A watch made by hand
 	# (usage-watch) stays a standing one. With usage_watch off, they're
 	# dropped unread.
-	local f dir=$home/signups sid
+	#
+	# Each file is moved aside before it is read, so a sign-up the hook
+	# writes meanwhile lands at the name again, for the next check, and is
+	# never deleted unread. The hook's PATH is the claude process's, which
+	# can differ from the tool PATH a subscribe records from the session's
+	# Bash tool, so it is only a fallback: it never replaces a PATH already
+	# recorded for the session.
+	local f g dir=$home/signups sid
 	[ -d "$dir" ] || return 0
 	for f in "$dir"/*.json; do
 		[ -f "$f" ] || continue
+		g=$run_tmp/signup.json
+		mv -f "$f" "$g" 2>/dev/null || continue
 		if [ "$usage_on" = true ] &&
-			jq -e --arg re "$session_re" '(.session_id | type == "string" and test($re)) and (.at | type == "number")
+			jq -e --arg re "$session_jq_re" '(.session_id | type == "string" and test($re)) and (.at | type == "number")
 				and (.config_dir == null or (.config_dir | type == "string")) and (.path == null or (.path | type == "string"))' \
-				"$f" >/dev/null 2>&1; then
-			sid=$(jq -r '.session_id | ascii_downcase' "$f")
-			edit "$work_registry" --slurpfile su "$f" --arg s "$sid" '
+				"$g" >/dev/null 2>&1; then
+			sid=$(jq -r '.session_id | ascii_downcase' "$g")
+			edit "$work_registry" --slurpfile su "$g" --arg s "$sid" '
 				($su[0] + {session_id: $s}) as $u
 				| ((.usage_watches // []) | map(select(.session_id == $s)) | first) as $old
-				| ($u.path // ([(.subscriptions[], (.usage_watches // [])[]) | select(.session_id == $s) | .path | strings] | last)) as $p
-				| .subscriptions |= map(if .session_id == $s and $u.path != null then .path = $u.path else . end)
+				| (([(.subscriptions[], (.usage_watches // [])[]) | select(.session_id == $s) | .path | strings] | last) // $u.path) as $p
 				| .usage_watches = [(.usage_watches // [])[] | select(.session_id != $s)]
 					+ [{session_id: $s, name: ($old.name // ""), config_dir: $u.config_dir, path: $p,
 					    since: ($old.since // ($u.at | todate))}
 					   + (if $old != null and ($old.auto != true) then {} else {auto: true, signed_at: ($u.at | floor)} end)]'
-			log "usage-watch session=$(short "$sid") root=$(jq -r '.config_dir // "default"' "$f") via=hook"
+			log "usage-watch session=$(short "$sid") root=$(jq -r '.config_dir // "default"' "$g") via=hook"
 		fi
-		rm -f "$f"
+		rm -f "$g"
 	done
 }
 

@@ -41,7 +41,7 @@ def sha_ok: type == "string" and test("\\A[0-9a-f]{40}\\z");
 def time_ok: type == "string" and test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z");
 def count_ok: type == "number" and . >= 0 and . == floor and . < 1000000000;
 # A usage limit's name as Claude Code records it: five_hour, seven_day, seven_day_overage_included, ...
-def limit_ok: type == "string" and test("^[a-z0-9_]{1,40}$");
+def limit_ok: type == "string" and test("\\A[a-z0-9_]{1,40}\\z");
 # GitHub's database ids, already past 2^31: any whole number JSON holds exactly.
 def id_ok: type == "number" and . > 0 and . == floor and . < 9007199254740992;
 def in_set($xs): . as $v | any($xs[]; . == $v);
