@@ -1708,10 +1708,15 @@ usage_hold() { # usage_hold <session id>: why a watched session's events wait fo
 
 usage_tail=1048576 # bytes of a transcript read from its end: past many turns' bookkeeping lines, and its last turn
 
-usage_entry() { # usage_entry <config dir> <session id>: its last turn as a cut-off (JSON), or clear, unknown or missing
-	# clear is a last turn that no usage limit stopped; unknown is a tail with
-	# no turn in it (one turn longer than usage_tail, say), which changes
-	# nothing; missing is no transcript at all. Only the main conversation's
+usage_entry() { # usage_entry <config dir> <session id>: its last turn as a cut-off (JSON), "clear <epoch>", unknown or missing
+	# The last turn is evidence of one of two things, or of neither. A
+	# usage-limit entry is a cut-off. A model's reply (an assistant entry
+	# that isn't an API error) is a model call that went through, so the
+	# account works again: "clear", with the reply's time. Anything else is
+	# unknown and changes nothing: a user turn (a wake or a message still
+	# waiting for its reply, which may yet run into a limit), another API
+	# error, or a tail with no turn in it (one turn longer than usage_tail,
+	# say). missing is no transcript at all. Only the main conversation's
 	# turns count: a subagent's cut-off is its parent's to report, and the
 	# parent's own turn then carries it.
 	local f size
@@ -1738,7 +1743,9 @@ usage_entry() { # usage_entry <config dir> <session id>: its last turn as a cut-
 		               | if type == "string" and test("^[a-z0-9_]{1,40}$") then . else "unknown" end),
 		       resets_at: $r, at: ($at // $now),
 		       uuid: ((.uuid // "") | tostring | if test("^[A-Za-z0-9-]{1,64}$") then . else "at-\($at // $r)" end)}
-		  else "clear" end' 2>/dev/null || echo unknown
+		  elif .type == "assistant" and .isApiErrorMessage != true then
+		    "clear \((.timestamp // "") | tostring | sub("\\.[0-9]+Z$"; "Z") | (try fromdateiso8601 catch $now) | floor)"
+		  else "unknown" end' 2>/dev/null || echo unknown
 }
 
 usage_note() { # usage_note <session id> <config dir> <what usage_entry printed>: records it, logging what changed
@@ -1758,15 +1765,21 @@ usage_note() { # usage_note <session id> <config dir> <what usage_entry printed>
 		edit "$work_state" --arg s "$sid" --argjson now "$now" \
 			'.usage[$s] = ((.usage[$s] // {}) + {read_at: $now} | .missing_since //= $now)'
 		;;
-	clear)
-		# Its last turn is an ordinary one: it was never cut off, or it is
-		# going again (reset wake or not). A queued reset wake is moot, and a
-		# woken session that is going again shows its root's limit is gone.
+	'clear '*)
+		# Its last turn is a model's reply: it was never cut off, or it is
+		# going again (reset wake or not). A queued reset wake is moot. A
+		# root is held only for an account-wide limit, which stops every
+		# session on the account, so any reply newer than the cut-off that
+		# held it shows that limit is gone; one from before it, read in the
+		# same pass, doesn't lift the hold.
+		since=${e#clear }
+		case $since in '' | *[!0-9]*) since=$now ;; esac
 		read -r was new <<<"$(jq -r --arg s "$sid" '.usage[$s] // {} | "\(.cut.limit // "") \(if .woken then "woken" else "" end)"' "$work_state")"
 		[ -z "$was" ] || log "usage-recovered session=$(short "$sid") limit=$was${new:+ after-wake=yes}"
-		edit "$work_state" --arg s "$sid" --arg k "$key" --argjson now "$now" --arg woken "$new" '
+		edit "$work_state" --arg s "$sid" --arg k "$key" --argjson now "$now" --argjson at "$since" '
 			.usage[$s] = {read_at: $now}
-			| if $woken != "" and .usage_roots[$k] then .usage_roots[$k] |= del(.hold_until, .hold_limit) else . end
+			| if .usage_roots[$k].hold_until and $at > (.usage_roots[$k].hold_at // 0)
+			  then .usage_roots[$k] |= del(.hold_until, .hold_limit, .hold_at) else . end
 			| if .pending[$s] then
 				.pending[$s].events = [.pending[$s].events[] | select(.kind != "usage-reset")]
 				| if (.pending[$s].events | length) == 0 then .pending |= del(.[$s]) else . end
@@ -1796,7 +1809,7 @@ usage_note() { # usage_note <session id> <config dir> <what usage_entry printed>
 			| if $rehit and ($e.limit == "five_hour" or $e.limit == "seven_day") then
 				($e | wake_at($slack)) as $w
 				| .usage_roots[$k] = ((.usage_roots[$k] // {})
-				    | if (.hold_until // 0) < $w then . + {hold_until: $w, hold_limit: $e.limit} else . end)
+				    | if (.hold_until // 0) < $w then . + {hold_until: $w, hold_limit: $e.limit, hold_at: $e.at} else . end)
 			  else . end
 			| if .pending[$s] then
 				.pending[$s].events = [.pending[$s].events[] | select(.kind != "usage-reset")]

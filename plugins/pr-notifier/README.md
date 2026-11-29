@@ -526,8 +526,10 @@ sessions), never by spending an allowance to cause one:
 - **Reading.** Each check reads each watched session's newest transcript file, at most
   once a `usage_interval`: its last megabyte, for the last `user` or `assistant` entry not
   on a sidechain. A cut-off (the entry above, with a numeric `resetsAt`) is recorded with
-  its limit, its reset and its time. Any other turn clears it. A tail with no turn in it
-  changes nothing.
+  its limit, its reset and its time. A model's reply (an assistant entry that isn't an API
+  error) clears it, since a model call went through. Anything else changes nothing: a user
+  turn still waiting for its reply (the wake itself, which may yet run into a limit),
+  another API error, or a tail with no turn in it.
 - **Holding.** While a watched session's limit hasn't reset, delivery holds its PR events
   (`hold … reason=usage-limit <limit> until <time>`) instead of waking it into the limit,
   where the wake would be lost, and after the reset until its reset wake lands: while its
@@ -556,8 +558,9 @@ sessions), never by spending an allowance to cause one:
   still queued (the session's own turn ran into the limit) drops that queued wake and
   waits for its own reset instead. When the limit it ran into is account-wide (`five_hour`,
   `seven_day`), the root's other reset wakes wait for that reset too, since they would
-  only run into it as well. A model's own limit (`seven_day_overage_included`) holds no
-  one else back.
+  only run into it as well, unless a watched session's reply newer than that cut-off shows
+  the limit is gone sooner (an older one, read in the same pass, doesn't). A model's own
+  limit (`seven_day_overage_included`) holds no one else back.
 - **What it shows.** `status` lists each watch with its cut-off, reset and wake time, the
   reset wake sent for it and any rehits, and each root held for a rehit; `status --json`
   adds `usage_watches`, `usage` and `usage_roots`.
