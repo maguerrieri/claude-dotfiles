@@ -30,7 +30,11 @@ trust prompt, and a committed SessionStart hook installs it in cloud sessions
   **tracker** (GitHub Issues or Jira) and **profile**. Builds on `spawn` for its
   parallel fan-out. In a repo that sets a tracker, a plain "fix this bug" or "add
   this feature" with no issue named also triggers it: it files the issue, then
-  starts it (a pinned planner spawns it instead). The sessions it launches run
+  starts it (a pinned planner spawns it instead). New work that overlaps an
+  open PR, by building on it or touching its files or plugin version, is
+  stacked on it rather than held back, so each area's open PRs form one line
+  of stacked PRs, registered as a GitHub stack where `gh stack` is installed.
+  The sessions it launches run
   on Claude Code's default model unless a `Session model: <model>` line sets one
   for every launch, or `Session model (implementer): <model>` /
   `Session model (epic-coordinator): <model>` for one role, which always wins
