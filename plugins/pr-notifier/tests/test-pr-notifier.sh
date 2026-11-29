@@ -1338,6 +1338,7 @@ nt "$T" check
 record 'PR https://github.com/o/r/pull/7 merged|- merged https://github.com/o/r/pull/7' 'a merge reaches a live session by relay' \
 	"$(relayed | events | tail -n 2 | paste -sd'|' -)"
 record '' 'and that final wake ends the subscription' "$(subs)"
+record no "and the relay counts as landed: no fallback runs after it" "$(logged 'reason=relay not sent')"
 
 # The relay doesn't land: stop-then-resume, logged.
 deliver_case idle-done $((T - 3600)) '' held
@@ -2150,6 +2151,8 @@ nt $((UWAKE + 400)) check
 record aaaaaaaa 'after an account-wide rehit, the queued one stays held once it stops' "$(resumed)"
 record yes 'and the hold says why' \
 	"$(logged "hold session=bbbbbbbb reason=usage-limit five_hour reset, but its root is held until $(iso $((WEEK + 60))) for seven_day")"
+nt $((UWAKE + 2500)) check
+record no "a root held for days isn't reported stale (the final self-review of dbd543b)" "$(logged 'stale session=bbbbbbbb')"
 nt $((WEEK + 60)) check
 record 'aaaaaaaa,bbbbbbbb' 'it goes at the weekly reset, with the session that hit the weekly limit, within the batch of two' \
 	"$(resumed | cut -d, -f2- | tr ',' '\n' | sort | paste -sd, -)"
@@ -2203,6 +2206,23 @@ record '1|0' 'the reset wake is relayed, unconfirmed' "$(relays)|$(wakes)"
 cutoff "$SID" $((UWAKE + 10)) $((T0 + 9000))
 nt $((UWAKE + 70)) check
 record yes 'the cut-off after it is a rehit' "$(logged 'usage-gave-up session=aaaaaaaa rehits=1')"
+
+# And when deliver confirms that relay late, before the cut-off it led to
+# is read, the wake still counts from when it was queued (the final
+# self-review of dbd543b).
+ureset
+settings '{"usage_rehits":1,"relay_wait":0}'
+agents "$(agent idle-blocked)"
+echo held >"$STUB/relay.mode"
+cutoff "$SID" "$CUT" "$RESET"
+nt "$UWAKE" check
+jq -cn --arg t "$(iso $((UWAKE + 2)))" '{type: "user", origin: {kind: "peer", msg_id: "m-1"}, timestamp: $t,
+	isSidechain: false, message: {content: "the reset wake"}}' >>"$HOME/.claude/projects/p/$SID.jsonl"
+cutoff "$SID" $((UWAKE + 3)) $((T0 + 9000))
+nt $((UWAKE + 15)) check
+record yes 'the late relay is confirmed first' "$(logged 'wake session=aaaaaaaa how=relay-late')"
+nt $((UWAKE + 70)) check
+record yes 'and the cut-off its turn ran into is still a rehit' "$(logged 'usage-gave-up session=aaaaaaaa rehits=1')"
 
 # Only a model's reply shows the account works again (round 3 of #368's
 # Codex review): a user turn still waiting for its reply, such as the wake
@@ -2395,6 +2415,24 @@ record "1|yes|yes" "the final wake retires the watch, and the sign-up the woken 
 	"$(wakes)|$(logged 'usage-unwatch session=aaaaaaaa reason=pr-final-wake')|$([ -f "$PR_NOTIFIER_HOME/signups/$SID.json" ] && echo yes || echo no)"
 nt $((T + 60)) check
 record aaaaaaaa 'so the next check watches it again' "$(watches)"
+
+# The hook's PATH is the claude process's, a fallback only: it never
+# replaces the tool PATH a subscribe recorded (the final self-review of dbd543b).
+reset
+CLAUDE_CODE_SESSION_ID=$SID PATH="/tool/bin:$PATH" nt "$T0" subscribe o/r#7 >/dev/null
+hookrun "$CUT" "$SID" rate_limit CLAUDE_CODE_SESSION_ID="$SID" PATH="/hook/bin:$PATH"
+nt $((CUT + 10)) check
+record "/tool/bin:$PATH|/tool/bin:$PATH" "a hook sign-up keeps the subscription's PATH, and the watch takes it" \
+	"$(jq -r '"\(.subscriptions[0].path)|\(.usage_watches[0].path)"' "$PR_NOTIFIER_HOME/registry.json")"
+reset
+nt "$T0" unsubscribe o/r#7 --session "$SID" >/dev/null
+hookrun "$CUT" "$SID" rate_limit CLAUDE_CODE_SESSION_ID="$SID" PATH="/hook/bin:$PATH"
+nt $((CUT + 10)) check
+PATH="/shell/bin:$PATH" nt "$CUT" subscribe o/r#8 --session "$SID" >/dev/null
+record "/hook/bin:$PATH" "with none recorded, the hook's PATH is used, and a subscribe from another shell reuses it" \
+	"$(jq -r '.subscriptions[] | select(.pr == "o/r#8") | .path' "$PR_NOTIFIER_HOME/registry.json")"
+record "pr-notifier: dddddddd wasn't watched for a usage-limit reset, and had no sign-up waiting" \
+	'usage-unwatch says so when there was nothing to drop' "$(nt "$CUT" usage-unwatch --session "$SID3")"
 
 # usage_watch: false drops a sign-up unread.
 reset
