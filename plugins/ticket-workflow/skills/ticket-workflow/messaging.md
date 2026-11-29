@@ -228,9 +228,10 @@ receivers and greps treat the two channels uniformly:
   session whose merge leaves a PR needing a restack asks that PR's owner
   instead of rebasing it.
   The request is **posted on the dependent PR** (FINISH Step 2; EPIC Step 7
-  for a diamond or a moved base), because that's the durable record and the
-  merging session often doesn't know who owns the branch. A coordinator
-  also sends the same line to its child as a nudge. The owner verifies it
+  for a diamond or a moved base; a planner moving its children's PRs into a
+  line, `roles/planner.md`), because that's the durable record and the
+  merging session often doesn't know who owns the branch. A coordinator or
+  planner also sends the same line to its child as a nudge. The owner verifies it
   and restacks per START Step 8's *Restack on request*.
 
 Where the `ledger` plugin is installed, a local session (the ledger doesn't
