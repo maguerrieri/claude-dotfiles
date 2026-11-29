@@ -583,8 +583,8 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     its age, the child doesn't resume, and says so on the PR (*A spawner's call*, below).
     Otherwise it first posts one PR comment, `Resuming: cap raised to <c> (was <old>)`, so a
     raise nobody meant (a mistyped PR number, a
-    runaway cap) is visible on the PR. It then clears the owner's review request (START Step 9) and
-    resumes the loop, pushes included, until the new cap
+    runaway cap) is visible on the PR. It then resumes the loop, pushes included (clearing the
+    owner's review request before the first, START Step 9), until the new cap
     is reached or the review is clean, starting with the fixes it held: the `agree, held` lines of
     its last disposition comment (leave that comment as posted; the next round's answer supersedes
     it) and any held self-review lines in the body, each rewritten to `fixed in <sha> — …` as its
