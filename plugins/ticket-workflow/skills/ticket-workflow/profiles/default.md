@@ -629,7 +629,7 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     after the PR opened, in answer to a finding, added or changed). With fewer than two counted
     rounds there is nothing to compare, so the test neither passes nor fails: make no raise and
     no not-converging cap call, leave the raise to the owner, and sort the rest of the held
-    findings as above. (The too-fiddly trigger, below, doesn't depend on the round count.)
+    findings as above. (On a too-fiddly flag, below, that means the child carries on.)
     One raise at a time: raise by the rounds the held fixes need, usually one, and run the test
     again on the rounds that raise bought before raising again.
   - **The ceiling.** Without the owner, raise no higher than double the cap the child was
@@ -695,17 +695,24 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     and whether its diff has grown well past what its issue describes. Fix commits are the ones
     that answer a bot or self-review finding, not a CI fix, a conflict merge or an owner head's
     commits; tell them from the opening commits by author date against the PR's `createdAt`,
-    which a restack keeps. If either holds, make the same three-way call now, with rounds left.
-    Make it once per trigger: a `Cap call:` already on the PR answers it until the fix commits
-    pushed since that call outnumber all the PR's commits from before it. A child that handed
-    back review-clean below its cap is done, and isn't checked. The thresholds are starting
-    values to tune. The owner picked them from a back-test on this repo's last 40 merged PRs,
-    counting a commit whose subject carries the `CRC` flag as a fix. "Outnumber" alone flagged a
-    one-commit PR with one fix, and the minimum of 5 removed it. The ratio missed a PR with 12 fix
-    commits against 19 opening ones and 18 rounds, which the 10-or-more clause catches. Together
-    they flagged five of the six PRs that ran 9 or more rounds, plus three with long self-review
-    churn, and none of the other 32. A PR that churns through rounds with few fix commits (one
-    took 20 rounds on 3) is the round cap's to stop, not this trigger's.
+    which a restack keeps. **A flag means look, not act.** If either holds, run the convergence
+    test (above) on the rounds so far. When the review is converging, or has fewer than two
+    counted rounds and so nothing yet to show a spiral, post one PR comment, `Cap call:
+    converging — <the counts that flagged it, and the rounds' numbers>`, and the child carries on
+    with nothing sent to it. Only when the test fails, make the same three-way call now, with
+    rounds left. Either way, look once per trigger: a `Cap call:` already on the PR answers it
+    until the fix commits pushed since that call outnumber all the PR's commits from before it. A
+    child that handed back review-clean below its cap is done, and isn't checked. The thresholds
+    are starting values to tune. The owner picked them from a back-test on this repo's last 40
+    merged PRs, first counting a commit whose subject carries the `CRC` flag as a fix:
+    "outnumber" alone flagged a one-commit PR with one fix, and the minimum of 5 removed it; the
+    ratio missed a PR with 12 fix commits against 19 opening ones and 18 rounds, which the
+    10-or-more clause catches. Re-run with this bullet's own count (commits authored after the PR
+    opened, less its owner heads, which can't subtract CI fixes, so it errs high), the thresholds
+    flagged 13 of the 40: all six that ran 9 or more rounds, four more with long review or
+    self-review churn, and three that look like ordinary work continuing after the PR opened
+    (#300, #302, #216). That is why a flag is a prompt to look. A PR that churns through rounds
+    with few fix commits is the round cap's to stop, not this trigger's.
 
 - **Pushes the cap never blocks.** A **CI fix**, a **restack** a `restack:` request asks for (rebase
   onto a new base; START Step 8's *Restack on request*), and a merge of the base that clears a
