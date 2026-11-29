@@ -114,6 +114,23 @@ why=$(cd "$repo" && bash "$script" t-parent t-child t-conflictbase conflict 2>&1
 case $why in *"doesn't replay cleanly"*) got=conflict ;; *) got="$why" ;; esac
 record conflict "the conflict is named as one" "$got"
 
+# An empty commit in the old range, which a rebase drops.
+g switch -q -c emptychild t-child
+g commit -q --allow-empty -m "child empty"
+g tag t-emptychild
+record 0 "an empty old commit dropped from the replay passes" "$(check t-parent t-emptychild t-newbase faithful)"
+
+# Ranges that aren't ranges, a merge in the old range, and the cap.
+record 1 "a new base off the new head's history fails" "$(check t-parent t-child t-conflictbase faithful)"
+record 1 "an old base off the old head's history fails" "$(check t-newbase t-child t-newbase faithful)"
+g switch -q -c oldmerge t-child
+omerge=$(g commit-tree "$(g rev-parse 't-child^{tree}')" -p t-child -p t-newbase -m merge)
+record 1 "a merge in the old range fails" "$(check t-parent "$omerge" t-newbase faithful)"
+g switch -q -c long t-base
+k=0
+while [ "$k" -le 200 ]; do g commit -q --allow-empty -m "long $k"; k=$((k + 1)); done
+record 1 "more than 200 commits fails" "$(check t-base long t-base long)"
+
 # Empty and missing ranges, and usage.
 record 1 "an empty old range fails" "$(check t-child t-child t-newbase t-newbase)"
 record 1 "a commit missing from the checkout fails" "$(check t-parent 0123456789abcdef0123456789abcdef01234567 t-newbase faithful)"
