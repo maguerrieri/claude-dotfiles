@@ -348,8 +348,7 @@ cmd_unsubscribe() {
 	lock 300 || die "another pr-notifier command has held $lock_dir for five minutes; try again"
 	load_files
 	unsubscribe "$ref" "$sid" requested
-	if [ -n "$watch" ] && jq -e --arg s "$sid" 'any((.usage_watches // [])[]; .session_id == $s)' "$work_registry" >/dev/null; then
-		usage_unwatch "$sid" requested
+	if [ -n "$watch" ] && usage_unwatch "$sid" requested; then
 		had=1
 	fi
 	save_files
@@ -413,9 +412,20 @@ cmd_usage_unwatch() {
 	echo "pr-notifier: stopped watching $(short "$sid") for a usage-limit reset"
 }
 
-usage_unwatch() { # usage_unwatch <session id> <reason>: drops the watch, what it read, and a reset wake not yet delivered
-	local sid=$1
-	jq -e --arg s "$sid" 'any((.usage_watches // [])[]; .session_id == $s)' "$work_registry" >/dev/null || return 0
+usage_unwatch() { # usage_unwatch <session id> <reason>: drops the watch, what it read, a reset wake not yet delivered, and a sign-up not yet taken in; 1 if there was none
+	local sid=$1 spooled=
+	# A sign-up the hook left that no check has taken in yet would make the
+	# next check watch the session again (a replaced session, beside its
+	# successor), so it goes too, watch or not.
+	if [ -f "$home/signups/$sid.json" ]; then
+		rm -f "$home/signups/$sid.json"
+		spooled=1
+	fi
+	if ! jq -e --arg s "$sid" 'any((.usage_watches // [])[]; .session_id == $s)' "$work_registry" >/dev/null; then
+		[ -z "$spooled" ] || log "usage-unwatch session=$(short "$sid") reason=$2 dropped=sign-up"
+		[ -n "$spooled" ]
+		return
+	fi
 	edit "$work_registry" --arg s "$sid" '.usage_watches |= map(select(.session_id != $s))'
 	edit "$work_state" --arg s "$sid" '
 		(if .usage[$s] then .usage |= del(.[$s]) else . end)
