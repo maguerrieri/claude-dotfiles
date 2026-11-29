@@ -17,15 +17,18 @@
 # invisible characters, and each of its lines starts with "> ", so no line
 # of it can pass for a line of the template.
 
-def url_ok: type == "string" and test("^https://github\\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/pull/[0-9]+(#[A-Za-z0-9_-]+)?$");
-def pr_url($ref): ($ref | capture("^(?<p>[^#]+)#(?<n>[0-9]+)$")) | "https://github.com/\(.p)/pull/\(.n)";
+# Every pattern is anchored at both ends of the string, \A and \z: jq's ^ and
+# $ also match next to a final newline, which would let "src\n" through and a
+# line of its own into the wake.
+def url_ok: type == "string" and test("\\Ahttps://github\\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/pull/[0-9]+(#[A-Za-z0-9_-]+)?\\z");
+def pr_url($ref): ($ref | capture("\\A(?<p>[^#]+)#(?<n>[0-9]+)\\z")) | "https://github.com/\(.p)/pull/\(.n)";
 # A URL on the PR's own page, else the PR's.
 def on_page($pu):
   if url_ok and (ascii_downcase | . == ($pu | ascii_downcase) or startswith($pu + "#" | ascii_downcase)) then . else $pu end;
 
-def login_ok: type == "string" and test("^[A-Za-z0-9][A-Za-z0-9-]{0,38}(\\[bot\\])?$");
-def sha_ok: type == "string" and test("^[0-9a-f]{40}$");
-def time_ok: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$");
+def login_ok: type == "string" and test("\\A[A-Za-z0-9][A-Za-z0-9-]{0,38}(\\[bot\\])?\\z");
+def sha_ok: type == "string" and test("\\A[0-9a-f]{40}\\z");
+def time_ok: type == "string" and test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z");
 def count_ok: type == "number" and . >= 0 and . == floor and . < 1000000000;
 # GitHub's database ids, already past 2^31: any whole number JSON holds exactly.
 def id_ok: type == "number" and . > 0 and . == floor and . < 9007199254740992;
@@ -33,9 +36,9 @@ def in_set($xs): . as $v | any($xs[]; . == $v);
 # A path in the diff: plain segments, none of them "." or "..", none
 # starting with "-", so it reads as a path and never as an option.
 def path_ok: type == "string" and length > 0 and length <= 255
-  and (split("/") | all(test("^[A-Za-z0-9._@][A-Za-z0-9._@+-]*$") and . != "." and . != ".."));
+  and (split("/") | all(test("\\A[A-Za-z0-9._@][A-Za-z0-9._@+-]*\\z") and . != "." and . != ".."));
 def branch_ok: type == "string" and length > 0 and length <= 255 and (test("\\.\\.") | not)
-  and (split("/") | all(test("^[A-Za-z0-9_][A-Za-z0-9._+-]*$")));
+  and (split("/") | all(test("\\A[A-Za-z0-9_][A-Za-z0-9._+-]*\\z")));
 
 # "<key>=<value>" when the value passes, "<key>=?" when it doesn't, nothing
 # when there is none.
