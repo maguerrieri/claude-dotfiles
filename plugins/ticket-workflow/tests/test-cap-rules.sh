@@ -115,7 +115,7 @@ done
 # one on a follow-up (#360, replaced at the owner's request).
 old=$(grep -rnoF -e 'not held findings' -e 'covers reviewed work, not' -e 'fails the gate here' \
 	-e 'worth another round' -e 'Held findings →' -e 'Merging with findings held' \
-	-e 'also covers findings you held' -e 'on a follow-up issue first' "$skill" "$here/../commands")
+	-e 'also covers findings you held' -e 'on a follow-up issue first' "$here/../skills")
 record "" "no doc keeps an old rule on held findings" "$old"
 
 # --- REVIEW_BOT's *A spawner's call* -----------------------------------------
