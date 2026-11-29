@@ -412,12 +412,14 @@ cmd_usage_unwatch() {
 	echo "pr-notifier: stopped watching $(short "$sid") for a usage-limit reset"
 }
 
-usage_unwatch() { # usage_unwatch <session id> <reason>: drops the watch, what it read, a reset wake not yet delivered, and a sign-up not yet taken in; 1 if there was none
+usage_unwatch() { # usage_unwatch <session id> <reason> [keep-signup]: drops the watch, what it read, a reset wake not yet delivered, and a sign-up not yet taken in; 1 if there was none
 	local sid=$1 spooled=
 	# A sign-up the hook left that no check has taken in yet would make the
 	# next check watch the session again (a replaced session, beside its
-	# successor), so it goes too, watch or not.
-	if [ -f "$home/signups/$sid.json" ]; then
+	# successor), so an explicit drop cancels it too, watch or not. The
+	# notifier's own retirement of an auto watch (keep-signup) doesn't: this
+	# pass took the sign-ups in first, so one there now is a newer cut-off's.
+	if [ "${3:-}" != keep-signup ] && [ -f "$home/signups/$sid.json" ]; then
 		rm -f "$home/signups/$sid.json"
 		spooled=1
 	fi
@@ -1169,7 +1171,7 @@ finish_wake() { # finish_wake <session id> <how> [log detail] [event ids, a JSON
 	# drop it, and nothing reads its transcript for good.
 	if [ -s "$run_tmp/final" ] &&
 		! jq -e --arg s "$sid" 'any(.subscriptions[]; .session_id == $s)' "$work_registry" >/dev/null; then
-		usage_unwatch "$sid" pr-final-wake
+		usage_unwatch "$sid" pr-final-wake keep-signup
 	fi
 }
 
@@ -1823,7 +1825,7 @@ usage_note() { # usage_note <session id> <config dir> <what usage_entry printed>
 		# transcript may not show yet, and changes nothing.
 		if jq -e --arg s "$sid" --argjson at "$since" \
 			'any((.usage_watches // [])[]; .session_id == $s and .auto == true and $at > (.signed_at // 0))' "$work_registry" >/dev/null; then
-			usage_unwatch "$sid" recovered
+			usage_unwatch "$sid" recovered keep-signup
 		fi
 		;;
 	*)
@@ -1838,19 +1840,31 @@ usage_note() { # usage_note <session id> <config dir> <what usage_entry printed>
 			edit "$work_state" --arg s "$sid" --argjson now "$now" '.usage[$s].read_at = $now | .usage[$s] |= del(.missing_since)'
 			return
 		fi
-		# A rehit needs the previous cut-off's own reset wake to have gone out:
-		# a cut-off after one that got none (past usage_rehits, or skipped) is
-		# the session's own turns running into the limit again, not the wake's.
+		# A rehit is a new cut-off after the previous cut-off's own reset wake
+		# went out: one that landed (woken), or one relayed that may have
+		# landed late, after its check, which deliver hasn't reconciled yet
+		# (its relay_msgs). A cut-off after one that got no wake (past
+		# usage_rehits, or skipped) is the session's own turns running into
+		# the limit again, not the wake's.
+		#
+		# An account-wide rehit holds its root: hold_until is the latest wake
+		# time of such rehits, and hold_at the newest such cut-off's time,
+		# advanced even when the deadline is the same, since only a reply
+		# newer than every rehit shows the limit is gone (the clear branch).
 		edit "$work_state" --arg s "$sid" --arg k "$key" --argjson e "$e" --argjson now "$now" --argjson slack "$usage_slack" "$usage_defs"'
 			(.usage[$s] // {}) as $u
-			| ($u.woken != null and $u.cut != null and $u.woken.uuid == $u.cut.uuid and $e.at >= $u.woken.at) as $rehit
+			| ($u.cut != null
+			   and ((($u.woken.uuid // "") == $u.cut.uuid and $e.at >= $u.woken.at)
+			        or (($u.queued // "") == $u.cut.uuid
+			            and any((.pending[$s].relay_msgs // [])[]; any(.events[]?; . == "null|usage-reset:\($u.cut.uuid)"))))) as $rehit
 			| .usage[$s] = ($u + {cut: $e, read_at: $now, rehits: (($u.rehits // 0) + (if $rehit then 1 else 0 end)),
 			                      rehit: $rehit}
 			                | del(.missing_since, .skipped, .queued))
 			| if $rehit and ($e.limit == "five_hour" or $e.limit == "seven_day") then
 				($e | wake_at($slack)) as $w
 				| .usage_roots[$k] = ((.usage_roots[$k] // {})
-				    | if (.hold_until // 0) < $w then . + {hold_until: $w, hold_limit: $e.limit, hold_at: $e.at} else . end)
+				    | (if (.hold_until // 0) < $w then . + {hold_until: $w, hold_limit: $e.limit} else . end)
+				    | .hold_at = ([.hold_at // 0, $e.at] | max))
 			  else . end
 			| if .pending[$s] then
 				.pending[$s].events = [.pending[$s].events[] | select(.kind != "usage-reset")]
@@ -1976,7 +1990,7 @@ usage_pass() { # reads each watched session's last turn, once a usage_interval, 
 		if jq -e --arg s "$sid" --argjson now "$now" --argjson b "$hold_bound" --slurpfile st "$work_state" '
 			any((.usage_watches // [])[]; .session_id == $s and .auto == true and ($now - (.signed_at // 0)) >= $b)
 			and ($st[0].usage[$s].cut == null)' "$work_registry" >/dev/null; then
-			usage_unwatch "$sid" no-cut
+			usage_unwatch "$sid" no-cut keep-signup
 		fi
 	done <"$run_tmp/watches"
 	usage_queue

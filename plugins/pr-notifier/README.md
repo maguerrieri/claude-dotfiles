@@ -538,7 +538,10 @@ sessions), never by spending an allowance to cause one:
   the hook too), and the next cut-off signs the session up again. `usage-watch`, run by
   hand, makes a **standing** watch instead, which only an unwatch ends. `usage-unwatch`
   drops either, and so does `unsubscribe --with-usage-watch`, under the same lock, which
-  ticket-workflow's `pr-subscription.sh unsubscribe` passes. The notifier drops a watch
+  ticket-workflow's `pr-subscription.sh unsubscribe` passes; both cancel a sign-up no check
+  has taken in yet, so a replaced session isn't watched again. The notifier's own
+  retirement of an auto watch keeps one, since a sign-up still waiting then came after
+  that check took the others in: a newer cut-off's. The notifier drops a watch
   along with its session (no row for `hold_bound`, or a cwd that's gone: *Delivery*), with
   its last subscription when a PR's final wake ends that, and when the session's
   transcript stays missing for `hold_bound`.
@@ -574,12 +577,14 @@ sessions), never by spending an allowance to cause one:
 - **Rehits.** A session whose next turn after a reset wake landed is another cut-off ran
   into a limit again (another limit still applied, or a spend cap). It waits for that
   limit's reset, and after `usage_rehits` (3) such wakes in a row it gets none until a turn
-  of its own goes through. Only a wake that landed counts: a cut-off while the wake is
-  still queued (the session's own turn ran into the limit) drops that queued wake and
-  waits for its own reset instead. When the limit it ran into is account-wide (`five_hour`,
+  of its own goes through. Only a wake that went out counts, one that landed or one
+  relayed that may have landed late: a cut-off while the wake is still queued (the
+  session's own turn ran into the limit) drops that queued wake and waits for its own
+  reset instead. When the limit it ran into is account-wide (`five_hour`,
   `seven_day`), the root's other reset wakes wait for that reset too, since they would
-  only run into it as well, unless a watched session's reply newer than that cut-off shows
-  the limit is gone sooner (an older one, read in the same pass, doesn't). A model's own
+  only run into it as well, unless a watched session's reply newer than every such
+  rehit's cut-off shows the limit is gone sooner (an older one, read in the same pass,
+  doesn't). A model's own
   limit (`seven_day_overage_included`) holds no one else back.
 - **What it shows.** `status` lists each watch with its cut-off, reset and wake time, the
   reset wake sent for it and any rehits, and each root held for a rehit; `status --json`
