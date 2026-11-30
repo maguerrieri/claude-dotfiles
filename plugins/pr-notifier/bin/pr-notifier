@@ -634,6 +634,12 @@ cmd_wait() {
 		[ "$kind" = review ] || die "--bot is for --for review only"
 		[[ $bot =~ ^[a-z0-9-]{1,40}$ ]] || die "--bot '$bot' isn't a bot name"
 	fi
+	# A review wait reads its bot through pr-wait.sh's bot_<name> (copilot by
+	# default), so a bot it has no function for (Codex's is #260) can't be
+	# held: refused now, rather than failing three reads later.
+	if [ "$kind" = review ] && ! grep -q "^bot_$(printf '%s' "${bot:-copilot}" | tr - _)() {" "$pr_wait" 2>/dev/null; then
+		die "pr-wait.sh has no wait for the bot '${bot:-copilot}', so its review can't be held; wait in-turn instead"
+	fi
 	[ "$timeout" -ge 60 ] && [ "$timeout" -le 21600 ] || die "--timeout must be from 1m to 6h"
 	sid=$(session_of "$harness" "$sid") || exit 1
 	# --in-place and the config root, name and PATH are Claude Code's, as for

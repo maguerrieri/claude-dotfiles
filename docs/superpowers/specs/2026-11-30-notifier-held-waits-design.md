@@ -123,6 +123,15 @@ which returns on its first read; an outcome about something absent or changed (`
 `idle`, `unable`, `moved`) or a `timeout` is read from the PR, since an in-turn run
 starts its settle and idle clocks over.
 
+## A review wait requests nothing
+
+A `review` wait doesn't ask the bot to review, and mustn't assume it starts by itself: the
+owner turned Codex's automatic review off on 2026-11-30. The session requests the review
+first (`REVIEW_BOT`), and a bot that is neither requested nor running for `--idle` ends the
+wait as `idle`, so a missed request costs minutes, not the deadline. The notifier holds a
+review wait only for a bot `pr-wait.sh` has a `bot_<name>` for (Copilot; Codex's is #260),
+and refuses any other at registration.
+
 ## A wait is not a subscription
 
 Sessions subscribe only at hand-back, so they aren't woken for events they handle in

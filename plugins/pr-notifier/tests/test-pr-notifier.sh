@@ -3254,6 +3254,9 @@ done
 # outage-ladder prints $STUB/ladder or the real ladder.
 cat >"$tmp/bin/pr-wait" <<'PRWAIT_EOF'
 #!/usr/bin/env bash
+# The bots it has a review wait for, as the real script names them (wait
+# reads these lines to refuse a bot it has none for); never called here.
+bot_copilot() { :; }
 if [ "$1" = outage-ladder ]; then cat "$STUB/ladder" 2>/dev/null || echo '900 3600 14400'; exit 0; fi
 printf '%s|now=%s\n' "$*" "${PR_WAIT_NOW:-}" >>"$STUB/prwait.log"
 n=$(($(cat "$STUB/prwait.n" 2>/dev/null || echo 0) + 1))
@@ -3320,6 +3323,7 @@ record 1 'wait: refused: a timeout under a minute' "$(refused --for ci --head "$
 record 1 'wait: refused: a timeout over six hours' "$(refused --for ci --head "$HA" --timeout 7h)"
 record 2 'wait: refused: no head' "$(refused --for ci)"
 record 1 'wait: refused: a harness with no delivery' "$(refused --for ci --head "$HA" --harness nope)"
+record 1 'wait: refused: a review by a bot pr-wait.sh has no wait for (Codex, #260)' "$(refused --for review --head "$HA" --bot codex)"
 record 1 'wait: refused: a harness name that could be anything' "$(refused --for ci --head "$HA" --harness 'x;y')"
 
 # A check reads each open wait, once a wait_interval.

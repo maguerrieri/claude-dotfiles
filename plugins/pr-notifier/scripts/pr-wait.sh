@@ -254,6 +254,11 @@ failed_read() { # failed_read <stderr file>
 }
 
 perl_bin=$(command -v perl 2>/dev/null) || perl_bin=
+# perl is what cuts a read off (macOS ships it, and Debian and Ubuntu count
+# it essential). Without it a read GitHub never answers isn't cut off, so
+# say so rather than promise a deadline the wait can't keep.
+[ -n "$perl_bin" ] ||
+	echo "pr-wait.sh: no perl on PATH, so a read GitHub never answers isn't cut off, and the wait can run past --timeout" >&2
 # The longest one read may take (PR_WAIT_READ_LIMIT seconds, for the tests).
 read_limit=${PR_WAIT_READ_LIMIT:-120}
 [[ $read_limit =~ ^[1-9][0-9]*$ ]] || die "PR_WAIT_READ_LIMIT '$read_limit' is not a positive number of seconds"
@@ -352,8 +357,10 @@ state=
 detail=
 
 # Has GitHub had --settle to register the head's checks? Its clock starts
-# when the PR first showed the head, not when this wait began, so a PR slow
-# to show a push doesn't use up the checks' time. The push was also at least
+# when this wait first saw the PR show the head, not when it began, so a PR
+# slow to show a push doesn't use up the checks' time. (A wait started long
+# after the push still gives a run-less Actions suite the whole window,
+# unless $age vouches for the push.) The push was also at least
 # $age seconds ago (the PR hasn't changed since). $age is GitHub's time
 # against the local clock, so trust it only past 15 more minutes, for a
 # clock that runs fast.
@@ -391,9 +398,19 @@ read_pr() { # sets pr_json and age, and state/detail when the PR or its head end
 	# Not seen yet: right after a push GitHub can show the old head for a
 	# moment, but a head that is already past <sha> won't come back to it.
 	# A compare GitHub can't answer (a sha it doesn't have yet, or at all)
-	# settles nothing, so the wait goes on to --settle, as for any other.
-	rel=$(api "repos/$repo/compare/$sha...$head" 2>/dev/null) &&
+	# settles nothing, so the wait goes on to --settle, as for any other. One
+	# that fails like an outage (transient) is a failed read, so it gets the
+	# outage's retries and exit 7 rather than running out --settle into a
+	# "moved".
+	if rel=$(api "repos/$repo/compare/$sha...$head" 2>/dev/null); then
 		rel=$(printf '%s' "$rel" | jq -r '.status // ""' 2>/dev/null) || rel=
+	elif transient; then
+		cat "$tmp/last-err" >&2
+		return 1
+	else
+		rm -f "$tmp/last-err"
+		rel=
+	fi
 	if [ "$rel" = ahead ]; then
 		state=moved detail="the head is now $head, a later commit"
 	elif [ $(($(clock) - begun)) -ge "$settle" ]; then
@@ -744,7 +761,10 @@ while :; do
 			[ -z "$outage" ] || unavailable "a read still failing at the $(fmt "$timeout") deadline: $err"
 			# A read the deadline itself cut short says nothing new: report
 			# the last state seen instead.
-			case $err in *"cut off at the wait's deadline"*) [ -z "$last" ] || timed_out "${last#*: }" ;; esac
+			# (bounded appends its note after anything gh wrote first.)
+			if [ -n "$last" ] && grep -q "cut off at the wait's deadline" "$tmp/last-err" 2>/dev/null; then
+				timed_out "${last#*: }"
+			fi
 			timed_out "a read failing: $err"
 		fi
 		echo "pr-wait.sh: read failed (try $attempt of $budget); retrying in ${delay}s" >&2
