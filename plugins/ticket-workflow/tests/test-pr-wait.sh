@@ -5,8 +5,10 @@
 # the n-th call to that endpoint and <key> every other call, so a test can
 # script a sequence (pending, then green). The key is the endpoint after
 # repos/o/r/, with / turned into _ (pulls_7, commits_<sha>_check-runs). A
-# check-suites read with no fixture gets an empty list, and any other
-# endpoint without one a 404.
+# read with no fixture gets GitHub's answer for a repo with nothing set up
+# where it has one: check-suites an empty list, a branch's rules
+# (rules_branches_<base>) no rules, and the branch itself (branches_<base>)
+# no classic protection. Any other endpoint without one gets a 404.
 #
 #   bash plugins/ticket-workflow/tests/test-pr-wait.sh
 #
@@ -62,13 +64,21 @@ if [ "${STUB_FAIL_KEY:-}" = "$key" ]; then # every call to one endpoint fails li
 	echo 'HTTP 502: Bad Gateway' >&2
 	exit 1
 fi
+if [ "${STUB_ERR_KEY:-}" = "$key" ]; then # every call to one endpoint fails with $STUB_ERR
+	echo "$STUB_ERR" >&2
+	exit 1
+fi
 for f in "$STUB_DIR/$key.$n" "$STUB_DIR/$key"; do
 	if [ -f "$f" ]; then
 		cat "$f"
 		exit 0
 	fi
 done
-case $key in *_check-suites) echo '{"total_count":0,"check_suites":[]}'; exit 0 ;; esac
+case $key in
+*_check-suites) echo '{"total_count":0,"check_suites":[]}'; exit 0 ;;
+rules_branches_*) echo '[]'; exit 0 ;;
+branches_*) echo '{"protection":{"enabled":false,"required_status_checks":{"enforcement_level":"off","contexts":[],"checks":[]}}}'; exit 0 ;;
+esac
 echo "gh: Not Found (HTTP 404) $endpoint" >&2
 exit 1
 STUB_EOF
@@ -82,21 +92,42 @@ long_ago=2020-01-01T00:00:00Z
 reset() { rm -rf "$stub" && mkdir -p "$stub"; }
 fx() { printf '%s\n' "$2" >"$stub/$1"; } # fx <key> <json>
 
-pr() { # pr <head> [requested login] [mergeable] [mergeable_state] [state] [merged_at] [updated_at]: a PR as REST returns it
+pr() { # pr <head> [requested login] [mergeable] [mergeable_state] [state] [merged_at] [updated_at]: a PR as REST returns it, based on $base (main)
 	local requested= updated=
 	[ -z "${2:-}" ] || requested="{\"login\":\"$2\"}"
 	[ -z "${7:-}" ] || updated=",\"updated_at\":\"$7\""
-	printf '{"number":7,"state":"%s","merged_at":%s,"head":{"sha":"%s"},"requested_reviewers":[%s],"mergeable":%s,"mergeable_state":"%s"%s}' \
-		"${5:-open}" "${6:-null}" "$1" "$requested" "${3:-null}" "${4:-unknown}" "$updated"
+	printf '{"number":7,"state":"%s","merged_at":%s,"head":{"sha":"%s"},"base":{"ref":"%s"},"requested_reviewers":[%s],"mergeable":%s,"mergeable_state":"%s"%s}' \
+		"${5:-open}" "${6:-null}" "$1" "${base:-main}" "$requested" "${3:-null}" "${4:-unknown}" "$updated"
 }
-runs() { # runs <name:status:conclusion[:suite]>...: a check-runs reply (suite 1 by default)
-	local out= r name status conclusion suite
+runs() { # runs <name:status:conclusion[:suite[:app]]>...: a check-runs reply (suite 1, and GitHub Actions' app id 15368, by default)
+	local out= r name status conclusion suite app
 	for r in "$@"; do
-		IFS=: read -r name status conclusion suite <<<"$r"
+		IFS=: read -r name status conclusion suite app <<<"$r"
 		[ -n "$conclusion" ] && conclusion="\"$conclusion\"" || conclusion=null
-		out="$out${out:+,}{\"name\":\"$name\",\"status\":\"$status\",\"conclusion\":$conclusion,\"check_suite\":{\"id\":${suite:-1}},\"output\":{\"text\":\"long\"}}"
+		out="$out${out:+,}{\"name\":\"$name\",\"status\":\"$status\",\"conclusion\":$conclusion,\"check_suite\":{\"id\":${suite:-1}},\"app\":{\"id\":${app:-15368}},\"output\":{\"text\":\"long\"}}"
 	done
 	printf '{"total_count":%s,"check_runs":[%s]}' "$#" "$out"
+}
+rules() { # rules <context[:integration_id]>...: a branch's rules, one required_status_checks rule among others
+	local out= r
+	for r in "$@"; do
+		case $r in
+		*:*) out="$out${out:+,}{\"context\":\"${r%:*}\",\"integration_id\":${r##*:}}" ;;
+		*) out="$out${out:+,}{\"context\":\"$r\"}" ;;
+		esac
+	done
+	printf '[{"type":"deletion"},{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":true,"required_status_checks":[%s]}}]' "$out"
+}
+classic() { # classic <enforcement_level> <context[:app_id]>...: a branch whose classic protection requires these checks
+	local level=$1 out= r
+	shift
+	for r in "$@"; do
+		case $r in
+		*:*) out="$out${out:+,}{\"context\":\"${r%:*}\",\"app_id\":${r##*:}}" ;;
+		*) out="$out${out:+,}{\"context\":\"$r\",\"app_id\":null}" ;;
+		esac
+	done
+	printf '{"name":"main","protected":true,"protection":{"enabled":true,"required_status_checks":{"enforcement_level":"%s","checks":[%s]}}}' "$level" "$out"
 }
 suites() { # suites <app:id:status[:conclusion]>...: a check-suites reply
 	local out= s app id status conclusion
@@ -360,6 +391,122 @@ for p in 1 2 3 4 5 6 7; do
 		>"$stub/$f"
 done
 record "ci #7 aaaaaaaaaaaa: green 600 passed|exit 0" 'ci: hundreds of long-named checks, past one argument' "$(run ci 7 --head "$A" --interval 0)"
+
+# --- ci: the base branch's required checks -----------------------------------
+
+# #377: on #354 and #368 the push-triggered runs were green, but the
+# pull_request-triggered ones, main's required check among them, were never
+# created, and ci read green. A required check that hasn't reported on the
+# head holds the wait until it does, and a timeout names it.
+reset
+fx pulls_7 "$(pr "$A")"
+fx "commits_${A}_check-runs" "$(runs hooks:completed:success)"
+fx "commits_${A}_status" "$(statuses)"
+fx rules_branches_main "$(rules check:15368)"
+record "ci #7 aaaaaaaaaaaa: timeout after 2s; last: pending required check(s) not reported yet: check (1 passed so far)|exit 4" \
+	'required: a push-only green head missing the required check times out, never green' \
+	"$(run ci 7 --head "$A" --interval 1s --timeout 2s)"
+record "ci #7 aaaaaaaaaaaa: pending required check(s) not reported yet: check (1 passed so far)" \
+	'required: its pending line names the missing check' "$(head -n 1 "$tmp/out")"
+record 1 'required: and so does the timeout on stderr' "$(grep -cF 'last: pending required check(s) not reported yet: check' "$tmp/err")"
+record 1 "required: the base's rules are read once, not on every poll" "$(calls rules/branches/main)"
+record 1 "required: and its classic protection too" "$(calls 'repos/o/r/branches/main')"
+
+fx "commits_${A}_check-runs.1" "$(runs hooks:completed:success)"
+fx "commits_${A}_check-runs.2" "$(runs hooks:completed:success check:queued:)"
+fx "commits_${A}_check-runs" "$(runs hooks:completed:success check:completed:success)"
+record "ci #7 aaaaaaaaaaaa: green 2 passed|exit 0" 'required: the same head with the required check reported goes green' \
+	"$(run ci 7 --head "$A" --interval 0)"
+record "ci #7 aaaaaaaaaaaa: pending 1 of 2 running: check" 'required: a required check that has started is running, not missing' "$(sed -n 2p "$tmp/out")"
+rm "$stub/commits_${A}_check-runs.1" "$stub/commits_${A}_check-runs.2"
+
+fx "commits_${A}_check-runs.1" "$(runs hooks:in_progress:)"
+fx "commits_${A}_check-runs" "$(runs hooks:completed:failure)"
+record "ci #7 aaaaaaaaaaaa: failed hooks (failure)|exit 1" 'required: a failed check still ends the wait at once' "$(run ci 7 --head "$A" --interval 0)"
+record "ci #7 aaaaaaaaaaaa: pending 1 of 1 running: hooks; required check(s) not reported yet: check" \
+	'required: a pending line names running and missing checks both' "$(head -n 1 "$tmp/out")"
+rm "$stub/commits_${A}_check-runs.1"
+
+fx "commits_${A}_check-runs" "$(runs)"
+record "ci #7 aaaaaaaaaaaa: timeout after 2s; last: pending required check(s) not reported yet: check|exit 4" \
+	'required: no check at all, past --settle, is a missing required check, not none' \
+	"$(run ci 7 --head "$A" --interval 1s --settle 1s --timeout 2s)"
+
+# Matching: a check run by name and, when the rule names one, its app; a
+# commit status by its context alone, since REST doesn't say which app
+# posted a status (python/cpython requires bedevere's statuses by app id).
+fx "commits_${A}_check-runs" "$(runs hooks:completed:success check:completed:success:1:99)"
+record "ci #7 aaaaaaaaaaaa: timeout after 1s; last: pending required check(s) not reported yet: check (2 passed so far)|exit 4" \
+	"required: a check run of the right name from another app isn't the required one" \
+	"$(run ci 7 --head "$A" --interval 1s --timeout 1s)"
+fx rules_branches_main "$(rules check)"
+record "ci #7 aaaaaaaaaaaa: green 2 passed|exit 0" 'required: a rule that names no app takes any' "$(run ci 7 --head "$A" --interval 0)"
+fx rules_branches_main "$(rules bedevere/news:388350)"
+fx "commits_${A}_check-runs" "$(runs hooks:completed:success)"
+fx "commits_${A}_status" "$(statuses bedevere/news:success)"
+record "ci #7 aaaaaaaaaaaa: green 2 passed|exit 0" 'required: a commit status reports by its context' "$(run ci 7 --head "$A" --interval 0)"
+
+# Classic branch protection, read from the branch itself, which needs only
+# read access (its protection endpoint needs admin).
+reset
+fx pulls_7 "$(pr "$A")"
+fx "commits_${A}_check-runs" "$(runs hooks:completed:success)"
+fx "commits_${A}_status" "$(statuses)"
+fx branches_main "$(classic non_admins 'build (macos-latest)' lint:15368)"
+record "ci #7 aaaaaaaaaaaa: timeout after 1s; last: pending required check(s) not reported yet: build (macos-latest), lint (1 passed so far)|exit 4" \
+	'required: classic protection requires checks too' "$(run ci 7 --head "$A" --interval 1s --timeout 1s)"
+fx branches_main "$(classic off lint)"
+record "ci #7 aaaaaaaaaaaa: green 1 passed|exit 0" 'required: classic protection with enforcement off requires nothing' "$(run ci 7 --head "$A" --interval 0)"
+fx branches_main '{"protection":{"enabled":true,"required_status_checks":{"enforcement_level":"everyone","contexts":["lint"]}}}'
+record "ci #7 aaaaaaaaaaaa: timeout after 1s; last: pending required check(s) not reported yet: lint (1 passed so far)|exit 4" \
+	'required: classic protection that lists contexts only' "$(run ci 7 --head "$A" --interval 1s --timeout 1s)"
+fx branches_main "$(classic everyone check:15368)"
+fx rules_branches_main "$(rules check:15368)"
+record "ci #7 aaaaaaaaaaaa: timeout after 1s; last: pending required check(s) not reported yet: check (1 passed so far)|exit 4" \
+	'required: a check both sources require is named once' "$(run ci 7 --head "$A" --interval 1s --timeout 1s)"
+
+# The base is the PR's own, read again when the PR is retargeted, and
+# encoded for the path.
+reset
+fx pulls_7.1 "$(pr "$A")"
+fx pulls_7 "$(base=feat/a#b pr "$A")"
+fx "commits_${A}_check-runs" "$(runs hooks:completed:success)"
+fx "commits_${A}_status" "$(statuses)"
+fx rules_branches_main "$(rules check:15368)"
+record "ci #7 aaaaaaaaaaaa: green 1 passed|exit 0" 'required: a PR retargeted to a base requiring nothing' "$(run ci 7 --head "$A" --interval 0)"
+record "ci #7 aaaaaaaaaaaa: pending required check(s) not reported yet: check (1 passed so far)" \
+	'required: held while its base was main' "$(head -n 1 "$tmp/out")"
+record "1 1" "required: each base's rules read once" "$(calls 'rules/branches/main') $(calls 'rules/branches/feat/a%23b')"
+record 1 "required: and each branch name encoded for the path" "$(calls 'repos/o/r/branches/feat/a%23b$')"
+fx pulls_7 "$(pr "$A" '' true clean)"
+run mergeable 7 --interval 0 >/dev/null
+record 0 'required: mergeable reads no rules' "$(calls branches/)"
+
+# A base whose required checks GitHub won't show leaves them out, with a
+# warning, as before; one it fails to answer is a failed read like any other.
+reset
+fx pulls_7 "$(pr "$A")"
+fx "commits_${A}_check-runs" "$(runs hooks:completed:success)"
+fx "commits_${A}_status" "$(statuses)"
+record "ci #7 aaaaaaaaaaaa: green 1 passed|exit 0" 'required: a base with no rules and no protection is as before' "$(run ci 7 --head "$A" --interval 0)"
+record 0 'required: and says nothing about it' "$(grep -c "required" "$tmp/err")"
+record "ci #7 aaaaaaaaaaaa: green 1 passed|exit 0" "required: rulesets GitHub won't show (a 404)" \
+	"$(STUB_ERR_KEY=rules_branches_main STUB_ERR='gh: Not Found (HTTP 404)' run ci 7 --head "$A" --interval 0)"
+record 1 'required: are left out with a warning' "$(grep -c "can't read the rulesets of main" "$tmp/err")"
+record "ci #7 aaaaaaaaaaaa: green 1 passed|exit 0" "required: or a 403 that isn't a rate limit" \
+	"$(STUB_ERR_KEY=rules_branches_main STUB_ERR='gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)' run ci 7 --head "$A" --interval 0)"
+record "ci #7 aaaaaaaaaaaa: green 1 passed|exit 0" "required: a base branch GitHub can't find (a 404)" \
+	"$(STUB_ERR_KEY=branches_main STUB_ERR='gh: Branch not found (HTTP 404)' run ci 7 --head "$A" --interval 0)"
+record 1 'required: leaves out classic protection with a warning' "$(grep -c "can't read the branch protection of main" "$tmp/err")"
+record "ci #7 aaaaaaaaaaaa: unavailable GitHub looks unavailable (a read failed 2 times in a row: You have exceeded a secondary rate limit (HTTP 403)); try again later|exit 7" \
+	'required: a rate-limited rules read is an outage, not a missing ruleset' \
+	"$(PR_WAIT_TRANSIENT_ATTEMPTS=2 STUB_ERR_KEY=rules_branches_main STUB_ERR='You have exceeded a secondary rate limit (HTTP 403)' run ci 7 --head "$A" --interval 0)"
+record "ci #7 aaaaaaaaaaaa: error a read failed 3 times in a row: boom|exit 2" \
+	'required: any other failed rules read is an error' \
+	"$(STUB_ERR_KEY=rules_branches_main STUB_ERR=boom run ci 7 --head "$A" --interval 0)"
+fx pulls_7 '{"number":7,"state":"open","merged_at":null,"head":{"sha":"'"$A"'"}}'
+record "ci #7 aaaaaaaaaaaa: error a read failed 3 times in a row: pr-wait.sh: GitHub's reply for PR #7 has no base branch|exit 2" \
+	'required: a PR reply without a base is a failed read' "$(run ci 7 --head "$A" --interval 0)"
 
 # --- reads that fail ---------------------------------------------------------
 
