@@ -57,15 +57,34 @@
 # bundle), so it also gets a permission profile, `local_review`, whose
 # commands read only the bundle, the minimal system paths and Codex's own
 # install directories, with no network (the same canary then read "Operation
-# not permitted"); plus approval_policy="never" and --ephemeral. Antigravity
-# runs with --sandbox, whose commands can't read outside the workspace (the
-# canary again), and --add-dir on the bundle's real path (`pwd -P`; its
-# terminal sandbox doesn't follow a symlinked mount such as macOS's /var →
-# /private/var). Each CLI itself still runs as this user, with its own
-# login. And since a prompt-injected reviewer could still copy a secret it
-# reached into its answer, which the calling session reads into its
-# transcript, an answer or log holding a credential-shaped string is
-# withheld: renamed to <file>.withheld, never printed, and the call fails.
+# not permitted"); plus approval_policy="never", --ephemeral and
+# --strict-config, so a Codex that doesn't know the profile's keys fails
+# rather than ignoring them, and a header that doesn't say read-only fails
+# the call. Those install directories can never be /, the home directory or
+# an ancestor of it. Tools that run outside the sandbox are left out: the
+# user's config and rules (--ignore-user-config, --ignore-rules), so none of
+# its MCP servers start, and the features that reach out (the account's
+# connectors, browser and computer use, plugins, hooks, web search).
+# Antigravity runs with --sandbox, whose terminal commands can't read outside
+# the workspace (the canary again), and --add-dir on the bundle's real path
+# (`pwd -P`; its terminal sandbox doesn't follow a symlinked mount such as
+# macOS's /var → /private/var). Its own tools aren't sandboxed (its read_file
+# read the canary, and search_web reached the web), so a PreToolUse hook in
+# the workspace's .agents/hooks.json allows the terminal alone and never a
+# call to leave the sandbox, from a gate script outside the workspace (it
+# needs jq). It has no switch to leave its MCP servers and plugins out of one
+# run, so it runs only while `agy mcp list` and `agy plugin list` show none.
+# Each CLI itself still runs as this user, with its own login, under
+# `env -i` with only the variables a CLI needs to find its login and config
+# and to reach its API (HOME, PATH, the locale, TMPDIR, CODEX_HOME, the XDG
+# directories, proxies and their certificates), so no token in the calling
+# session's environment reaches it. And since a prompt-injected reviewer could
+# still copy a secret it reached into its answer, which the calling session
+# reads into its transcript, the reviewer writes to <file>.unscanned, and only
+# a clean check renames that to review.out or review.err. One holding a
+# credential-shaped string that isn't in the bundle word for word becomes
+# <file>.withheld, is never printed, and the call ends `withheld`. An
+# interrupted run leaves only the .unscanned names.
 #
 # Output, in <out>: prompt.txt (what the reviewer was asked), review.out (its
 # answer: Codex's final message, Antigravity's text output) and review.err
@@ -75,24 +94,28 @@
 # first line of the session's disposition comment with `<n>` left to fill in
 # (REVIEW_BOT, *Local reviewer*), then a last line with the state, which is
 # also the answer:
-#   local-review: done | failed | timed out | nothing to review
+#   local-review: done | failed | withheld | timed out | nothing to review
 #
 # Exit codes:
 #   0  done: the reviewer exited 0 and wrote an answer, in <out>/review.out
 #   1  the reviewer failed: it exited non-zero, wrote nothing, or (Codex) its
-#      header shows a sandbox other than read-only, and the end of its log is
-#      on stderr; or its answer or log held a credential-shaped string and is
-#      withheld (don't open the .withheld file: tell the owner)
+#      header doesn't show the read-only sandbox; the end of its log is on
+#      stderr
 #   2  a usage or setup error, something to fix (a bad rev or path, a reviewer
-#      that isn't installed, an --out inside a git work tree)
+#      that isn't installed or has tools outside its sandbox, an --out inside a
+#      git work tree, a Codex install its sandbox can't run)
+#   3  withheld: the answer or the log held a credential-shaped string from
+#      outside the bundle. Don't open the .withheld file and don't run it
+#      again: tell the owner
 #   4  timed out: the reviewer was stopped, and what it wrote is kept
 #   5  nothing to review: the scope's diff is empty
 #
 # Written for macOS's /bin/bash 3.2 (no associative arrays, no "${arr[@]}" on
 # an array that can be empty under set -u). LOCAL_REVIEW_CODEX and
-# LOCAL_REVIEW_AGY override the two binaries, and LOCAL_REVIEW_GRACE the
-# seconds between asking a timed-out reviewer to stop and killing it
-# (default 10), for the tests.
+# LOCAL_REVIEW_AGY override the two binaries, LOCAL_REVIEW_GRACE the seconds
+# between asking a stopped reviewer to exit and killing it (default 10), for
+# the tests. LOCAL_REVIEW_KEEP_ENV names more variables to pass the reviewer:
+# one a reviewer logs in from (an API key variable), or the tests' stubs'.
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -185,14 +208,56 @@ codex) bin=${LOCAL_REVIEW_CODEX:-codex} ;;
 agy) bin=${LOCAL_REVIEW_AGY:-agy} ;;
 esac
 found=$(command -v "$bin" 2>/dev/null) || die "$reviewer isn't installed here ('$bin' not found)"
+[ -f "$found" ] || die "$reviewer is not a file here ('$found')"
+case $found in /*) ;; *) found="$PWD/$found" ;; esac # it runs from the bundle
 bindir=$(dirname "$found")
 realdir=$(dirname "$(readlink -f "$found" 2>/dev/null || echo "$found")")
+# Codex's sandbox must read these two directories to run its own binary, so
+# they can't be ones that hold this user's files: never /, the home directory
+# or an ancestor of it.
+for d in "$bindir" "$realdir"; do
+	case $d in /?*) ;; *) die "won't let the reviewer's sandbox read '$d' (not an absolute path below /)" ;; esac
+	case ${HOME:-/}/ in "$d"/*) die "won't let the reviewer's sandbox read '$d', which holds the home directory" ;; esac
+done
+
+# The environment the reviewer runs with: only what a CLI needs to find its
+# own login and config and to reach its API (a proxy and its certificates),
+# so no token in this session's environment reaches it. LOCAL_REVIEW_KEEP_ENV
+# names more variables to pass: a reviewer that logs in from one (an API key
+# variable), or the tests' stubs.
+envs=("PATH=$PATH") # never empty, which bash 3.2 needs under set -u
+for v in HOME USER LOGNAME SHELL TMPDIR LANG LC_ALL LC_CTYPE TERM CODEX_HOME \
+	XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME \
+	HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY http_proxy https_proxy no_proxy all_proxy \
+	SSL_CERT_FILE SSL_CERT_DIR ${LOCAL_REVIEW_KEEP_ENV:-}; do
+	[[ $v =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "LOCAL_REVIEW_KEEP_ENV: '$v' is not a variable name"
+	if eval "[ -n \"\${$v+set}\" ]"; then
+		eval "envs+=(\"\$v=\${$v}\")"
+	fi
+done
 [ -r "$charter" ] || die "the reviewer's charter is missing: $charter"
+
+# Antigravity has no switch to leave its MCP servers and plugins out of one
+# run, and their tools run outside its terminal sandbox, with this user's
+# access. So it runs only while it has none. Its tool gate (below) needs jq.
+if [ "$reviewer" = agy ]; then
+	env -i "${envs[@]}" sh -c 'command -v jq' >/dev/null 2>&1 ||
+		die "agy's tool gate needs jq, which isn't on PATH"
+	tools=$(env -i "${envs[@]}" "$found" mcp list 2>&1)
+	[ "$tools" = "No MCP servers configured." ] ||
+		die "agy has MCP servers configured, whose tools would run outside its sandbox; it reviews only with none ('agy mcp list': $tools)"
+	tools=$(env -i "${envs[@]}" "$found" plugin list 2>&1)
+	[ "$tools" = "No plugins installed." ] ||
+		die "agy has plugins installed, whose tools would run outside its sandbox; it reviews only with none ('agy plugin list': $tools)"
+fi
 
 # --- the repository and the scope --------------------------------------------
 
 top=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null) || die "'$repo' is not in a git work tree"
-g() { git --literal-pathspecs -C "$top" "$@"; }
+# Unquoted path names (core.quotePath=false), so a file named in UTF-8 is
+# copied like any other; git still quotes a name with a control character,
+# which the bundle then lists as not copied.
+g() { git -c core.quotePath=false --literal-pathspecs -C "$top" "$@"; }
 head_sha=$(g rev-parse --verify --quiet "$head^{commit}") || die "--head '$head' is not a commit"
 from=''
 if [ -n "$base" ]; then
@@ -245,28 +310,63 @@ EOF
 
 # --- the output directory and the bundle -------------------------------------
 
+made=''
 if [ -z "$out" ]; then
 	out=$(mktemp -d "${TMPDIR:-/tmp}/local-review.XXXXXX") || die "can't make a temporary directory"
+	made=yes
 else
 	if [ -e "$out" ]; then
 		[ -d "$out" ] || die "--out '$out' is not a directory"
 		[ -z "$(ls -A "$out")" ] || die "--out '$out' is not empty"
 	else
 		mkdir -p "$out" || die "can't make --out '$out'"
+		made=yes
 	fi
 fi
 out=$(cd "$out" && pwd -P) || die "can't enter '$out'"
 # The reviewer works in this directory, so a repository around it would hand
 # it that repository's instructions and, where it's trusted, its config.
-[ "$(git -C "$out" rev-parse --is-inside-work-tree 2>/dev/null)" != true ] &&
-	[ "$(git -C "$out" rev-parse --is-inside-git-dir 2>/dev/null)" != true ] ||
+if [ "$(git -C "$out" rev-parse --is-inside-work-tree 2>/dev/null)" = true ] ||
+	[ "$(git -C "$out" rev-parse --is-inside-git-dir 2>/dev/null)" = true ]; then
+	[ -z "$made" ] || rmdir "$out" 2>/dev/null
 	die "--out '$out' is inside a git repository; give a directory outside every work tree"
+fi
 bundle="$out/bundle"
 mkdir -p "$bundle/files" || die "can't make $bundle"
-# These paths go into Codex's TOML config as quoted strings.
-for d in "$bundle" "$bindir" "$realdir"; do
-	case $d in *'"'* | *'\'* | *[[:cntrl:]]*) die "can't pass the path '$d' to the reviewer's sandbox" ;; esac
+# These paths go into Codex's TOML config and Antigravity's hooks.json as
+# quoted strings.
+for d in "$out" "$bindir" "$realdir"; do
+	case $d in *'"'* | *\'* | *'\'* | *[[:cntrl:]]*) die "can't pass the path '$d' to the reviewer's sandbox" ;; esac
 done
+
+# Antigravity's --sandbox confines its terminal, but its own tools run outside
+# it: on 2026-11-30 its read_file read a canary file outside the workspace and
+# its search_web reached the web. So a PreToolUse hook in the workspace's
+# .agents/hooks.json, which it reads once at start, allows the terminal alone,
+# and denies a terminal call that asks to leave the sandbox (it retries a
+# blocked command with BypassSandbox) and every other tool. The gate script
+# lives outside the workspace, where its sandboxed terminal can't change it.
+if [ "$reviewer" = agy ]; then
+	gate="$out/agy-gate.sh"
+	cat >"$gate" <<'GATE_EOF' || die "can't write $gate"
+#!/bin/sh
+# local-review.sh's PreToolUse gate for Antigravity: the terminal, confined by
+# its sandbox, is the one tool a review may use, and never to leave it.
+in=$(cat)
+name=$(printf '%s' "$in" | jq -r '.toolCall.name // empty' 2>/dev/null)
+bypass=$(printf '%s' "$in" | jq -r '[.toolCall.args // {} | to_entries[]
+	| select((.key | test("bypass|sandbox"; "i")) and .value != false and .value != null and .value != "")]
+	| length' 2>/dev/null)
+if [ "$name" = run_command ] && [ "$bypass" = 0 ]; then
+	echo '{"decision":"allow"}'
+else
+	echo '{"decision":"deny","reason":"A local review may only run read-only terminal commands in its sandboxed workspace."}'
+fi
+GATE_EOF
+	mkdir -p "$bundle/.agents" || die "can't make $bundle/.agents"
+	printf '{"local-review-gate":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"/bin/sh %s","timeout":10}]}]}}\n' \
+		"'$gate'" >"$bundle/.agents/hooks.json" || die "can't write the agy tool gate"
+fi
 
 copy() { # copy <path>: the file at the head, into the bundle at its path
 	local dir
@@ -275,9 +375,13 @@ copy() { # copy <path>: the file at the head, into the bundle at its path
 }
 nfiles=0
 listed='' # the files under review, one "- `path`" line each, for the prompt
+skipped='' # in the diff, but no file to copy: a submodule, or a name git quotes
 while IFS= read -r p; do
 	[ -n "$p" ] || continue
-	blob_at_head "$p" || continue # a submodule: no file to copy
+	if ! blob_at_head "$p"; then
+		skipped="$skipped- \`$p\`$nl"
+		continue
+	fi
 	copy "$p" || die "can't copy '$p' at $head_sha"
 	nfiles=$((nfiles + 1))
 	listed="$listed- \`$p\`$nl"
@@ -316,9 +420,16 @@ scope_files=''
 		printf 'The change under review is the files listed below, as they are at commit %s, the head under review. There is no diff: review each file whole. Your workspace, %s, holds:\n\n' \
 			"$head_sha" "$bundle"
 	fi
-	printf -- '- `files/`: each file listed below, as it is at that commit, at its repository path: `files/<path>` is the repository'\''s `<path>`. Cite the repository path in your findings, never the workspace one.\n\n'
+	printf -- '- `files/`: each file listed below, as it is at that commit, at its repository path: `files/<path>` is the repository'\''s `<path>`. Cite the repository path in your findings, never the workspace one.\n'
+	if [ "$reviewer" = agy ]; then
+		printf -- '- `.agents/`: this harness'\''s guard on your tools, which lets you use the terminal only. Not part of the change.\n'
+	fi
+	printf '\n'
 	if [ "$nfiles" -gt 0 ]; then
 		printf 'Files under review:\n\n%s\n' "$listed"
+	fi
+	if [ -n "$skipped" ]; then
+		printf 'In the diff, but not in `files/` (a submodule, or a name git prints quoted): review them from the diff alone.\n\n%s\n' "$skipped"
 	fi
 	if [ -n "$from" ] && [ -n "$deleted" ]; then
 		printf 'Deleted by the change (in the diff only):\n\n'
@@ -340,19 +451,33 @@ EOF
 
 # --- the run -------------------------------------------------------------------
 
+# The reviewer writes to .unscanned names. Only the credential check below
+# renames them to review.out and review.err, so a run that is interrupted
+# never leaves an unchecked answer under the name a session reads.
 run_codex() {
 	# Codex's read-only sandbox alone still reads anything this user can, so a
 	# permission profile narrows its reads to the bundle, the minimal system
 	# paths a shell needs, and Codex's own install directories (its sandbox
-	# helper re-runs the binary), with no network.
-	set -- exec review -c 'sandbox_mode="read-only"' -c 'approval_policy="never"' \
+	# helper re-runs the binary), with no network. --strict-config makes a
+	# Codex that doesn't know those keys fail instead of ignoring them. The
+	# user's config and rules are left out (--ignore-user-config,
+	# --ignore-rules), so none of their MCP servers start, and the features
+	# that reach outside the sandbox are off: the account's connectors (apps),
+	# browser and computer use, plugins and hooks, and its web search.
+	local grants="\":minimal\"=\"read\", \"$bundle\"=\"read\", \"$bindir\"=\"read\""
+	[ "$realdir" = "$bindir" ] || grants="$grants, \"$realdir\"=\"read\""
+	set -- exec review --strict-config --ignore-user-config --ignore-rules \
+		-c 'sandbox_mode="read-only"' -c 'approval_policy="never"' -c 'web_search="disabled"' \
 		-c 'default_permissions="local_review"' \
-		-c "permissions.local_review.filesystem={\":minimal\"=\"read\", \"$bundle\"=\"read\", \"$bindir\"=\"read\", \"$realdir\"=\"read\"}" \
+		-c "permissions.local_review.filesystem={$grants}" \
 		-c 'permissions.local_review.network.enabled=false' \
+		--disable apps --disable browser_use --disable browser_use_external --disable computer_use \
+		--disable plugins --disable remote_plugin --disable hooks \
 		--skip-git-repo-check --ephemeral
 	[ "$effort" = default ] || set -- "$@" -c "model_reasoning_effort=\"$effort\""
 	[ -z "$model" ] || set -- "$@" -m "$model"
-	cd "$bundle" && exec "$bin" "$@" - <"$out/prompt.txt" >"$out/review.out" 2>"$out/review.err"
+	cd "$bundle" && exec env -i "${envs[@]}" "$found" "$@" - <"$out/prompt.txt" \
+		>"$out/review.out.unscanned" 2>"$out/review.err.unscanned"
 }
 
 run_agy() {
@@ -361,7 +486,8 @@ run_agy() {
 	set -- --add-dir "$bundle" --sandbox --output-format text --print-timeout "$((limit + grace + 30))s"
 	[ "$effort" = default ] || set -- "$@" --effort "$effort"
 	[ -z "$model" ] || set -- "$@" --model "$model"
-	cd "$bundle" && exec "$bin" "$@" -p "$(cat "$out/prompt.txt")" </dev/null >"$out/review.out" 2>"$out/review.err"
+	cd "$bundle" && exec env -i "${envs[@]}" "$found" "$@" -p "$(cat "$out/prompt.txt")" </dev/null \
+		>"$out/review.out.unscanned" 2>"$out/review.err.unscanned"
 }
 
 pid=''
@@ -369,9 +495,18 @@ stop() { # stop <signal>: signal the reviewer's whole process group
 	[ -n "$pid" ] || return 0
 	kill "-$1" -- "-$pid" 2>/dev/null || kill "-$1" "$pid" 2>/dev/null
 }
-trap 'stop TERM; exit 143' TERM
-trap 'stop TERM; exit 130' INT
-trap 'stop TERM; exit 129' HUP
+shutdown() { # ask the reviewer's group to stop, wait up to $grace, then kill it
+	local waited=0
+	stop TERM
+	while [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && [ "$waited" -lt "$grace" ]; do
+		sleep 1
+		waited=$((waited + 1))
+	done
+	stop KILL
+}
+trap 'shutdown; exit 143' TERM
+trap 'shutdown; exit 130' INT
+trap 'shutdown; exit 129' HUP
 
 # The reviewer runs in a process group of its own (job control on), so a
 # timeout stops the commands it started too, not only the CLI.
@@ -383,13 +518,7 @@ start=$SECONDS
 status=''
 while kill -0 "$pid" 2>/dev/null; do
 	if [ $((SECONDS - start)) -ge "$limit" ]; then
-		stop TERM
-		waited=0
-		while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt "$grace" ]; do
-			sleep 1
-			waited=$((waited + 1))
-		done
-		stop KILL
+		shutdown
 		wait "$pid" 2>/dev/null
 		status=timeout
 		break
@@ -404,14 +533,35 @@ pid=''
 
 # A reviewer reads untrusted text, which can ask it to copy a secret into its
 # answer, and the session that called it reads the answer into a transcript it
-# can't purge. So an answer or a log holding a credential-shaped string is
-# withheld (renamed, never printed), and the call fails.
-creds='(^|[^A-Za-z0-9])(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|ya29\.[0-9A-Za-z_-]{20,})|-----BEGIN [A-Z ]*PRIVATE KEY-----'
+# can't purge. The sandboxes above keep secrets out of its reach; this is the
+# backstop: an answer or a log holding a credential-shaped string is withheld
+# (renamed, never printed), and the call ends `withheld`. A token-shaped
+# string that is in the bundle word for word is the PR's own text (a test
+# fixture, say), which reached the reviewer from the PR and leaks nothing, so
+# it doesn't count; a private key's header always does, since the key under
+# it is what would leak. Only `sk-` needs a boundary before it, so a
+# hyphenated word ending in "sk" isn't one.
+creds='gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|ya29\.[0-9A-Za-z_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----'
+leaks() { # leaks <file>: succeeds when <file> holds a credential-shaped string from outside the bundle
+	local found m
+	found=$(grep -oE -- "$creds" "$1" 2>/dev/null | sed -E 's/^[^A-Za-z0-9-]+//' | sort -u) || true
+	[ -n "$found" ] || return 1
+	while IFS= read -r m; do
+		case $m in -----BEGIN*) return 0 ;; esac
+		grep -rqF -- "$m" "$bundle" || return 0
+	done <<EOF
+$found
+EOF
+	return 1
+}
 withheld=''
 for f in review.out review.err; do
-	if [ -f "$out/$f" ] && grep -qE -- "$creds" "$out/$f"; then
-		mv "$out/$f" "$out/$f.withheld"
+	[ -f "$out/$f.unscanned" ] || : >"$out/$f.unscanned"
+	if leaks "$out/$f.unscanned"; then
+		mv "$out/$f.unscanned" "$out/$f.withheld"
 		withheld="${withheld:+$withheld, }$out/$f.withheld"
+	else
+		mv "$out/$f.unscanned" "$out/$f"
 	fi
 done
 
@@ -453,9 +603,18 @@ echo "output: $out/review.out"
 echo "record: Local review: $reviewer ($ran_model) on $head_sha $scope: <n> findings"
 
 if [ -n "$withheld" ]; then
-	echo "local-review.sh: what looks like a credential is in the reviewer's output, withheld as $withheld. Don't open it: tell the owner, who decides whether to rotate it." >&2
+	echo "local-review.sh: what looks like a credential is in the reviewer's output, withheld as $withheld. Don't open it, and don't run the review again: tell the owner, who decides whether to rotate it." >&2
+	echo "local-review: withheld"
+	exit 3
+fi
+# Codex's sandbox helper re-runs the binary, which fails this way when the
+# profile can't reach where Codex is installed: a layout to support, not a
+# failed review to retry.
+if [ "$reviewer" = codex ] && [ "$status" != 0 ] && grep -q 'sandbox-exec: execvp()' "$out/review.err" 2>/dev/null; then
+	echo "local-review.sh: Codex's sandbox couldn't run Codex from $bindir or $realdir: this install layout isn't supported yet (tested: Homebrew's codex cask); the end of its log ($out/review.err):" >&2
+	tail -n 5 "$out/review.err" >&2
 	echo "local-review: failed"
-	exit 1
+	exit 2
 fi
 if [ "$status" = timeout ]; then
 	echo "local-review.sh: $reviewer timed out after $timeout; what it wrote is in $out" >&2
@@ -467,8 +626,8 @@ if [ "$status" -ne 0 ]; then
 	failed="$reviewer exited $status"
 elif [ -z "$(tr -d '[:space:]' <"$out/review.out")" ]; then
 	failed="$reviewer wrote no answer"
-elif [ "$reviewer" = codex ] && [ -n "$sandbox" ] && [ "$sandbox" != read-only ]; then
-	failed="codex ran with sandbox '$sandbox', not read-only: don't use its answer"
+elif [ "$reviewer" = codex ] && [ "$sandbox" != read-only ]; then
+	failed="can't confirm codex ran read-only (its header's sandbox: '${sandbox:-none}'): don't use its answer"
 fi
 if [ -n "$failed" ]; then
 	echo "local-review.sh: $failed; the end of its log ($out/review.err):" >&2

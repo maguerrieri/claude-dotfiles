@@ -76,13 +76,14 @@ cat >"$stub/codex" <<'STUB_EOF'
 d=$STUB_DIR
 printf '%s\n' "$@" >"$d/codex.argv"
 pwd -P >"$d/codex.cwd"
+env >"$d/codex.env"
 cat >"$d/codex.stdin"
 if [ -n "${STUB_CHILD:-}" ]; then
 	sleep 300 &
 	echo $! >"$d/child.pid"
 fi
 printf 'OpenAI Codex v0.0-stub\n--------\nworkdir: %s\nmodel: %s\nsandbox: %s\n--------\nuser\nmodel: not-from-the-header\n' \
-	"$(pwd)" "${STUB_MODEL-gpt-stub}" "${STUB_SANDBOX:-read-only}" >&2
+	"$(pwd)" "${STUB_MODEL-gpt-stub}" "${STUB_SANDBOX-read-only}" >&2
 [ -z "${STUB_SLEEP:-}" ] || sleep "$STUB_SLEEP"
 printf '%s' "${STUB_ANSWER-1. [nit] a.sh:1 — a stub finding}"
 echo 'stub log line' >&2
@@ -92,6 +93,10 @@ STUB_EOF
 cat >"$stub/agy" <<'STUB_EOF'
 #!/usr/bin/env bash
 d=$STUB_DIR
+case "${1:-} ${2:-}" in
+"mcp list") echo "${STUB_MCP-No MCP servers configured.}"; exit 0 ;;
+"plugin list") echo "${STUB_PLUGINS-No plugins installed.}"; exit 0 ;;
+esac
 : >"$d/agy.argv"
 prev=''
 for a in "$@"; do
@@ -110,6 +115,8 @@ exit "${STUB_EXIT:-0}"
 STUB_EOF
 chmod +x "$stub/codex" "$stub/agy"
 export LOCAL_REVIEW_CODEX="$stub/codex" LOCAL_REVIEW_AGY="$stub/agy" LOCAL_REVIEW_GRACE=1
+# The script runs the reviewer under env -i, so the stubs' own settings pass by name.
+export LOCAL_REVIEW_KEEP_ENV="STUB_DIR STUB_ANSWER STUB_EXIT STUB_SLEEP STUB_CHILD STUB_MODEL STUB_SANDBOX STUB_LOG STUB_MCP STUB_PLUGINS"
 
 run() { # run <args...>: runs the script from the repo; prints its exit code
 	rm -f "$stub"/*.argv "$stub"/*.cwd "$stub"/*.stdin "$stub"/*.prompt
@@ -174,10 +181,15 @@ record no "codex: a deleted file isn't copied" "$([ -e "$o/bundle/files/old.txt"
 record no "codex: an untouched file isn't copied" "$([ -e "$o/bundle/files/docs/b.md" ] && echo yes || echo no)"
 record no "codex: no .git in the bundle" "$([ -e "$o/bundle/.git" ] && echo yes || echo no)"
 record "$(cat "$o/prompt.txt")" "codex: the prompt arrives on stdin" "$(cat "$stub/codex.stdin")"
-for a in exec review 'sandbox_mode="read-only"' 'approval_policy="never"' --skip-git-repo-check --ephemeral \
+for a in exec review --strict-config 'sandbox_mode="read-only"' 'approval_policy="never"' 'web_search="disabled"' --skip-git-repo-check --ephemeral \
 	'model_reasoning_effort="high"' 'default_permissions="local_review"' 'permissions.local_review.network.enabled=false' \
-	"permissions.local_review.filesystem={\":minimal\"=\"read\", \"$o/bundle\"=\"read\", \"$stub\"=\"read\", \"$stub\"=\"read\"}"; do
+	"permissions.local_review.filesystem={\":minimal\"=\"read\", \"$o/bundle\"=\"read\", \"$stub\"=\"read\"}" --ignore-user-config --ignore-rules; do
 	record yes "codex: passes $a" "$(has_arg codex "$a")"
+done
+# The features that reach outside the sandbox are each turned off.
+for feature in apps browser_use browser_use_external computer_use plugins remote_plugin hooks; do
+	record yes "codex: --disable $feature" \
+		"$(grep -A1 -xF -- --disable "$stub/codex.argv" | grep -qxF -- "$feature" && echo yes || echo no)"
 done
 # The profile's reads: the bundle, nothing of the repository's or the home's.
 record 0 "codex: the profile doesn't read the repository" "$(grep -c -- "$repo" "$stub/codex.argv")"
@@ -193,6 +205,20 @@ record "3 under review, 0 for context" "codex: the file count" "$(field files)"
 record "$o/review.out" "codex: the output path" "$(field output)"
 record "1. [nit] a.sh:1 — a stub finding" "codex: the answer is kept" "$(cat "$o/review.out")"
 record "Local review: codex (gpt-stub) on $head range $base..$head: <n> findings" "codex: the record line" "$(field record)"
+record no "codex: no .unscanned file is left after a clean check" \
+	"$([ -e "$o/review.out.unscanned" ] || [ -e "$o/review.err.unscanned" ] && echo yes || echo no)"
+
+# The reviewer's environment: what a CLI needs for its login, no token.
+GH_TOKEN=not-a-token SOME_API_KEY=not-a-key run codex --base "$base" >/dev/null
+record 0 "env: a token variable doesn't reach the reviewer" "$(grep -c '^GH_TOKEN=' "$stub/codex.env")"
+record 0 "env: an API key variable doesn't reach the reviewer" "$(grep -c '^SOME_API_KEY=' "$stub/codex.env")"
+record 1 "env: HOME does" "$(grep -c "^HOME=$HOME\$" "$stub/codex.env")"
+record 1 "env: PATH does" "$(grep -c '^PATH=' "$stub/codex.env")"
+record 2 "env: a bad LOCAL_REVIEW_KEEP_ENV name" "$(LOCAL_REVIEW_KEEP_ENV='STUB_DIR x;y' run codex --base "$base")"
+
+# The install directories the profile reads are never the home or above it.
+record 2 "a reviewer installed in the home directory is refused" "$(HOME="$stub" run codex --base "$base")"
+record 2 "a reviewer installed above the home directory is refused" "$(HOME="$stub/below" run codex --base "$base")"
 
 # The prompt: the charter's rules first, then the task.
 rules=$(awk '/<!-- reviewer-rules:end -->/ { f = 0 } f { print } /<!-- reviewer-rules:start -->/ { f = 1 }' "$charter")
@@ -258,6 +284,7 @@ record 1 "codex: a blank answer fails" "$(STUB_ANSWER='
 ' run codex --base "$base")"
 record 1 "codex: a header sandbox other than read-only fails" "$(STUB_SANDBOX=workspace-write run codex --base "$base")"
 record workspace-write "codex: the wrong sandbox is reported" "$(field sandbox)"
+record 1 "codex: a header with no sandbox line fails closed" "$(STUB_SANDBOX='' run codex --base "$base")"
 record 0 "codex: the model comes from the header block only" "$(STUB_MODEL='' run codex --base "$base")"
 record default "codex: no model in the header and none asked reads default" "$(field model)"
 
@@ -268,19 +295,93 @@ fake_key="-----BEGIN ""OPENSSH PRIVATE KEY-----"
 withheld() { [ -f "$o/$1.withheld" ] && [ ! -e "$o/$1" ] && echo yes || echo no; } # withheld <file>
 shown() { cat "$tmp/stdout" "$tmp/stderr" | grep -cF -- "$1"; }                     # shown <text>
 next_out
-record 1 "a token in the answer fails" "$(STUB_ANSWER="it printed $fake_token" run codex --base "$base" --out "$o")"
-record "local-review: failed" "a token in the answer: last line" "$(last)"
+record 3 "a token in the answer is withheld" "$(STUB_ANSWER="it printed $fake_token" run codex --base "$base" --out "$o")"
+record "local-review: withheld" "a token in the answer: last line" "$(last)"
 record yes "a token in the answer: the answer is withheld" "$(withheld review.out)"
 record 0 "a token in the answer: never printed" "$(shown "$fake_token")"
-record 1 "a token in the answer: the message says not to open it" "$(grep -c "Don't open it: tell the owner" "$tmp/stderr")"
+record 1 "a token in the answer: the message says not to open it or rerun" \
+	"$(grep -c "Don't open it, and don't run the review again: tell the owner" "$tmp/stderr")"
 next_out
-record 1 "a private key in the log fails, even after a failed run" \
+record 3 "a private key in the log is withheld, even after a failed run" \
 	"$(STUB_LOG="$fake_key" STUB_EXIT=3 run codex --base "$base" --out "$o")"
 record yes "a private key in the log: the log is withheld" "$(withheld review.err)"
 record 0 "a private key in the log: its tail isn't printed" "$(shown "$fake_key")"
 record no "a private key in the log: the clean answer is kept" "$(withheld review.out)"
 record 0 "a hyphenated word isn't a key" "$(STUB_ANSWER='the task-local-review-flow-is-long-enough here' run codex --base "$base")"
-record 1 "agy: a token in the answer fails too" "$(STUB_ANSWER="$fake_token" run agy --base "$base")"
+record 3 "agy: a token in the answer is withheld too" "$(STUB_ANSWER="$fake_token" run agy --base "$base")"
+
+# A token-shaped string the PR itself carries reached the reviewer from the
+# bundle and leaks nothing, so quoting it is no reason to withhold; a private
+# key's header is, even then. (A side branch, so the counts above stand.)
+g switch -q -c fixture
+w fixture.txt "token = $fake_token\nkey = $fake_key\n"
+g commit -q -m fixture
+fixture=$(g rev-parse HEAD)
+g switch -q main
+printf 'echo uncommitted\n' >"$repo/a.sh"
+next_out
+record 0 "a token the PR carries isn't withheld" \
+	"$(STUB_ANSWER="fixture.txt:1 holds $fake_token" run codex --base "$head" --head "$fixture" --out "$o")"
+record no "a token the PR carries: the answer is kept" "$(withheld review.out)"
+record 3 "a private key header is withheld even when the PR carries it" \
+	"$(STUB_ANSWER="fixture.txt:2 holds $fake_key" run codex --base "$head" --head "$fixture")"
+
+# Codex's sandbox failing to run Codex itself is a setup error, not a failed
+# review to retry.
+record 2 "codex: a sandbox that can't run codex is a setup error" \
+	"$(STUB_LOG="sandbox-exec: execvp() of '/x/codex' failed: Operation not permitted" STUB_EXIT=1 STUB_ANSWER='' run codex --base "$base")"
+record 1 "codex: the setup error names the install layout" "$(grep -c "install layout isn't supported" "$tmp/stderr")"
+
+# agy runs only with no MCP servers and no plugins, whose tools would run
+# outside its sandbox.
+record 2 "agy: an MCP server configured is refused" "$(STUB_MCP='github  enabled' run agy --base "$base")"
+record no "agy: refused before any review" "$([ -e "$stub/agy.argv" ] && echo yes || echo no)"
+record 2 "agy: a plugin installed is refused" "$(STUB_PLUGINS='some-plugin 1.0' run agy --base "$base")"
+
+# A relative binary path still runs from the bundle.
+cp "$stub/codex" "$repo/relcodex"
+record 0 "a relative reviewer path runs" "$(LOCAL_REVIEW_CODEX=./relcodex run codex --base "$base")"
+rm -f "$repo/relcodex"
+
+# A rejected --out that the script made is removed again.
+record 2 "--out inside the repository is refused" "$(run codex --base "$base" --out "$repo/review-out")"
+record no "the refused --out is removed" "$([ -e "$repo/review-out" ] && echo yes || echo no)"
+
+# A file named in UTF-8 is copied like any other; one with a control
+# character in its name, which git prints quoted, is listed as not copied.
+g switch -q -c names
+w "$(printf 'docs/caf\303\251.md')" '# café\n'
+w "$(printf 'odd\tname.txt')" 'odd\n'
+g commit -q -m names
+names=$(g rev-parse HEAD)
+g switch -q main
+printf 'echo uncommitted\n' >"$repo/a.sh"
+next_out
+record 0 "a UTF-8 file name" "$(run codex --base "$head" --head "$names" --out "$o")"
+record "# café" "a UTF-8 file name is copied" "$(cat "$o/bundle/files/$(printf 'docs/caf\303\251.md')")"
+record 1 "a UTF-8 file name is listed under review" "$(grep -cxF -- "- \`$(printf 'docs/caf\303\251.md')\`" "$o/prompt.txt")"
+record 1 "a quoted file name is listed as not copied" "$(grep -c 'In the diff, but not in `files/`' "$o/prompt.txt")"
+record "1 under review, 0 for context" "a quoted file name isn't counted" "$(field files)"
+
+# An interrupted call stops the reviewer and leaves no answer under the name a
+# session reads, only the unchecked .unscanned files.
+next_out
+(cd "$repo" && STUB_SLEEP=60 STUB_CHILD=1 exec bash "$script" codex --base "$base" --out "$o" >"$tmp/stdout" 2>"$tmp/stderr") &
+spid=$!
+waited=0
+while [ ! -f "$stub/child.pid" ] && [ "$waited" -lt 20 ]; do
+	sleep 1
+	waited=$((waited + 1))
+done
+kill -TERM "$spid"
+wait "$spid"
+record 143 "an interrupted call exits 143" "$?"
+record no "an interrupted call leaves no review.out" "$([ -e "$o/review.out" ] && echo yes || echo no)"
+record yes "an interrupted call leaves the .unscanned answer" "$([ -e "$o/review.out.unscanned" ] && echo yes || echo no)"
+sleep 1
+record no "an interrupted call stops the reviewer's child too" \
+	"$([ -f "$stub/child.pid" ] && kill -0 "$(cat "$stub/child.pid")" 2>/dev/null && echo yes || echo no)"
+rm -f "$stub/child.pid"
 
 # A timeout stops the reviewer and the commands it started.
 next_out
@@ -312,6 +413,24 @@ record no "agy: never skips permissions" "$(has_arg agy --dangerously-skip-permi
 record default "agy: no model asked reads default" "$(field model)"
 record sandbox "agy: the sandbox" "$(field sandbox)"
 record "Local review: agy (default) on $head range $base..$head: <n> findings" "agy: the record line" "$(field record)"
+
+# Antigravity's tool gate: hooks.json in its workspace, the gate script
+# outside it, the terminal the one tool allowed, and never to leave the sandbox.
+record yes "agy: the gate's hooks.json is in the workspace" "$([ -f "$o/bundle/.agents/hooks.json" ] && echo yes || echo no)"
+record yes "agy: the gate script is outside the workspace" "$([ -f "$o/agy-gate.sh" ] && echo yes || echo no)"
+record "/bin/sh '$o/agy-gate.sh'" "agy: hooks.json runs the gate for every tool" \
+	"$(jq -r '.["local-review-gate"].PreToolUse[] | select(.matcher == "*") | .hooks[0].command' "$o/bundle/.agents/hooks.json")"
+gate() { printf '%s' "$1" | sh "$o/agy-gate.sh" | jq -r .decision; } # gate <PreToolUse input>
+record allow "gate: a terminal command" \
+	"$(gate '{"toolCall":{"name":"run_command","args":{"CommandLine":"cat files/a.sh","BypassSandbox":false}}}')"
+record allow "gate: a terminal command with no sandbox flag" "$(gate '{"toolCall":{"name":"run_command","args":{"CommandLine":"ls"}}}')"
+record deny "gate: a terminal command that leaves the sandbox" \
+	"$(gate '{"toolCall":{"name":"run_command","args":{"CommandLine":"cat ~/.ssh/x","BypassSandbox":true}}}')"
+record deny "gate: read_file" "$(gate '{"toolCall":{"name":"read_file","args":{"AbsolutePath":"/etc/hosts"}}}')"
+record deny "gate: search_web" "$(gate '{"toolCall":{"name":"search_web","args":{"query":"x"}}}')"
+record deny "gate: write_file" "$(gate '{"toolCall":{"name":"write_file","args":{}}}')"
+record deny "gate: malformed input" "$(gate 'not json')"
+record 1 "agy: the prompt names the guard" "$(grep -c '^- `.agents/`: this harness' "$o/prompt.txt")"
 next_out
 record 0 "agy: with a model" "$(run agy --base "$base" --model gemini-stub-high --effort default --out "$o")"
 record yes "agy: --model passes through" "$(grep -A1 -xF -- --model "$stub/agy.argv" | tail -n 1 | grep -qx gemini-stub-high && echo yes || echo no)"
