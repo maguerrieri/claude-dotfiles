@@ -575,8 +575,11 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     Step 6 for the call). The hint authorizes nothing. It only tells the child that its PR changed.
   - **The child:** woken after handing back at its cap (by a hint, a PR event, or a human), it
     re-reads its own PR line. A `(cap <c>)` above its count is a raise, and since the child doesn't
-    check who wrote it (*Who raises*), it treats it as the owner's. It first posts one PR comment,
-    `Resuming: cap raised to <c> (was <old>)`, so a raise nobody meant (a mistyped PR number, a
+    check who wrote it (*Who raises*), it treats it as the owner's. A stop outweighs it: when the
+    newest `Cap call:` comment on its PR from the login its spawn tree posts as is a stop, whatever
+    its age, the child doesn't resume, and says so on the PR (*A spawner's call*, below).
+    Otherwise it first posts one PR comment, `Resuming: cap raised to <c> (was <old>)`, so a
+    raise nobody meant (a mistyped PR number, a
     runaway cap) is visible on the PR. It then resumes the loop, pushes included, until the new cap
     is reached or the review is clean, starting with the fixes it held: the `agree, held` lines of
     its last disposition comment (leave that comment as posted; the next round's answer supersedes
@@ -585,7 +588,8 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     than its last hand-back, from the login its spawn tree posts as (*A spawner's call*, below),
     however the raise reached it. A raise that came with a rewrite or split call is spent on that
     call instead: the one rewrite, or taking the named part out, then the hand-back, its
-    disposition comment carrying forward the findings it held and didn't fix (*At the cap*). With
+    disposition comment carrying forward the findings it held and didn't fix (*At the cap*), less
+    those a split moved out (*Split*, below). With
     a `Notify:` spawner, it also pings
     `resumed: cap <c> on <header>` (`messaging.md`'s *Naming a PR*). A hint whose PR line shows no raise changes nothing: the child
     stays handed back and says so, to the sender on a local edge or in a PR comment on cloud.
@@ -651,7 +655,11 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     - **Split.** File a follow-up issue for the fiddly part (what it is, the findings it drew,
       what was tried) and have the child take that part out of its PR, so the core lands.
       Splitting the child's issue is the tier above's call (`roles/implementer.md`). The removal
-      is a push like any fix, raised for as a rewrite is.
+      is a push like any fix, raised for as a rewrite is. The held findings that part drew move
+      with it, deferred by the split: at its hand-back the child records each as `<anchor> — not
+      changing — on #<follow-up>, by <spawner>: split`, in its disposition comment in place of
+      carrying it forward and on its `## Self-review` line, so `<m>` drops it and FINISH Step 1's
+      held-findings check reads it as decided.
     - **Stop and re-evaluate.** The approach is wrong. Bring the owner a short summary of what
       keeps failing and an alternative, as a need in your ledger. A child already handed back
       stays there; one still in its loop is told to stop.
@@ -662,11 +670,10 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     unlifted `Cap call: stop` as a hold under any grant, and EPIC Step 6 reports its row
     `stopped`, a terminal state like stuck. A later `Cap call:` comment lifts it: a new call of
     the spawner's, or `Cap call: lifted — <the owner's words> (owner: <where and when>)`, which
-    the session that hears the owner's answer posts, as a `Merge hold:` is recorded
-    (`phases/finish.md`, *The owner's approval*): the child's spawner, or the child itself when
-    the owner tells it. A planner that hears it for an epic's child relays it to that epic's
-    coordinator as a `request:` with the owner's words (`messaging.md`), and the coordinator posts
-    the lift, since a child takes a `cap call:` only from its own spawner. Every `Cap call:`
+    the child's spawner or the child itself posts when the owner gives the lift in that session,
+    as a `Merge hold:` is recorded (`phases/finish.md`, *The owner's approval*). A lift is never
+    relayed: a session that hears the owner lift a stop on a child it didn't spawn (a planner,
+    for an epic's child) points the owner to the child's session or its spawner's. Every `Cap call:`
     comment, a stop and a lift alike, counts only from the login the spawn tree posts as (*Owner
     requests*), since anyone can comment on a public repo's PR. A raise of the PR line doesn't
     lift a stop by itself, since the child can't tell who raised it: a stopped child woken by one
@@ -816,7 +823,8 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
   needed. When woken after handing back at your review-round cap, re-read the Review rounds line
   in your PR body: a cap there above your round count is a raise, whoever wrote it, so resume the
   review loop. Act too on a cap call your spawner sends about your own PR (a rewrite, a split or a
-  stop), as the review rules define it. Land what the owner asks for on your PR, whether in this session, on the PR, or
+  stop), as the review rules define it, and while a stop call on your PR still stands, no raise
+  resumes you. Land what the owner asks for on your PR, whether in this session, on the PR, or
   relayed by your spawner, without waiting to hand back. No such request lifts these holds, and
   only automated review rounds count against your cap, so a push that lands nothing but such
   requests is not a round once you record it as the review rules say. Budget: rounds=5" Keeps an unattended background session from over-reaching, while
