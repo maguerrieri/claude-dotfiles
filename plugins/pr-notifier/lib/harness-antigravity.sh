@@ -14,9 +14,11 @@
 # that conversation, marks a wake pending and returns 75: the notifier holds
 # the events, and the runner's turn-end wake (`pr-notifier wake --turn-ended`)
 # delivers them as the next turn, so no wake is dropped and two turns never
-# share a conversation. Anything else is a failure, retried after a backoff.
+# share a conversation. 69 is a session whose launch directory is gone, which
+# the notifier drops. Anything else is a failure, retried after a backoff.
 # Nothing here holds the notifier's lock for a turn's length: the wait for a
-# turn to start is bounded (PR_NOTIFIER_AGY_START_WAIT, 60 seconds).
+# turn to start is bounded (PR_NOTIFIER_AGY_START_WAIT, 60 seconds), and a turn
+# still running past it counts as started.
 
 agy_runner=$root/scripts/agy-runner.sh
 

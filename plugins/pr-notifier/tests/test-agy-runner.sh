@@ -68,7 +68,13 @@ if [ -n "$conv" ] && [ -f "$STUB/agy.unknown" ]; then
 	exit 1
 fi
 [ -n "$conv" ] || conv=c0ffee00-0000-4000-8000-00000000000$n
-printf '{"event":"init","conversation_id":"%s","init":{"cwd":"%s"}}\n' "$conv" "$(pwd -P)"
+# $STUB/agy.slow: seconds before anything is printed; $STUB/agy.noise: lines
+# printed before init; $STUB/agy.noinit: no init event at all.
+[ ! -f "$STUB/agy.slow" ] || sleep "$(cat "$STUB/agy.slow")"
+i=0
+while [ "$i" -lt "$(cat "$STUB/agy.noise" 2>/dev/null || echo 0)" ]; do echo '{"event":"step_update"}'; i=$((i + 1)); done
+[ -f "$STUB/agy.noinit" ] ||
+	printf '{"event":"init","conversation_id":"%s","init":{"cwd":"%s"}}\n' "$conv" "$(pwd -P)"
 printf '{"event":"step_update","step_update":{"text_delta":"SECRET-RESPONSE-TEXT"}}\n'
 i=0
 while [ ! -f "$STUB/release.$n" ] && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
@@ -280,6 +286,46 @@ settled "$h" 8
 record failed "a turn-end wake that fails is recorded so" "$(rec "$h" '.last.spawner_wake')"
 echo 0 >"$STUB/cli.rc"
 
+# A slow start is no failure while the turn runs, and a turn that ran (exit 0
+# or 3) counted as started even with no init seen.
+echo 2 >"$STUB/agy.slow"
+out=$(printf 'wake' | PR_NOTIFIER_AGY_START_WAIT=1 PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h")
+record "0|" 'a turn slower to show init than the wait: 0, since it is running' "$?|$out"
+rm -f "$STUB/agy.slow"
+release 9
+settled "$h" 9
+record c0ffee00-0000-4000-8000-000000000001 'and its init is still recorded' "$(rec "$h" '.conversation_id')"
+echo 25 >"$STUB/agy.noise"
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+record 0 'init after other lines: still seen' "$?"
+release 10
+settled "$h" 10
+rm -f "$STUB/agy.noise"
+: >"$STUB/agy.noinit"
+: >"$STUB/release.11"
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+record 0 'a turn that ran (exit 0) with no init: started' "$?"
+settled "$h" 11
+rm -f "$STUB/agy.noinit"
+
+# Its launch directory gone: 69, so the notifier drops the session.
+mv "$ws" "$ws.moved"
+out=$(printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h")
+record "69|its launch directory is gone" 'deliver to a session whose launch directory is gone: 69' "$?|$out"
+record 11 'and no turn starts' "$(turns)"
+mv "$ws.moved" "$ws"
+
+# A pruned plugin directory: the turn-end wake goes through the stable path.
+mkdir -p "$HOME/.local/bin"
+cp "$tmp/bin/fake-cli" "$HOME/.local/bin/pr-notifier"
+: >"$STUB/cli.log"
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/gone/bin/pr-notifier bash "$runner" deliver "$h" >/dev/null
+release 12
+settled "$h" 12
+record "wake claude $SID --turn-ended antigravity:$h --result ok" "a pruned CLI: the turn-end wake runs the stable path's" \
+	"$(cut -d'|' -f1 "$STUB/cli.log")"
+rm -f "$HOME/.local/bin/pr-notifier"
+
 # No spawner: a pending wake goes to a check.
 reset
 h=$(launch)
@@ -370,6 +416,15 @@ woke "$h" 4
 record 'failed|delivered|1' "the failed turn's runner still wakes the spawner, and the held wake waits out its backoff" \
 	"$(rec "$h" '"\(.last.result)|\(.last.spawner_wake)"')|$(jq --arg k "antigravity:$h" '.pending[$k].events | length' "$PR_NOTIFIER_HOME/state.json")"
 rm -f "$STUB/agy.unknown"
+
+# A session whose launch directory is gone is dropped, and wake says so.
+jq --arg k "antigravity:$h" '.pending[$k] |= del(.next_wake_at)' "$PR_NOTIFIER_HOME/state.json" >"$tmp/st" &&
+	mv "$tmp/st" "$PR_NOTIFIER_HOME/state.json"
+mv "$ws" "$ws.moved"
+out=$(bash "$cli" wake antigravity "$h")
+record "1|failed: dropped (gone): it can't be woken, so its records went" 'wake to a session whose launch directory is gone' "$?|$out"
+record null 'its held events go with it' "$(jq -c --arg k "antigravity:$h" '.pending[$k]' "$PR_NOTIFIER_HOME/state.json")"
+mv "$ws.moved" "$ws"
 
 printf '%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

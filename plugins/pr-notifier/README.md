@@ -623,8 +623,11 @@ file for any other, which the CLI sources at start:
   out handles of its own rather than its native ids. Claude's is the full session id.
 - `deliver_<harness> <key> <wake file>`: delivers the wake text in the file to the
   session `<key>` names (`<harness>:<handle>`). Exit 0 is delivered (the events go), 75
-  busy (held, tried again at the next check, no backoff and no failure counted), anything
-  else failed (held, and retried after the same backoff as a refused resume).
+  busy (held, tried again at the next check, no backoff and no failure counted), 69 gone
+  for good (the session is dropped with its subscriptions, waits and held events, as a
+  stopped Claude session whose cwd is gone is; #392), anything else failed (held, and
+  retried after the same backoff as a refused resume). Its output's first line is kept as
+  the failure's reason, for `wake`'s answer and the log, never for a decision.
 
 A harness without both is refused at registration. `deliver <key>` dispatches on the
 key before anything Claude-only (`claude agents` rows, the usage hold, `PATH`s, kinds,
@@ -666,22 +669,29 @@ doesn't reach:
   whose turn ended for `turn-ended`) has a subscription or wait on.
 - **Its answer.** One line, and the exit code says the same: `delivered` (0), `queued`
   (75: the session is busy, so the event is held and a check delivers it later), or
-  `failed: <why>` (1, or 2 for a usage error). The answer comes from the state delivery
-  left, never from its log or a harness's output: the event gone is delivered, a failure
-  counted (or a backoff from earlier ones still in force) is failed, anything else held is
-  queued. A failed or queued event stays held and is retried as any other is. `queued`
-  with no check for `wait_liveness` says on stderr that the wake waits for one.
+  `failed: <why>` (1, or 2 for a usage error). The answer comes from what delivery did,
+  never from its log or a harness's output: `delivered` only when a wake carried the event;
+  `failed` when the session was dropped instead (`failed: dropped (<reason>)`), when a
+  failure was counted or a backoff from earlier ones is in force, or when the session's
+  root lists no such session (held for `hold_bound` in case a row comes back, as any such
+  session is); anything else held is `queued`. A failed or queued event stays held, unless
+  its session was dropped, and is retried as any other is. `queued` with no check for
+  `wait_liveness` says on stderr that the wake waits for one.
 - **Held events coalesce.** A held event of the same kind about the same session and PR is
   replaced, never added to, under a new key, so a relay that carried the old one and lands
   late can't drop the new one.
 - **A turn-ended wake also delivers the ended session's held events.** A wake that came
   while its turn ran (Antigravity's deliver answered 75) gets the next turn now, rather
   than at the next check.
-- **Its Claude spawner's root rides on the event**, from the caller's `CLAUDE_CONFIG_DIR`
-  under subscribe's rule, so a spawner with no record of its own (it never subscribed to
-  anything) still wakes in its own root. The runner sets it to the root it was launched
-  from. And a closed terminal spawner isn't brought back in the background for it: the
-  in-place rule a wait's wake follows holds the event until the session is open again.
+- **A Claude session's root rides on the event**, from the caller's `CLAUDE_CONFIG_DIR`
+  under subscribe's rule, so a session with no record of its own (a spawner that never
+  subscribed to anything) still wakes in its own root. The runner sets it to the root its
+  spawner launched it from. And a closed terminal spawner isn't brought back in the
+  background for a turn-ended wake: the in-place rule a wait's wake follows holds it until
+  the session is open again.
+- **A wake that mixes kinds** opens with the GitHub or wait header, as before, with one
+  more sentence saying what the direct lines after the PR blocks mean, since a `mailbox`
+  line is a session's only cue to re-read its issue too.
 
 ## Antigravity (#392)
 
@@ -743,10 +753,17 @@ printf '%s' "$briefing" | "$HOME/.local/bin/pr-notifier" antigravity launch --di
   also delivers the held wake as the next turn. So no wake is dropped and two turns never
   share a conversation. With no spawner, a pending wake goes to a `check` instead.
 - **Deliver** starts a turn with the wake text as its prompt (on the runner's stdin, never
-  an argument of the runner's) and answers 0 once `agy`'s stream opens with `init`. A turn
-  that ends before that (a conversation `agy` no longer has: it ends at once, exit 1,
-  `conversation "<id>" not found`, tested) is a failure, retried after the usual backoff;
-  so is a turn that hasn't started within a minute.
+  an argument of the runner's) and answers 0 once `agy`'s stream opens with `init`, once
+  the turn is still running after a minute (a slow start is no failure while the turn
+  goes on, or the wake would go again as a second turn), or once the turn has ended as a
+  turn that ran does (exit 0 or 3). A turn that ends any other way before `init` (a
+  conversation `agy` no longer has: it ends at once, exit 1, `conversation "<id>" not
+  found`, tested) is a failure, retried after the usual backoff, as is a runner that
+  never started its turn. One whose launch directory is gone answers 69, and the notifier
+  drops the session. A conversation `agy` no longer has can't be told by exit code from
+  any other failure, so it is retried hourly and reported stale, never dropped.
+- **The turn-end wake** runs the CLI the turn started from, or the stable path once a
+  plugin update has pruned that version's directory during a turn of up to six hours.
 - **State**: one directory per user, `$PR_NOTIFIER_HOME/antigravity`, mode 700, this
   user's and not a symlink, and never under `/tmp`, which `agy`'s sandboxed terminal can
   write to and swap a file for a symlink in. Per handle: `record.json` (the launch

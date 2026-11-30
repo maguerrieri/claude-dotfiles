@@ -4334,6 +4334,24 @@ agent stopped "$SID2" | jq -s . >"$STUB/agents-r2.json"
 out=$(CLAUDE_CONFIG_DIR=$tmp/r2 nt "$T" wake claude "$SID2" --turn-ended fake:child-1 --result ok)
 record "0|delivered|yes" "a spawner with no record: woken in the root its runner named" \
 	"$?|$out|$(grep -q -- "--bg --resume $SID2.*|cfg=$tmp/r2|" "$STUB/claude.log" && echo yes || echo no)"
+agent stopped "$SID2" | jq -s . >"$STUB/agents-r2.json"
+: >"$STUB/claude.log"
+out=$(CLAUDE_CONFIG_DIR=$tmp/r2 nt "$T" wake claude "$SID2")
+record "0|delivered|yes" "a mailbox wake keeps the caller's root too" \
+	"$?|$out|$(grep -q -- "--bg --resume $SID2.*|cfg=$tmp/r2|" "$STUB/claude.log" && echo yes || echo no)"
+
+# A session its root doesn't list: failed, though held in case a row comes back.
+wreset
+echo '[]' >"$STUB/agents.json"
+out=$(nt "$T" wake claude "$SID2" --turn-ended fake:child-1)
+record "1|failed: no claude agents row for it in its root; held for 30m in case one comes back|1" \
+	'wake to a session with no row: failed, still held' \
+	"$?|$out|$(jq --arg s "$SID2" '.pending[$s].events | length' "$PR_NOTIFIER_HOME/state.json")"
+# A stopped session whose cwd is gone is dropped: failed, never delivered.
+agents "$(agent stopped "$SID2" "$tmp/nowhere")"
+out=$(nt "$T" wake claude "$SID2")
+record "1|failed: dropped (cwd-gone): it can't be woken, so its records went|null" \
+	"wake to a session it drops: failed, not delivered" "$?|$out|$(jq -c --arg s "$SID2" '.pending[$s]' "$PR_NOTIFIER_HOME/state.json")"
 
 # A terminal spawner its owner closed isn't brought back in the background:
 # its turn-end wake waits until it is open again, as a wait's does.
@@ -4359,6 +4377,8 @@ jq --arg s "$SID" '.pending[$s] = {first_at: 1, events: [
 	"$PR_NOTIFIER_HOME/state.json" >"$tmp/st" && mv "$tmp/st" "$PR_NOTIFIER_HOME/state.json"
 rendered=$(jq -r --arg s "$SID" --argjson quote true --argjson cap 500 --argjson budget 4000 -f "$plugin/lib/wake.jq" "$PR_NOTIFIER_HOME/state.json")
 record yes 'with a PR event: the GitHub header' "$(printf '%s\n' "$rendered" | head -n 1 | grep -q '^pr-notifier wake v1: GitHub activity on PRs' && echo yes || echo no)"
+record yes 'which says what the direct lines after the PR blocks mean' \
+	"$(printf '%s\n' "$rendered" | head -n 1 | grep -q 'handle only what is new\. The mailbox and turn-ended lines after them are wakes of their own: a mailbox line means' && echo yes || echo no)"
 record "PR https://github.com/o/r/pull/7 open|- comment https://github.com/o/r/pull/7#issuecomment-1|mailbox at=2026-11-01T00:00:01Z|turn-ended session=? result=? pr=? at=2026-11-01T00:00:02Z" \
 	'the PR block, then the direct lines by time, each bad value a ?' "$(printf '%s\n' "$rendered" | sed -n '2,5p' | paste -sd'|' -)"
 record 5 'and nothing else' "$(printf '%s\n' "$rendered" | wc -l | tr -d ' ')"
