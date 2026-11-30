@@ -123,36 +123,42 @@ the whole run, and the owner looks at that record.
 **Resume by adopting it, then a wake**, never by a second launch:
 
 ```bash
-"$HOME/.local/bin/pr-notifier" antigravity adopt <handle>
-"$HOME/.local/bin/pr-notifier" wake antigravity <handle>
+"$HOME/.local/bin/pr-notifier" antigravity adopt <handle>; echo "adopt exit $?"
+"$HOME/.local/bin/pr-notifier" wake antigravity <handle>; echo "wake exit $?"
 ```
+
+**Decide by each command's exit code, never its text.** The line each prints
+is for the report, to say why; the code is the answer.
 
 **Adopt first.** Each turn's end wakes the session the launch record names as
 its spawner: the one that launched it, until another adopts it. `adopt`
 records the calling session (its `CLAUDE_CODE_SESSION_ID`, with its config
 root) in its place, and prints the handle, so the turn your wake starts, and
 any already running, ends by waking you. For a unit this session launched it
-changes nothing. A `failed:` adopt (no session id to record, a record it can't
-read) is no reason to skip the wake: the unit still resumes, its turn ends
-still wake its old spawner, and the report says so. When a launching session
-is gone and nobody adopts its unit, the runner's turn-end wake to it fails,
-which the unit's `runner.log` records and nothing else notices.
+changes nothing. An adopt that exits non-zero (no session id to record, a
+record it can't read) is no reason to skip the wake: the unit still resumes,
+its turn ends still wake its old spawner, and the report says so. When a
+launching session is gone and nobody adopts its unit, the runner's turn-end
+wake to it fails, which the unit's `runner.log` records and nothing else
+notices.
 
-**The wake** answers on one line, and its exit code says the same: `delivered`
-(0), the next turn has started; `queued` (75), a turn was running after all, so
-the wake runs as the next one, or the next check delivers it; `failed: <why>`
-(1). Most failures are no reason to launch again: the notifier keeps the wake
-and retries it after a backoff, so a second launch could leave two
-conversations doing the unit. Report it with what it printed, and launch
-nothing. The exception is `failed: dropped (<why>)`: the runner answered the
-delivery with exit 69, which means nothing can wake that session again (its
-launch directory is gone, its launch record is gone, or its first turn ended
-without showing a conversation id), so the notifier dropped it with its
-subscriptions, waits and held wakes, and nothing retries. A launch record
-removed before the wake reads it ends the wake sooner, as `failed: '<handle>'
-isn't a antigravity session handle`, which means the same. For the unit, that
-session is over: launch fresh and say why in the report, as the local backend
-does for a session whose launch directory is gone.
+**The wake**, by its exit code:
+
+- **0** (`delivered`): the next turn has started.
+- **75** (`queued`): a turn was running after all, so the wake runs as the next
+  one, or the next check delivers it.
+- **69** (`failed: dropped (<reason>)`): nothing can wake that session again
+  (its launch directory is gone, its launch record is gone, or its first turn
+  ended without showing a conversation id), so the notifier dropped it with its
+  subscriptions, waits and held wakes, and nothing retries. For the unit, that
+  session is over: launch fresh, and say why in the report, as the local
+  backend does for a session whose launch directory is gone.
+- **1** (`failed: <why>`), or any other code: launch nothing, and report it
+  with what it printed. The notifier keeps a held wake and retries it after a
+  backoff, so a second launch could leave two conversations doing the unit.
+  That holds even when the line says the handle isn't a session's (its launch
+  record vanished between the lookup and the wake): the code doesn't say the
+  session is gone, so the next run's lookup decides.
 
 A wake carries no text. The resumed turn's prompt is the notifier's mailbox
 wake, `pr-notifier wake v1: your mailbox changed.`, a pointer that tells the
@@ -299,8 +305,9 @@ in for them:
   PR.
 - **Down the edge**, post the record where the unit reads it (a comment on its
   PR or issue), then `pr-notifier wake antigravity <handle>`, which carries
-  nothing itself. `delivered` or `queued` means a turn will read the record;
-  `failed: <why>` means none will.
+  nothing itself. Its exit code says what follows, as under *Find and resume*:
+  0 or 75 means a turn will read the record; 69 means the unit's session is
+  gone, and 1 or any other code that no turn will read it now.
 
 ticket-workflow's `messaging.md`, *A child on another harness*, is the worked
 form for an implementer (it arrives with #393).
@@ -317,9 +324,9 @@ form *Where the owner can look* found:
 | `misc check the docs` | <one-line summary> (Antigravity, `agy-1a2b3c4d`; no conversation id yet) |
 
 Scope names the harness and the handle, marks a resumed unit *resumed* (and
-says whether its wake was `delivered` or `queued`, and any `failed:` adopt), and says when a launch
+says whether its wake exited 0 or 75, and any adopt that exited non-zero), and says when a launch
 ignored a `model`. A unit that wasn't launched (the check before any lookup, a
-`lookup failed:` line, a `failed:` launch or wake) gets a row saying why, and so
+`lookup failed:` line, a launch or wake that exited non-zero) gets a row saying why, and so
 does a handle the where-to-look read answered `?` for.
 
 Point at the inspect path, all for a shell on this machine:
