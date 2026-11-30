@@ -148,7 +148,10 @@ than carry on. Then **decide by `class`**, never by `status`:
 short **re-briefing** prompt:
 
 ```bash
-( cd "<row cwd>" && env -u CLAUDE_SESSION_ID claude --bg --resume <sessionId> "<re-brief>" )
+read -r -d '' p <<'LAUNCH_PROMPT_EOF'
+<re-brief>
+LAUNCH_PROMPT_EOF
+( cd "<row cwd>" && env -u CLAUDE_SESSION_ID claude --bg --resume <sessionId> "$p" )
 ```
 
 `--bg --resume` continues the session in the background **under the same
@@ -157,7 +160,7 @@ name stay what the caller recorded. The re-brief is not the original prompt,
 which the session already holds: say that it was resumed, what changed while it
 was down (a base branch that moved, a PR merged, a restack, a raised budget), and
 to re-derive its state from the durable record (branch, PR, tracker) before
-carrying on. Quote it, and strip `CLAUDE_SESSION_ID`, the way *Launch* below says.
+carrying on. Feed it through a single-quoted heredoc, and strip `CLAUDE_SESSION_ID`, the way *Launch* below says.
 
 **Pass nothing else on a resume: no `--model`, no `--name`.** Any flag besides
 `--bg` next to `--resume` starts a copy of the session instead of continuing it
@@ -180,26 +183,36 @@ each wrapped in a subshell so the `cd` to the durable launch dir doesn't leak in
 your session:
 
 ```bash
-( cd "$launch_dir" && env -u CLAUDE_SESSION_ID claude --bg --name "<context> <desc>" "<prompt>" )
+read -r -d '' name <<'LAUNCH_NAME_EOF'
+<context> <desc>
+LAUNCH_NAME_EOF
+read -r -d '' p <<'LAUNCH_PROMPT_EOF'
+<prompt>
+LAUNCH_PROMPT_EOF
+( cd "$launch_dir" && env -u CLAUDE_SESSION_ID claude --bg --name "$name" "$p" )
 ```
 
 - `<desc>`: under 5 words, recognizable (e.g. `investigate flaky CI`). Spaces and
-  special characters are fine — keep `--name`'s argument quoted.
-- `<prompt>`: quote it so the shell can't mangle it. Plain prose in double quotes is
-  fine (apostrophes are safe), but if the prompt contains `$`, backticks, or
-  `$(...)`, double quotes will **expand** them and corrupt the spawned prompt. For
-  those, feed the prompt through a single-quoted heredoc into a variable and pass
-  the variable:
-  ```bash
-  read -r -d '' p <<'PROMPT'
-  …prompt text, verbatim…
-  PROMPT
-  ( cd "$launch_dir" && env -u CLAUDE_SESSION_ID claude --bg --name "<context> <desc>" "$p" )
-  ```
+  special characters are fine, since the name goes through a heredoc too. It is
+  one line: drop anything after a line break.
+- `<prompt>`: the caller's prompt, verbatim, on the lines between the delimiters.
+- **Both go through single-quoted heredocs into variables, and the command passes
+  only the variables, always.** Inside a quoted heredoc the shell expands nothing,
+  so a `$`, a backtick, `$(...)`, a quote or a backslash anywhere in the name or
+  the prompt stays text. Put either in double quotes on the command line instead
+  and the shell **runs** what such text holds, as your own command: a prompt often
+  carries text someone else wrote (an issue's title or body, a briefing composed
+  from one, a PR's state), so never do that, however plain the prompt looks.
+  Keep each closing delimiter in column one, even inside an indented list step:
+  indented, it doesn't close the heredoc. And use a delimiter that no line of its
+  text equals: a heredoc ends at the first line that is exactly its delimiter, and
+  every line after that one runs as a command. So when a line of the prompt is
+  exactly `LAUNCH_PROMPT_EOF` (or the name is exactly `LAUNCH_NAME_EOF`), use
+  another word, the same in both places.
 - **A unit with a `model`** (SKILL.md step 1; most have none) passes it right after
   `--bg`, quoted, and everything else stays as above:
   ```bash
-  ( cd "$launch_dir" && env -u CLAUDE_SESSION_ID claude --bg --model "<model>" --name "<context> <desc>" "<prompt>" )
+  ( cd "$launch_dir" && env -u CLAUDE_SESSION_ID claude --bg --model "<model>" --name "$name" "$p" )
   ```
   `<model>` is an alias (`sonnet`, `opus`, `fable`) or a full model name, already
   checked against step 1's pattern. Keep the quotes: under zsh an unquoted

@@ -115,6 +115,16 @@ bash_case deny implementer "unquoted model" 'claude --bg --model sonnet "/start-
 bash_case deny implementer "--model=<model> form" 'claude --bg --model=opus --name x "/start-ticket 7"'
 bash_case deny implementer "model after the name" 'claude --bg --name x --model opus "/spawn-tickets 3 5"'
 bash_case deny implementer "/spawn-epic launch with a model" "$(printf '%s\n' "read -r -d '' p <<'PROMPT'" '/start-epic 40' 'Role: epic-coordinator' 'PROMPT' '( cd "$launch_dir" && env -u CLAUDE_SESSION_ID claude --bg --model "opus" --name "repo 40: epic" "$p" )')"
+# SPAWN Step 3's and EPIC Step 5's launch (#409): the name and the prompt each
+# in a heredoc of its own, the command passing only the two variables.
+heredoc_launch=$(printf '%s\n' "read -r -d '' name <<'LAUNCH_NAME_EOF'" 'repo #7: fix it' 'LAUNCH_NAME_EOF' \
+	"read -r -d '' p <<'LAUNCH_PROMPT_EOF'" '/start-ticket 7 the briefing' 'Role: implementer' 'Notify: repo planning' 'LAUNCH_PROMPT_EOF' \
+	'( cd "$launch_dir" && env -u CLAUDE_SESSION_ID claude --bg --name "$name" "$p" )')
+bash_case deny implementer "name and prompt in heredocs" "$heredoc_launch"
+bash_case allow epic-coordinator "name and prompt in heredocs, coordinator" "$heredoc_launch"
+bash_case allow implementer "a helper's name and prompt in heredocs" "$(printf '%s\n' "read -r -d '' name <<'LAUNCH_NAME_EOF'" 'helper: flaky build' 'LAUNCH_NAME_EOF' \
+	"read -r -d '' p <<'LAUNCH_PROMPT_EOF'" 'Investigate the flaky build for #7; report findings back only.' 'LAUNCH_PROMPT_EOF' \
+	'( cd "/repo" && claude --bg --name "$name" "$p" )')"
 
 # Implementer: helpers and everything else pass.
 bash_case allow implementer "helper launched on a model" 'env -u CLAUDE_SESSION_ID claude --bg --model "sonnet" --name "helper: flaky build" "Investigate the flaky build; report back only."'

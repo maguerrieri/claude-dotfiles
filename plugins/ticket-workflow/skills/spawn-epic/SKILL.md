@@ -26,16 +26,19 @@ bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/role-marker.sh" show
 
    **Local** — first **resume a stopped predecessor instead of launching**: resolve `launch_dir` as in the launch block below, then run the `spawn` skill's `backends/local.md` *Find and resume before you spawn* for an earlier orchestrator of this epic, matched by the epic's ID and the `epic — ` after it with EPIC Step 1's filter (*A stopped predecessor*), never by `<prefix>`: an earlier orchestrator may carry another one, such as the repo's from before the directive was set (for a GitHub epic, pass both the `#238` and bare `238` spellings, since the session was named from whatever ID was typed). A `running` match (even one `done` and idle): the epic is already running, so report it and launch nothing. An `unplaced` match: report it and launch nothing, since it may be running. A `resumable` match (no live process, by the lookup's `class`): resume it, re-briefed through a single-quoted heredoc like the launch prompt below — that it was resumed, what changed while it was down, any new briefing or flags from "$ARGUMENTS", a `Notify: <your session name>` line (the same one the fresh launch's prompt carries) with the instruction to record it as its notifier (EPIC Step 1's *Note your notifier* command, `role-marker.sh notify`), so its pings and any later `finish:` clearance come from you rather than from the stopped launcher it was spawned by, and to re-derive the epic's state from its PRs and `COORD` markers, resuming its own stopped children per the EPIC phase's Step 5 — then report the resume in step 5 and stop. The resume passes no `--model`: a resumed orchestrator keeps the model it was launched with, whatever step 2 resolved. Only no match, or a failed resume, goes on to the launch below. The orchestrator repeats this check on itself (EPIC Step 1), which covers a launch that skipped it.
 
-   To launch, spawn **from a durable launch directory** (the repo's main checkout, first entry of `git worktree list`; never from inside a disposable worktree — the bg job records its launch cwd, and a later-deleted worktree breaks attach/resume). Feed the prompt through a single-quoted heredoc into a variable so the arguments can't be mangled by the shell — plain double-quoting would **expand** any `$`, backticks, or `$(...)` in `$ARGUMENTS` and corrupt the prompt (the same mitigation `/spawn` documents). `env -u CLAUDE_SESSION_ID` keeps your session identity out of the orchestrator, so its self-pin can never land in your marker (the skill's `role-marker.md`, *Session identity*):
+   To launch, spawn **from a durable launch directory** (the repo's main checkout, first entry of `git worktree list`; never from inside a disposable worktree — the bg job records its launch cwd, and a later-deleted worktree breaks attach/resume). Feed the name and the prompt through single-quoted heredocs into variables, never double quotes on the command line: double quotes would **run** any `$(...)` or backticks in `$ARGUMENTS` or the epic's title as a command, and expand any `$` (the `spawn` skill's `backends/local.md`, *Launch*, has the rules: each closing delimiter in column one, and another word when a line of the text is exactly it). `env -u CLAUDE_SESSION_ID` keeps your session identity out of the orchestrator, so its self-pin can never land in your marker (the skill's `role-marker.md`, *Session identity*):
 
 ```bash
-read -r -d '' p <<'PROMPT'
+read -r -d '' name <<'LAUNCH_NAME_EOF'
+<prefix> <epic-id>: epic — <quick description>
+LAUNCH_NAME_EOF
+read -r -d '' p <<'LAUNCH_PROMPT_EOF'
 /start-epic $ARGUMENTS
 Role: epic-coordinator
 Notify: <your session name>
-PROMPT
+LAUNCH_PROMPT_EOF
 launch_dir=$(git worktree list --porcelain 2>/dev/null | head -1 | sed 's/^worktree //'); launch_dir=${launch_dir:-$PWD}
-( cd "$launch_dir" && env -u CLAUDE_SESSION_ID claude --bg --name "<prefix> <epic-id>: epic — <quick description>" "$p" )
+( cd "$launch_dir" && env -u CLAUDE_SESSION_ID claude --bg --name "$name" "$p" )
 ```
 
    With a model resolved in step 2, the last line gains `--model "<model>"`, quoted, right after `--bg`, and nothing else in it changes (`… env -u CLAUDE_SESSION_ID claude --bg --model "<model>" --name …`).
