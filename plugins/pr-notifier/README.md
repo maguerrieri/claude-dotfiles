@@ -294,8 +294,8 @@ own `PATH` (below). **`/` must stay untrusted** ([*Resumes and copies*](#resumes
 | No row for the session | hold, since a row can come back. Once it has had none for `hold_bound` (30 minutes), unsubscribe it, drop its events, and comment on each of its PRs that it's no longer listening, naming it only by its short id (the PR may be public; the log has its full id and the command that resubscribes it): a session deleted from agent view (Ctrl-X) or by `claude rm` leaves no row, and can't be woken. A row seen in between starts the bound over. Unless the listing looks broken: when it shows no session at all, or every other session subscribed in the same root has gone missing too, a changed or broken listing (a Claude Code update, say) is likelier than deletions, so they stay held |
 | Stopped (no `pid`), and its `cwd` is gone (FINISH removed the worktree) | unsubscribe it, drop its events: its resume would be refused |
 | Stopped | read its row afresh, since the listing can be seconds old: still stopped, `claude --bg --resume <session id> "<wake prompt>"`, with no flag but `--bg` (any other flag starts a copy); started since, hold for the next check, since resuming a live session forks it |
-| `status` `idle` and `state` `working`, nothing in `inFlight`, the job's `tempo` `idle`, and no job state written for `working_grace` (two minutes) | treat it as idle (the last row), and log `stale-state` once a hold: no turn is running |
-| `status` `busy` or `waiting`, or `state` `working` | hold |
+| `status` `idle` and `state` `working`, nothing in `inFlight` but at most a queued count, the job's `tempo` `idle`, and no job state written for `working_grace` (two minutes) | treat it as idle (the last row), and log `stale-state` once a hold, naming `in-flight=none` or `in-flight=queued`: no turn is running |
+| `status` `busy` or `waiting`, or `state` `working` | hold; for an idle row reading `working`, the hold line names the `in-flight` and `tempo` it read |
 | Any other live state but idle with `state` `done` or `blocked` | hold |
 | Idle with `state` `done` or `blocked` | relay the wake in place (below); if it doesn't land, the fallback |
 
@@ -307,7 +307,7 @@ First match wins:
 |---|---|
 | Not a `background` session (a terminal someone is at) | hold: a stop would end it under them |
 | Its `cwd` is gone | hold: once stopped, it couldn't be resumed |
-| `inFlight` has tasks, queued input or any kind (monitors included), or can't be read | hold |
+| `inFlight` has tasks, a queued count (even one the delivery table settled) or any kind (monitors included), or can't be read | hold |
 | Active within `idle_grace` (ten minutes) | hold |
 | Otherwise | re-read the row and job state (still idle, as above), `claude stop <short id>`, wait until the worker process the row named has exited (up to five seconds), then until a fresh row shows no `pid`, then resume as above. A worker still running after five seconds is recorded, and the stopped path holds the session while that pid exists (for up to ten minutes, so a pid another process takes later can't hold it for good) |
 
@@ -322,6 +322,19 @@ First match wins:
   `tempo` `active`, and writes its job state as it goes. Anything else (a `tempo` other
   than `idle`, or a job state that can't be read) still holds, since a turn can't be
   ruled out. The relay and the fallback's re-read decide this the same way.
+- A queued count can be left over too. Claude Code 2.1.332 leaves `inFlight.queued` at 1
+  once a session has taken a background task's completion notification while idle: its
+  transcript shows the notification enqueued and dequeued, and the turn ran, but the
+  count never drops, through later turns as well (reproduced on throwaway sessions,
+  #429). Until #429 any queued count held the session as busy, with no bound but the
+  hold bound's report, so every wake to it waited (two hours in #397's second live run).
+  A real queued input starts a turn at once (the dequeue came 10 ms after the enqueue),
+  which sets the `tempo` `active` and writes the job state. So a queued count with
+  nothing else in flight, on an idle row reading `working` whose `tempo` is `idle` and
+  whose job state has been quiet for `working_grace`, has nothing waiting behind it, and
+  it is settled as the stale state above is. A relay is all that acts on that, and it
+  stops nothing. The fallback still never stops a session with a queued count, so an
+  input really waiting in a queue is never lost to a stop.
 - **Attached viewers.** The fallback's stop disconnects anyone attached, and attachment
   isn't visible outside Claude Code's daemon. The policy is the idle grace: a live
   session is stopped only after ten minutes without activity, betting that someone
@@ -361,6 +374,10 @@ First match wins:
 - **Bounded holds.** Holds rest on Claude Code's internal job state, which can change
   between versions. A session held past `hold_bound` (30 minutes) gets one `stale` log
   line and one stderr line from `check`, and stays held; `status` marks it `STALE`.
+  The bound reports a hold; it doesn't end one. #429's two-hour hold logged its `stale`
+  line at 30 minutes and then only its `hold` line every five minutes, and nothing
+  else read the log or `status` in the meantime. Its `hold` line now names what the job
+  state read, so a hold like it shows its cause in the log.
 - Held events wait in `state.json` until a wake lands, apart from the timeline cursor,
   so a held event never depends on the feed showing its PR again.
 - After a wake that carried a `merged` or `closed` event, that PR's subscription for
@@ -858,7 +875,7 @@ budget of its own.
 | `retry_window` | `1800` | Seconds an item a failed owner check dropped is checked again |
 | `owner_ttl` | `3600` | Seconds an owner check's yes is cached |
 | `idle_grace` | `600` | Seconds a live session must be quiet before the fallback stops it |
-| `working_grace` | `120` | Seconds an idle session still reading `state` `working`, with nothing in flight, must go without a job state write before it's treated as idle |
+| `working_grace` | `120` | Seconds an idle session still reading `state` `working`, with nothing in flight but at most a queued count, must go without a job state write before it's treated as idle |
 | `relay` | `true` | `false` sends every live, idle session straight to the fallback |
 | `relay_model` | `haiku` | The model the relay runs |
 | `relay_wait` | `30` | Seconds a relay waits for its message to show as a turn |
