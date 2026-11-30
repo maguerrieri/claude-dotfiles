@@ -57,6 +57,10 @@ if [ "${STUB_FAIL_ONCE:-}" = "$key" ] && [ "$n" = 1 ]; then
 	echo 'HTTP 502: Bad Gateway' >&2
 	exit 1
 fi
+if [ "${STUB_FAIL_KEY:-}" = "$key" ]; then # every call to one endpoint fails like an outage
+	echo 'HTTP 502: Bad Gateway' >&2
+	exit 1
+fi
 for f in "$STUB_DIR/$key.$n" "$STUB_DIR/$key"; do
 	if [ -f "$f" ]; then
 		cat "$f"
@@ -286,6 +290,9 @@ record "ci #7 aaaaaaaaaaaa: moved the head is $B, not this one, after 1s|exit 3"
 rm "$stub/compare_${A}...${B}"
 record "ci #7 aaaaaaaaaaaa: moved the head is $B, not this one, after 1s|exit 3" \
 	"ci: a compare GitHub can't answer waits out --settle like any other" "$(run ci 7 --head "$A" --interval 1s --settle 1s)"
+record "ci #7 aaaaaaaaaaaa: unavailable GitHub looks unavailable (a read failed 2 times in a row: HTTP 502: Bad Gateway); try again later|exit 7" \
+	"ci: a compare failing like an outage is an outage (exit 7), not a head that moved" \
+	"$(PR_WAIT_TRANSIENT_ATTEMPTS=2 STUB_FAIL_KEY="compare_${A}...${B}" run ci 7 --head "$A" --interval 1s --settle 1s)"
 
 reset
 fx pulls_7 "$(pr "$A" '' null unknown closed '"2026-11-19T00:00:00Z"')"

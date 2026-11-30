@@ -333,9 +333,19 @@ read_pr() { # sets pr_json and age, and state/detail when the PR or its head end
 	# Not seen yet: right after a push GitHub can show the old head for a
 	# moment, but a head that is already past <sha> won't come back to it.
 	# A compare GitHub can't answer (a sha it doesn't have yet, or at all)
-	# settles nothing, so the wait goes on to --settle, as for any other.
-	rel=$(api "repos/$repo/compare/$sha...$head" 2>/dev/null) &&
+	# settles nothing, so the wait goes on to --settle, as for any other. One
+	# that fails like an outage (transient) is a failed read, so it gets the
+	# outage's retries and exit 7 rather than running out --settle into a
+	# "moved".
+	if rel=$(api "repos/$repo/compare/$sha...$head" 2>/dev/null); then
 		rel=$(printf '%s' "$rel" | jq -r '.status // ""' 2>/dev/null) || rel=
+	elif transient; then
+		cat "$tmp/last-err" >&2
+		return 1
+	else
+		rm -f "$tmp/last-err"
+		rel=
+	fi
 	if [ "$rel" = ahead ]; then
 		state=moved detail="the head is now $head, a later commit"
 	elif [ $((SECONDS - start)) -ge "$settle" ]; then
