@@ -73,9 +73,10 @@
 # Here a read that fails is retried (PR_WAIT_ATTEMPTS tries in all, default
 # 3, PR_WAIT_RETRY_DELAY seconds apart, default 5, doubling), then ends the
 # wait with exit 2. A failure that reads as GitHub being briefly unavailable
-# (HTTP 5xx or 429, a rate limit, a network error) gets PR_WAIT_TRANSIENT_ATTEMPTS
-# tries instead (default 8, the delay capped at a minute: about four minutes),
-# then ends with exit 7, so a longer outage is the caller's to wait out.
+# (HTTP 5xx or 429, a rate limit, a network error, or no answer at all within
+# two minutes) gets PR_WAIT_TRANSIENT_ATTEMPTS tries instead (default 8, the
+# delay capped at a minute: about four minutes, more when reads hang), then
+# ends with exit 7, so a longer outage is the caller's to wait out.
 #
 # Every read is REST (gh api, and scripts/gh-rest-list.sh for lists), never
 # GraphQL, and every comparison is standalone jq with --arg, never
@@ -208,12 +209,18 @@ failed_read() { # failed_read <stderr file>
 }
 
 perl_bin=$(command -v perl 2>/dev/null) || perl_bin=
-bounded() { # bounded <err file> <command...>: run it, cut off at the deadline (and after 2m at most)
-	local err=$1 left rc
+# The longest one read may take (PR_WAIT_READ_LIMIT seconds, for the tests).
+read_limit=${PR_WAIT_READ_LIMIT:-120}
+[[ $read_limit =~ ^[1-9][0-9]*$ ]] || die "PR_WAIT_READ_LIMIT '$read_limit' is not a positive number of seconds"
+bounded() { # bounded <err file> <command...>: run it, cut off at the deadline (and after $read_limit seconds at most)
+	local err=$1 left rc capped=
 	shift
 	left=$((timeout - (SECONDS - start)))
 	[ "$left" -ge 1 ] || left=1
-	[ "$left" -le 120 ] || left=120
+	if [ "$left" -gt "$read_limit" ]; then
+		left=$read_limit
+		capped=1
+	fi
 	if [ -n "$perl_bin" ]; then
 		# The read runs in a process group of its own, killed whole at the
 		# alarm: a child left running (gh under gh-rest-list.sh) would hold
@@ -231,7 +238,16 @@ bounded() { # bounded <err file> <command...>: run it, cut off at the deadline (
 		"$@" 2>"$err"
 	fi
 	rc=$?
-	[ "$rc" -ne 142 ] || echo "pr-wait.sh: a GitHub read was cut off after ${left}s, at the wait's deadline or its two-minute limit" >>"$err"
+	if [ "$rc" -eq 142 ]; then
+		# A read GitHub never answers is an outage like a 5xx (transient()
+		# matches "got no answer"); one the wait's own deadline cut short is
+		# only the deadline.
+		if [ -n "$capped" ]; then
+			echo "pr-wait.sh: a GitHub read got no answer in ${left}s" >>"$err"
+		else
+			echo "pr-wait.sh: a GitHub read was cut off at the wait's deadline" >>"$err"
+		fi
+	fi
 	return "$rc"
 }
 
@@ -260,7 +276,10 @@ fail() { # fail <message>: a reply that parsed but can't be used
 }
 
 transient() { # did the last failed read look like GitHub being briefly unavailable?
-	grep -qiE 'HTTP (5[0-9][0-9]|429)|rate limit|timed? ?out|connection (reset|refused)|unexpected EOF|no such host|TLS handshake|dial tcp|network is unreachable' \
+	# gh's own words for a network it can't reach are "error connecting to
+	# api.github.com" and "check your internet connection"; the Go errors
+	# behind them show only with its debug output on.
+	grep -qiE 'HTTP (5[0-9][0-9]|429)|rate limit|timed? ?out|connection (reset|refused)|error connecting to|check your internet connection|unexpected EOF|no such host|TLS handshake|dial tcp|network is unreachable|got no answer' \
 		"$tmp/last-err" 2>/dev/null
 }
 
@@ -268,16 +287,19 @@ transient() { # did the last failed read look like GitHub being briefly unavaila
 
 start=$SECONDS
 head_seen=
+seen_at=
 pr_json=
 age=0
 state=
 detail=
 
-# Has GitHub had --settle since the push to show the head and register its
-# checks? The push came before this wait began, and at least $age seconds
-# ago (the PR hasn't changed since). $age is GitHub's time against the local
-# clock, so trust it only past 15 more minutes, for a clock that runs fast.
-settled() { [ $((SECONDS - start)) -ge "$settle" ] || [ "$age" -ge $((settle + 900)) ]; }
+# Has GitHub had --settle to register the head's checks? Its clock starts
+# when the PR first showed the head, not when this wait began, so a PR slow
+# to show a push doesn't use up the checks' time. The push was also at least
+# $age seconds ago (the PR hasn't changed since). $age is GitHub's time
+# against the local clock, so trust it only past 15 more minutes, for a
+# clock that runs fast.
+settled() { [ $((SECONDS - ${seen_at:-$SECONDS})) -ge "$settle" ] || [ "$age" -ge $((settle + 900)) ]; }
 
 read_pr() { # sets pr_json and age, and state/detail when the PR or its head ends this read
 	local fields head pr_state rel
@@ -293,13 +315,14 @@ read_pr() { # sets pr_json and age, and state/detail when the PR or its head end
 		fail "GitHub's reply for PR #$pr has no head sha or state"
 		return 1
 	fi
+	[ -n "$sha" ] || sha=$head # before the state check, so every line names a head
 	if [ "$pr_state" != open ]; then
 		state=closed
 		[ "$pr_state" != merged ] || state=merged
 		return 0
 	fi
-	[ -n "$sha" ] || sha=$head
 	if [ "$head" = "$sha" ]; then
+		[ -n "$head_seen" ] || seen_at=$SECONDS
 		head_seen=1
 		return 0
 	fi
@@ -332,23 +355,40 @@ read_pr() { # sets pr_json and age, and state/detail when the PR or its head end
 # workflow GitHub creates, with event "dynamic" and a path under dynamic/,
 # which no workflow file in a repo can produce; a job a PR names the same
 # runs from a workflow file, so it stays in ci like any other check. A suite
-# keeps its workflow run, so each is read once.
+# keeps its workflow run, so each answer is read once. Suites GitHub lists
+# no workflow run for yet go to $tmp/unsure.json and are asked again on the
+# next poll. A token that can't read Actions (a 403 or 404) leaves the run
+# counted as CI, with a warning, rather than ending the wait.
 verified_bot_suites() {
-	local ids id found verdict out='[]'
+	local ids id found verdict out='[]' unsure='[]'
 	ids=$(j -r --argjson bots "$bot_runs" '[.[] | select(.name as $n | any($bots[]; . == $n)) | .suite | numbers] | unique | .[]' "$tmp/runs.json") ||
 		return 1
 	for id in $ids; do
 		[[ $id =~ ^[0-9]+$ ]] || continue
 		if [ ! -f "$tmp/botsuite-$id" ]; then
-			found=$(api "repos/$repo/actions/runs" -X GET -f check_suite_id="$id" -f per_page=10) || return 1
-			verdict=$(printf '%s' "$found" |
-				j -r 'if any(.workflow_runs[]?; .event == "dynamic" and ((.path // "") | startswith("dynamic/"))) then "yes" else "no" end') ||
+			if found=$(api "repos/$repo/actions/runs" -X GET -f check_suite_id="$id" -f per_page=10); then
+				verdict=$(printf '%s' "$found" |
+					j -r 'if any(.workflow_runs[]?; .event == "dynamic" and ((.path // "") | startswith("dynamic/"))) then "yes"
+					      elif (.workflow_runs // []) == [] then "unsure" else "no" end') ||
+					return 1
+			elif ! transient && grep -qE 'HTTP 40[34]' "$tmp/last-err"; then
+				echo "pr-wait.sh: can't read the workflow run behind check suite $id, so its $(j -rn --argjson b "$bot_runs" '$b | join(", ")') run counts as CI" >&2
+				rm -f "$tmp/last-err"
+				verdict=no
+			else
 				return 1
-			printf '%s' "$verdict" >"$tmp/botsuite-$id"
+			fi
+			[ "$verdict" = unsure ] || printf '%s' "$verdict" >"$tmp/botsuite-$id"
+		else
+			verdict=$(cat "$tmp/botsuite-$id")
 		fi
-		[ "$(cat "$tmp/botsuite-$id")" != yes ] || out=$(printf '%s' "$out" | j -c --argjson i "$id" '. + [$i]') || return 1
+		case $verdict in
+		yes) out=$(printf '%s' "$out" | j -c --argjson i "$id" '. + [$i]') || return 1 ;;
+		unsure) unsure=$(printf '%s' "$unsure" | j -c --argjson i "$id" '. + [$i]') || return 1 ;;
+		esac
 	done
 	printf '%s' "$out" >"$tmp/botsuites.json"
+	printf '%s' "$unsure" >"$tmp/unsure.json"
 }
 
 poll_ci() {
@@ -369,17 +409,20 @@ poll_ci() {
 	# conclusion is pending, these conclusions fail, the rest pass.
 	# An unfinished Actions suite with runs is a workflow with jobs still to
 	# start (needs:). One with no runs yet counts only until the push has
-	# settled, since GitHub can leave such a suite queued for good.
+	# settled, since GitHub can leave such a suite queued for good. So does a
+	# bot-named run whose suite GitHub lists no workflow run for yet (unsure),
+	# which then counts as CI.
 	fresh=true
 	! settled || fresh=false
 	summary=$(j -rn --slurpfile R "$tmp/runs.json" --slurpfile S "$tmp/suites.json" --slurpfile T "$tmp/statuses.json" \
-		--slurpfile V "$tmp/botsuites.json" --argjson bots "$bot_runs" --argjson fresh "$fresh" '
+		--slurpfile V "$tmp/botsuites.json" --slurpfile U "$tmp/unsure.json" --argjson bots "$bot_runs" --argjson fresh "$fresh" '
 		def failed: test("^(failure|cancelled|timed_out|action_required|startup_failure)$");
 		def isbot: . as $r | any($bots[]; . == $r.name) and any($V[0][]; . == $r.suite);
+		def unsure: . as $r | $fresh and any($bots[]; . == $r.name) and any($U[0][]; . == $r.suite);
 		$R[0] as $runs | $S[0] as $suites | $T[0] as $st
 		| [$runs[] | select(isbot | not)] as $mine
 		| ([$runs[] | select(isbot) | .suite] - [$mine[] | .suite]) as $botsuites
-		| ([$mine[] | {name, suite, s: (if .status != "completed" or .conclusion == "stale" then "pending"
+		| ([$mine[] | {name, suite, s: (if unsure or .status != "completed" or .conclusion == "stale" then "pending"
 		                       elif ((.conclusion // "") | failed) then .conclusion else "pass" end)}]
 		 + [$st[] | {name: .context, suite: null, s: (if .state == "pending" then "pending"
 		                       elif ((.state // "") | test("^(failure|error)$")) then .state else "pass" end)}]) as $c
@@ -541,7 +584,10 @@ poll() { # one read of everything the subcommand needs
 	"poll_$sub"
 }
 
-emit() { printf '%s #%s %s: %s%s\n' "$sub" "$pr" "${sha:0:12}" "$state" "${detail:+ $detail}"; }
+emit() { # a read that fails before the head is known prints "-" in its place
+	local shown=${sha:0:12}
+	printf '%s #%s %s: %s%s\n' "$sub" "$pr" "${shown:--}" "$state" "${detail:+ $detail}"
+}
 
 remaining() { echo $((timeout - (SECONDS - start))); }
 
@@ -583,6 +629,9 @@ while :; do
 		fi
 		if [ "$(remaining)" -le "$delay" ]; then
 			[ -z "$outage" ] || unavailable "a read still failing at the $(fmt "$timeout") deadline: $err"
+			# A read the deadline itself cut short says nothing new: report
+			# the last state seen instead.
+			case $err in *"cut off at the wait's deadline"*) [ -z "$last" ] || timed_out "${last#*: }" ;; esac
 			timed_out "a read failing: $err"
 		fi
 		echo "pr-wait.sh: read failed (try $attempt of $budget); retrying in ${delay}s" >&2

@@ -24,7 +24,8 @@ trap 'rm -rf "$tmp"' EXIT
 cat >"$tmp/gh" <<'STUB_EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$STUB_DIR/calls"
-[ -z "${STUB_SLEEP:-}" ] || sleep "$STUB_SLEEP" # a read that stalls
+# A read that stalls: every call, or from call STUB_SLEEP_FROM on.
+if [ -n "${STUB_SLEEP:-}" ] && [ "$(wc -l <"$STUB_DIR/calls")" -ge "${STUB_SLEEP_FROM:-0}" ]; then sleep "$STUB_SLEEP"; fi
 if [ -n "${STUB_FAIL:-}" ]; then
 	echo "$STUB_FAIL" >&2
 	exit 1
@@ -225,6 +226,21 @@ fx actions_runs.s1 'not json'
 got=$(run ci 7 --head "$A" --interval 0)
 case $got in *": error a read failed 3 times in a row: pr-wait.sh: unexpected reply from GitHub"*"|exit 2") got=ok ;; esac
 record ok "ci: a suite whose workflow can't be read is an error, never left out" "$got"
+fx "commits_${A}_check-runs" "$(runs hooks:completed:success:1 copilot-pull-request-reviewer:completed:failure:9)"
+fx "commits_${A}_check-suites" "$(suites github-actions:1:completed github-actions:9:completed)"
+fx actions_runs.s1 '{"total_count":1,"workflow_runs":[{"event":"pull_request","path":".github/workflows/ci.yml"}]}'
+fx actions_runs.s9.1 '{"total_count":0,"workflow_runs":[]}'
+record "ci #7 aaaaaaaaaaaa: green 1 passed|exit 0" "ci: a suite GitHub lists no workflow run for yet is asked again" \
+	"$(run ci 7 --head "$A" --interval 0)"
+record "ci #7 aaaaaaaaaaaa: pending 1 of 2 running: copilot-pull-request-reviewer" "ci: and its run counts as pending meanwhile" "$(head -n 1 "$tmp/out")"
+record 2 "ci: two suite reads" "$(calls 'check_suite_id=9')"
+fx actions_runs.s9 '{"total_count":0,"workflow_runs":[]}'
+record "ci #7 aaaaaaaaaaaa: failed copilot-pull-request-reviewer (failure)|exit 1" \
+	"ci: one that never lists a workflow run counts as CI once the push has settled" "$(run ci 7 --head "$A" --interval 1s --settle 1s)"
+rm "$stub/actions_runs.s9" "$stub/actions_runs.s9.1"
+record "ci #7 aaaaaaaaaaaa: failed copilot-pull-request-reviewer (failure)|exit 1" \
+	"ci: a token that can't read Actions (a 404) counts the run as CI" "$(run ci 7 --head "$A" --interval 0)"
+record 1 "ci: and says so on stderr" "$(grep -c "can't read the workflow run behind check suite 9" "$tmp/err")"
 
 # The head: GitHub can show the old one for a moment after a push, and a
 # head that moves after it was seen ends the wait.
@@ -237,6 +253,19 @@ fx "commits_${A}_status" "$(statuses)"
 record "ci #7 aaaaaaaaaaaa: green 1 passed|exit 0" 'ci: the PR catches up to the pushed head' "$(run ci 7 --head "$A" --interval 0)"
 record "ci #7 aaaaaaaaaaaa: syncing the PR still shows $B" 'ci: while it shows the old head, it says so' "$(head -n 1 "$tmp/out")"
 record 0 'ci: and reads no checks of the old head' "$(calls "commits_$B")"
+
+# --settle runs from when the PR first shows the head, so a PR slow to show
+# a push leaves its checks the whole window.
+reset
+fx pulls_7.1 "$(pr "$B")"
+fx pulls_7.2 "$(pr "$B")"
+fx pulls_7 "$(pr "$A")"
+fx "compare_${A}...${B}" '{"status":"behind"}'
+fx "commits_${A}_check-runs" "$(runs)"
+fx "commits_${A}_status" "$(statuses)"
+record "ci #7 aaaaaaaaaaaa: none no check registered within 3s of the push|exit 5" 'ci: --settle counts from when the head shows' \
+	"$(run ci 7 --head "$A" --interval 1s --settle 3s)"
+record 1 'ci: so the checks get the whole window to register' "$(grep -c 'registering no checks reported yet' "$tmp/out")"
 
 reset
 fx pulls_7.1 "$(pr "$A")"
@@ -263,6 +292,7 @@ fx pulls_7 "$(pr "$A" '' null unknown closed '"2026-11-19T00:00:00Z"')"
 record "ci #7 aaaaaaaaaaaa: merged|exit 6" 'ci: a PR merged meanwhile' "$(run ci 7 --head "$A" --interval 0)"
 fx pulls_7 "$(pr "$A" '' null unknown closed)"
 record "ci #7 aaaaaaaaaaaa: closed|exit 6" 'ci: or closed' "$(run ci 7 --head "$A" --interval 0)"
+record "mergeable #7 aaaaaaaaaaaa: closed|exit 6" 'mergeable: names the head of a PR already closed' "$(run mergeable 7 --interval 0)"
 
 # Timeout: still pending when time runs out.
 reset
@@ -283,10 +313,17 @@ fx pulls_7 "$(pr "$A" '' true clean)"
 before=$SECONDS
 got=$(STUB_SLEEP=5 run mergeable 7 --interval 0 --timeout 1s)
 case $got in
-"mergeable #7 "*": timeout after 1s; last: a read failing: pr-wait.sh: a GitHub read was cut off after 1s"*"|exit 4") got=ok ;;
+"mergeable #7 -: timeout after 1s; last: a read failing: pr-wait.sh: a GitHub read was cut off at the wait's deadline|exit 4") got=ok ;;
 esac
 record ok 'ci: a stalled read ends the wait at its deadline' "$got"
 record yes 'ci: not when the read would have finished' "$([ $((SECONDS - before)) -le 3 ] && echo yes || echo no)"
+record "mergeable #7 -: unavailable GitHub looks unavailable (a read failed 2 times in a row: pr-wait.sh: a GitHub read got no answer in 1s); try again later|exit 7" \
+	'errors: a read never answered is an outage (exit 7)' \
+	"$(PR_WAIT_READ_LIMIT=1 PR_WAIT_TRANSIENT_ATTEMPTS=2 STUB_SLEEP=5 run mergeable 7 --interval 0 --timeout 30s)"
+fx pulls_7 "$(pr "$A")"
+record "mergeable #7 aaaaaaaaaaaa: timeout after 2s; last: computing UNKNOWN UNKNOWN|exit 4" \
+	"errors: a read the deadline cuts short leaves the last state seen" \
+	"$(STUB_SLEEP=5 STUB_SLEEP_FROM=2 run mergeable 7 --interval 0 --timeout 2s)"
 
 # Check runs too big for one command-line argument (Linux caps one at
 # 128 KB): 600 runs with long names, over six pages.
@@ -331,7 +368,7 @@ record 8 'errors: eight tries' "$(calls)"
 record 1 'errors: and says so' "$(grep -c 'read failed (try 1 of 8)' "$tmp/err")"
 record 1 'errors: the outage line goes to stderr too' "$(grep -c 'unavailable GitHub looks unavailable' "$tmp/err")"
 for msg in 'HTTP 429: Too Many Requests' 'You have exceeded a secondary rate limit (HTTP 403)' \
-	'Post "https://api.github.com/graphql": dial tcp: lookup api.github.com: no such host' 'read: connection reset by peer'; do
+	$'error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com' 'read: connection reset by peer'; do
 	got=$(PR_WAIT_TRANSIENT_ATTEMPTS=3 PR_WAIT_ATTEMPTS=1 STUB_FAIL="$msg" run ci 7 --head "$A" --interval 0)
 	record "3 tries, exit 7" "errors: transient: $msg" "$(calls) tries, ${got##*|}"
 done
