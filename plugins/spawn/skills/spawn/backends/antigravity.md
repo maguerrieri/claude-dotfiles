@@ -10,9 +10,24 @@ time per conversation, and wakes the session that launched it when each turn
 ends. Epic #374 settled that shape: no Antigravity daemon, and the notifier
 delivers every wake.
 
-Resolve the launch directory as `backends/local.md` says, then follow this file
-in place of its *Find and resume*, *Launch*, *Session links* and *Report* for
-these units. Never run `agy` yourself for one, never pass it
+Use the durable launch directory `backends/local.md` describes (the main
+checkout, the first entry of `git worktree list`), then follow this file in
+place of its *Find and resume*, *Launch*, *Session links* and *Report* for
+these units. Resolve it in a Bash call of its own, with a plain pipeline:
+
+```bash
+git worktree list --porcelain | head -n 1 | sed 's/^worktree //'
+```
+
+and write the path it prints, literally, where the lookup and the launch below
+say `<launch dir>`. Shell state doesn't carry from one Bash call to the next,
+and a spawner that is worktree-isolated (a background session inside its own
+worktree, as a coordinator or an implementer running a spawn usually is) can't
+run `git` inside a compound command: Claude Code's isolation guard refuses
+`backends/local.md`'s one-liner, `launch_dir=$(git worktree list …); …`, as
+naming git in a form it can't verify, while it passes this pipeline (both
+tested). Outside a git checkout the pipeline prints nothing: pick a durable
+directory as `backends/local.md` says. Never run `agy` yourself for one, never pass it
 `--dangerously-skip-permissions`, and never read Antigravity's credential
 files. Everything goes through the runner, and the one value read from
 Antigravity's own state is the instance id in *Where the owner can look*,
@@ -82,6 +97,7 @@ runner records the launch dir's physical path (`cd -P`), so resolve yours the
 same way before comparing, or a path through a symlink matches nothing:
 
 ```bash
+launch_dir='<launch dir>'
 records=$(mktemp)
 if [ -z "${launch_dir:-}" ]; then echo "lookup failed: no launch dir"
 elif ! dir=$(cd -P -- "$launch_dir" >/dev/null && pwd -P); then echo "lookup failed: the launch dir doesn't resolve"
@@ -114,9 +130,9 @@ taking the lock. No listing can see into that moment, so two sessions that
 launch the same unit at the same instant each start a conversation: fan a unit
 out from one session at a time.
 
-Resolve `launch_dir` in the same Bash call as the lookup, as
-`backends/local.md` says: an empty one prints `lookup failed:`, since under
-zsh `cd ""` would otherwise land in the current directory. The `cd` prints
+`<launch dir>` is the path the launch-dir pipeline printed (above), written in
+literally. An empty one prints `lookup failed:`, since under zsh `cd ""` would
+otherwise land in the current directory. The `cd` prints
 nothing even where a `chpwd` hook or `CDPATH` would, so `dir` holds the path
 alone. Each name prefix is one double-quoted argument after `--args` (add one
 per spelling, as the local backend's alternate prefix); a name follows the
@@ -203,16 +219,18 @@ shell argument. The runner keeps it off every command line from there on,
 `agy`'s included (it hands `agy` the prompt on stdin), so no `ps` shows it:
 
 ```bash
-if [ -z "${launch_dir:-}" ]; then echo "launch failed: no launch dir"; else
-"$HOME/.local/bin/pr-notifier" antigravity launch --dir "$launch_dir" --name "<context> <desc>" <<'PROMPT'
+"$HOME/.local/bin/pr-notifier" antigravity launch --dir "<launch dir>" --name "<context> <desc>" <<'PROMPT'
 …prompt text, verbatim…
 PROMPT
-fi
 ```
 
-Resolve `launch_dir` in the same Bash call, as for the lookup: shell state
-doesn't carry from one call to the next, and an empty one would reach the
-runner, which then prints its usage and exits 2.
+`<launch dir>` is the launch-dir pipeline's path, written in literally. Keep
+the launch this one plain command, with nothing before or around it: a
+worktree-isolated spawner's guard refused the heredoc once it sat inside a
+compound command (an `if … fi`, a `launch_dir=$(git …)` before it) and its text
+named GitHub, as a spawn cap's does, while it passed the same heredoc alone
+(tested, and hit in #397's live run). An empty `--dir` makes the runner print
+its usage and exit 2: launch nothing, and resolve the path again.
 
 A prompt line that is exactly `PROMPT` would end the heredoc early, so for such
 a prompt use another delimiter, the same word in both places. Under zsh, don't
