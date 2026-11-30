@@ -109,12 +109,14 @@ cross-session message from a relay named `pr-notifier`, which the skill's read-o
 ticket-workflow calls the notifier only at its stable path and codes against its
 wake template; a change to either belongs to the `pr-notifier` plugin.
 
-Every START hand-back, a Projects thread's included, also requests the owner's
-review on its PR through
+Every ready START hand-back, a Projects thread's included, also requests the
+owner's review on its PR through
 `plugins/ticket-workflow/scripts/owner-review.sh` (its tests:
 `bash plugins/ticket-workflow/tests/test-owner-review.sh`), so the owner's
-GitHub review queue lists the PRs waiting on them, and a handed-back session
-clears that request before it pushes again. In Projects mode the merge still
+GitHub review queue lists the PRs waiting on them. A handed-back session
+clears that request before it pushes again, and a hand-back that reports a
+blocker the session must clear itself (CI it can't fix, a restack it can't
+finish) clears it in place of the request. In Projects mode the merge still
 waits for the owner's word in the thread. The owner is the login
 `owner-check.sh` accepts: the repo's owner, an organization's one admin, or
 whoever an `Owner review:` line names.

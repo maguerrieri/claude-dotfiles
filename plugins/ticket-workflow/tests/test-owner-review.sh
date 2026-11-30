@@ -336,6 +336,13 @@ run STUB_PENDING=alice:User -- clear --owner alice $pr_url
 record "0 DELETE $writes_to reviewers[]=alice" "--owner names the login to clear, before the PR too" "$rc $writes"
 run STUB_PENDING=maguerrieri:User -- clear $pr_url --owner alice
 record "0 " "clear --owner leaves another login's request alone" "$rc $writes"
+# GitHub's usual spelling, Owner review: @alice, names the same login.
+run -- request $pr_url --owner @alice
+record "0 POST $writes_to reviewers[]=alice" "--owner drops one leading @ to request" "$rc $writes"
+run STUB_PENDING=alice:User -- clear $pr_url --owner @alice
+record "0 DELETE $writes_to reviewers[]=alice" "--owner drops one leading @ to clear" "$rc $writes"
+run -- request $pr_url --owner @none
+record "0 0" "--owner @none turns it off too" "$rc $(lines "$calls")"
 
 run -- request $pr_url --owner mate
 record "1 " "--owner below admin: exit 1, no request" "$rc $writes"
@@ -434,7 +441,8 @@ for bad in https://github.com/o/r/issues/7 https://github.com/o/r/pull/7/files h
 	record "2 0" "rejects '$bad'" "$rc $(lines "$calls")"
 done
 for args in "" "request" "ask o/r#1" "request o/r#1 o/r#2" "request o/r#1 --owner" "request o/r#1 --owner 'a b'" \
-	"request o/r#1 --owner x[bot]" "request o/r#1 --owner a --owner b" "clear o/r#1 --all"; do
+	"request o/r#1 --owner x[bot]" "request o/r#1 --owner a --owner b" "clear o/r#1 --all" \
+	"request o/r#1 --owner @@a" "request o/r#1 --owner @"; do
 	eval "set -- $args"
 	run -- "$@"
 	record "2 0" "usage: '$args'" "$rc $(lines "$calls")"
@@ -478,5 +486,9 @@ record 1 "Step 9 names the subscribe as the no-op on cloud" "$(doc_has "$skill/S
 record 0 "Step 9 has no unnamed no-op that reads as covering the request" "$(doc_has "$skill/SKILL.md" "It's a no-op on cloud")"
 record 1 "a blocker the session must clear itself clears the request" "$(doc_has "$skill/SKILL.md" 'A hand-back that reports a blocker this session must clear itself')"
 record 1 "a block that waits on the owner leaves the request" "$(doc_has "$skill/SKILL.md" 'leaves the request as it stands, since the PR waits on them')"
+record 1 "Step 0 says the Owner review login may carry GitHub's @" "$(doc_has "$skill/SKILL.md" 'written bare or with GitHub'"'"'s leading `@`')"
+# AGENTS.md's summary matches Step 9: a ready hand-back requests, a blocked one clears.
+record 1 "AGENTS.md: every ready START hand-back requests" "$(doc_has "$plugin/../../AGENTS.md" 'Every ready START hand-back')"
+record 1 "AGENTS.md: a blocked hand-back clears instead" "$(doc_has "$plugin/../../AGENTS.md" 'clears it in place of the request')"
 
 finish
