@@ -16,8 +16,8 @@
 #   resumable, one without is unstarted; only records launched from the launch
 #   dir's physical path match (so a launch dir reached through a symlink still
 #   does), a prefix ending at its delimiter doesn't match a longer ID, and
-#   matches sort oldest first; a record with no turn is starting only for the
-#   runner's 60-second start wait; a prefix with an apostrophe stays whole;
+#   matches sort oldest first; a record with no turn and no lock is unstarted
+#   however new it is; a prefix with an apostrophe stays whole;
 #   an empty or unset launch dir, a launch dir that doesn't resolve, a listing
 #   that fails (naming any record the runner couldn't read), and one that
 #   isn't a JSON array (not JSON, empty, an object) each print a `lookup
@@ -203,13 +203,13 @@ printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp/empty"
 printf '#!/usr/bin/env bash\necho "{}"\n' >"$tmp/object"
 printf '#!/usr/bin/env bash\nexit 1\n' >"$tmp/fails-silently"
 chmod +x "$tmp/not-json" "$tmp/empty" "$tmp/object" "$tmp/fails-silently"
-expected='[{"handle":"agy-00000008","class":"unstarted"},{"handle":"agy-00000003","class":"unstarted"},{"handle":"agy-00000001","class":"running"},{"handle":"agy-00000002","class":"resumable"},{"handle":"agy-0000000d","class":"unstarted"},{"handle":"agy-00000007","class":"starting"}]'
+expected='[{"handle":"agy-00000008","class":"unstarted"},{"handle":"agy-00000003","class":"unstarted"},{"handle":"agy-00000001","class":"running"},{"handle":"agy-00000002","class":"resumable"},{"handle":"agy-0000000d","class":"unstarted"},{"handle":"agy-00000007","class":"unstarted"}]'
 real_cli
 for sh in $shells; do
 	for d in "$tmp/launch/real" "$tmp/launch/link"; do
 		got=$(in_env "$sh" "launch_dir='$d'
 $lookup" | jq -c '[.[] | {handle, class}]')
-		record "$expected" "$sh: lookup from $(basename "$d"): running, resumable, starting and unstarted, oldest first" "$got"
+		record "$expected" "$sh: lookup from $(basename "$d"): running, resumable and unstarted (a new record with no turn and no lock included), oldest first" "$got"
 	done
 	# A cd that prints (CDPATH, and under zsh a chpwd hook) leaves dir the path alone.
 	hook=
@@ -311,6 +311,11 @@ $launch")
 		"$sh: launch: its handle and arguments" "$got|$(tr -d '\n' <"$STUB_DIR/pn-args")"
 	record same "$sh: launch: the prompt arrives on stdin byte for byte" \
 		"$(cmp -s "$tmp/prompt" "$STUB_DIR/pn-stdin" && echo same || echo differs)"
+	rm -f "$STUB_DIR/pn-args"
+	got=$(in_env "$sh" "launch_dir=
+$launch")
+	record "launch failed: no launch dir|no call" "$sh: launch: an empty launch dir never reaches the runner" \
+		"$got|$([ -f "$STUB_DIR/pn-args" ] && echo called || echo no call)"
 done
 
 # The adopt line against the real runner: the calling session becomes the
