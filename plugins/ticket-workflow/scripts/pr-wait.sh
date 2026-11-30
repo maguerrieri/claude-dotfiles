@@ -466,6 +466,9 @@ required_checks() { # required_checks <base branch>
 			  then .required_status_checks | (.checks // ((.contexts // []) | map({context: .})))
 			       | map({context, app: (.app_id | if type == "number" and . > 0 then . else null end)})
 			  else [] end') || return 1
+	elif grep -q 'Branch not found' "$tmp/last-err" 2>/dev/null && unreadable; then
+		echo "pr-wait.sh: GitHub has no branch $base, so ci reads no branch protection for it" >&2
+		branch='[]'
 	elif unreadable; then
 		echo "pr-wait.sh: can't read the branch protection of $base, so ci doesn't wait for the checks it requires" >&2
 		branch='[]'
