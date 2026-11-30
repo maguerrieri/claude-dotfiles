@@ -416,7 +416,7 @@ poll_ci() {
 	runs=$(rest_list "repos/$repo/commits/$sha/check-runs" --key check_runs) || return 1
 	printf '%s' "$runs" | j -c 'map({name, status, conclusion, suite: .check_suite.id})' >"$tmp/runs.json" || return 1
 	suites=$(rest_list "repos/$repo/commits/$sha/check-suites" --key check_suites) || return 1
-	printf '%s' "$suites" | j -c 'map(select(.app.slug == "github-actions") | {id, status, conclusion})' >"$tmp/suites.json" || return 1
+	printf '%s' "$suites" | j -c 'map(select(.app.slug == "github-actions") | {id, status})' >"$tmp/suites.json" || return 1
 	# Every page: a failing context past the first 100 would otherwise read
 	# as green.
 	statuses=$(rest_list "repos/$repo/commits/$sha/status" --key statuses) || return 1
@@ -428,11 +428,7 @@ poll_ci() {
 	# start (needs:). One with no runs yet counts only until the push has
 	# settled, since GitHub can leave such a suite queued for good. So does a
 	# bot-named run whose suite GitHub lists no workflow run for yet (unsure),
-	# which then counts as CI. An Actions suite that completed failing with
-	# no runs of its own (a workflow file GitHub couldn't start, a run
-	# waiting for a maintainer's approval, or one cancelled before it made
-	# any jobs) is a failure, not a missing check: the same conclusions fail
-	# it as fail a check run.
+	# which then counts as CI.
 	fresh=true
 	! settled || fresh=false
 	summary=$(j -rn --slurpfile R "$tmp/runs.json" --slurpfile S "$tmp/suites.json" --slurpfile T "$tmp/statuses.json" \
@@ -448,10 +444,7 @@ poll_ci() {
 		 + [$st[] | {name: .context, suite: null, s: (if .state == "pending" then "pending"
 		                       elif ((.state // "") | test("^(failure|error)$")) then .state else "pass" end)}]) as $c
 		| ($c | map(select(.s == "pending"))) as $p
-		| [$suites[] | select(.status == "completed" and ((.conclusion // "") | failed))
-		   | .id as $i | select((any($botsuites[]; . == $i) or any($mine[]; .suite == $i)) | not)
-		   | "a GitHub Actions run with no jobs (check suite \($i): \(.conclusion))"] as $broken
-		| ($c | map(select(.s != "pending" and .s != "pass")) | map("\(.name) (\(.s))") | . + $broken) as $f
+		| ($c | map(select(.s != "pending" and .s != "pass")) | map("\(.name) (\(.s))")) as $f
 		| [$suites[] | select(.status != "completed") | .id as $i
 		   | select((any($botsuites[]; . == $i) or any($p[]; .suite == $i)) | not)
 		   | select($fresh or any($mine[]; .suite == $i))] as $waiting

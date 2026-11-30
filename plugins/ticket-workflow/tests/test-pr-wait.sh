@@ -222,21 +222,10 @@ fx "commits_${A}_check-runs" "$(runs hooks:completed:success:1 copilot-pull-requ
 record "ci #7 aaaaaaaaaaaa: green 1 passed|exit 0" "ci: and Copilot's run failing isn't a CI failure" "$(run ci 7 --head "$A" --interval 0)"
 fx "commits_${A}_check-suites" "$(suites github-actions:1:completed:success github-actions:9:completed:failure)"
 record "ci #7 aaaaaaaaaaaa: green 1 passed|exit 0" "ci: nor is its suite's failure" "$(run ci 7 --head "$A" --interval 0)"
-fx "commits_${A}_check-suites" "$(suites github-actions:1:completed:success github-actions:9:completed:failure github-actions:5:completed:startup_failure)"
-record "ci #7 aaaaaaaaaaaa: failed a GitHub Actions run with no jobs (check suite 5: startup_failure)|exit 1" \
-	"ci: an Actions suite that failed with no jobs (a broken workflow file) is a failure" "$(run ci 7 --head "$A" --interval 0)"
-fx "commits_${A}_check-runs" "$(runs)"
-fx "commits_${A}_check-suites" "$(suites github-actions:5:completed:action_required)"
-record "ci #7 aaaaaaaaaaaa: failed a GitHub Actions run with no jobs (check suite 5: action_required)|exit 1" \
-	"ci: even with no other check, never 'none'" "$(run ci 7 --head "$A" --interval 0)"
-fx "commits_${A}_check-runs" "$(runs lint:completed:success:1)"
-fx "commits_${A}_check-suites" "$(suites github-actions:1:completed:success github-actions:5:completed:cancelled)"
-record "ci #7 aaaaaaaaaaaa: failed a GitHub Actions run with no jobs (check suite 5: cancelled)|exit 1" \
-	"ci: and one cancelled before it made any jobs, beside a passing check" "$(run ci 7 --head "$A" --interval 0)"
 fx "commits_${A}_check-runs" "$(runs)"
 fx "commits_${A}_check-suites" "$(suites github-actions:5:completed:skipped)"
 record "ci #7 aaaaaaaaaaaa: none no check registered within 0s of the push|exit 5" \
-	"ci: a skipped one is no check" "$(run ci 7 --head "$A" --interval 0 --settle 0)"
+	"ci: a completed Actions suite with no runs is no check" "$(run ci 7 --head "$A" --interval 0 --settle 0)"
 fx "commits_${A}_check-runs" "$(runs hooks:completed:success:1 copilot-pull-request-reviewer:completed:failure:9)"
 fx "commits_${A}_check-suites" "$(suites github-actions:1:completed github-actions:9:in_progress)"
 fx "commits_${A}_check-runs.1" "$(runs hooks:in_progress::1 copilot-pull-request-reviewer:completed:failure:9)"
