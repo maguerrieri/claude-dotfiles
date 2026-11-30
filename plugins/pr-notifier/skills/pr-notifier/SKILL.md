@@ -132,8 +132,9 @@ PR https://github.com/<owner>/<repo>/pull/<n> <open|merged|closed>[ head=<sha>][
   so the quote and the editor it was checked against can't come from different moments.
   `text=full` says the quote is the whole text, `truncated` that it was cut (at
   `owner_text_cap` characters, 500 by default, or 30 lines) or that lines the owner
-  quoted from someone else were left out (below), `omitted` that the wake had
-  already quoted `owner_text_budget` characters (4,000), and `empty` that there is no
+  quoted from someone else were left out (below), `omitted` that it didn't
+  fit in what was left of the wake's `owner_text_budget` characters (4,000; a later,
+  shorter item can still be quoted), and `empty` that there is no
   text. `text=unverified`, with no quote, marks an owner's item whose text the notifier
   couldn't vouch for: GraphQL didn't return it, or someone else, or an editor GraphQL
   can't name, last edited it. Nothing else is ever quoted: not a bot's text, not a

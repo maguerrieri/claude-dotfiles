@@ -94,6 +94,9 @@ number_setting() { # number_setting <key> <default>: a whole decimal number (sec
 	# Decimal, however many leading zeros: shell arithmetic reads 0500 as
 	# octal, and 08 as an error.
 	v=${v#"${v%%[!0]*}"}
+	# At most nine digits: a digit string past int64 is an error to [ and
+	# wraps in $(( )), for a timer as much as for a text limit.
+	[ "${#v}" -le 9 ] || v=999999999
 	printf '%s' "${v:-0}"
 }
 
@@ -1004,8 +1007,20 @@ back_off() { # back_off <session id> <failures field> <next-try field>: counts a
 }
 
 wake() { # wake <session id> <config dir> <how>: resumes it with the wake prompt, under its own PATH
-	local sid=$1 cfg=$2 out rc copy stopped=no copy_re='started a copy as ([0-9a-f]{8})'
-	out=$(claude_env "$cfg" "$(resume_path "$sid")" --bg --resume "$sid" "$(wake_prompt "$sid")" </dev/null 2>&1)
+	local sid=$1 cfg=$2 out rc copy stopped=no copy_re='started a copy as ([0-9a-f]{8})' text
+	# A prompt lib/wake.jq didn't render (a missing file, a jq error) wakes
+	# no one: resuming with it would land an empty turn and drop the events.
+	text=$(wake_prompt "$sid")
+	case $text in
+	"pr-notifier wake v1:"*) ;;
+	*)
+		back_off "$sid" wake_failures next_wake_at
+		hold "$sid" "wake-failed"
+		log "wake-failed session=$(short "$sid") rc=0 detail=\"no wake prompt rendered\""
+		return 1
+		;;
+	esac
+	out=$(claude_env "$cfg" "$(resume_path "$sid")" --bg --resume "$sid" "$text" </dev/null 2>&1)
 	rc=$?
 	if [ "$rc" -ne 0 ]; then
 		# A refused resume keeps its events for the next wake, and retries
@@ -1166,6 +1181,13 @@ relay() { # relay <session id> <config dir> <pid>: 0 once the wake is a turn in 
 		return 1
 	}
 	text=$(wake_prompt "$sid")
+	case $text in
+	"pr-notifier wake v1:"*) ;;
+	*)
+		relay_failed "$sid" unknown "no wake prompt rendered"
+		return 1
+		;;
+	esac
 	relay_prompt "$to" "$text" >"$run_tmp/relay.in"
 	# The prompt goes on stdin: --tools takes every argument after it. A relay
 	# takes seconds, so it gets a minute, not the two other calls get.
