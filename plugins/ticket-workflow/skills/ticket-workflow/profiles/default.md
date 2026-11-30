@@ -848,12 +848,10 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     project memory or the repo's instructions (SKILL.md Step 0), with `<reviewer>` one of `codex`
     (Codex's non-interactive review command) and `agy` (a headless Antigravity run), and a model
     to pass the reviewer where its own default won't do; Antigravity's text output doesn't name
-    the model it ran, so give `agy` one if its records should name it. Read the line from project
-    memory, else from the committed instructions on the repo's default branch, at a commit pinned
-    from the remote, as SKILL.md Step 0 reads `Merge:` (`oid=$(git ls-remote origin
-    refs/heads/<default branch> | cut -f1)`, `git fetch origin "$oid"`, `git show
-    "${oid}:AGENTS.md"`, with the same `CLAUDE.md` fallbacks), never from a PR's own branch, so
-    no open PR changes how it is reviewed. A line
+    the model it ran, so give `agy` one if its records should name it. The line is policy that no
+    open PR may change, so read it exactly as SKILL.md Step 0 reads `Merge:`: from project memory,
+    else from the committed instructions of the branch the work lands on, at a commit pinned from
+    the remote, never from a PR's own branch or worktree. A line
     that names no reviewer the script knows is no line. Every reviewer it names reviews every
     head that needs one. Without `+ cloud` the local reviewers take the cloud bot's place:
     request no Copilot or other bot review. A review a cloud bot posts anyway is answered as the
@@ -864,7 +862,9 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     for its head but covers nothing. The first review of a PR reviews the whole diff
     (`--base origin/<base_branch>`). After that, each head is scoped to what it adds since the
     last head *that reviewer's* coverage reaches (`--base <that head>`), so a reviewer that
-    missed a head still sees its changes. When that head isn't an ancestor of the new one (a
+    missed a head still sees its changes. That head is read from a record's text, so it passes
+    `scripts/commit-id.sh` before it goes into the call (START Step 2's *Commit ids*), as
+    `<base_branch>` passed `branch-name.sh` when Step 2 took it. When that head isn't an ancestor of the new one (a
     restack since), review the whole diff. Coverage breaks when the PR's diff gains commits that
     aren't its own, as when a stacked PR moves onto a branch without its parent: after any change
     of base, every commit `git log origin/<base_branch>..<head>` lists must be one of the PR's
@@ -884,10 +884,15 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     reach it reviews the whole diff.
   - **The call**, one per reviewer, each with `run_in_background` (a review takes minutes):
     ```bash
-    bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/local-review.sh" <reviewer> --base <rev> --head <head sha> [--file <path>]... [--context <path>]... [--focus "<what to look at hardest>"] [--model <model>]
+    bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/local-review.sh" <reviewer> --base <rev> --head <head sha> [--file <path>]... [--context <path>]... [--model <model>] --focus - <<'FOCUS_EOF_<suffix>'
+    <what to look at hardest>
+    FOCUS_EOF_<suffix>
     ```
     `--context` adds files the reviewer should read but not review, such as the docs a script
-    implements. The script's header has every option. Its last line is the answer:
+    implements. The focus goes on stdin, never in quotes on the command line, since it often
+    quotes a finding or the code; with none, drop `--focus -` and the heredoc. Its delimiter
+    follows START Step 2's rule for a heredoc (column one, a `<suffix>` you pick). The script's
+    header has every option. Its last line is the answer:
     - `done` (exit 0): the reviewer's answer is at the `output:` path.
     - `failed` (1) or `timed out` (4): run it once more. After a second failure, post
       `Local review: unavailable on <head sha> — <reviewer> <failed | timed out> twice; handing
@@ -909,19 +914,28 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     (a refusal, a content filter's block, one that says it couldn't read the files) is a failed
     call. Verify every finding against the code, with a stub repro where one is cheap, and form
     your own view before you record or fix anything. Some will be wrong.
-  - **Record it: one disposition comment per review, posted before any push.** Post it from the
-    tree's login with `gh pr comment <pr> --body-file -`, as the body-entry bullet above posts
-    one, as soon as the findings are verified. It is the review's only durable record (the
-    reviewer posts nothing, and no comment from another login reads as one), so it must exist
-    before a push the round count has to see. Its first line is the script's `record:` line with
-    `<n>` filled in, the number of findings the reviewer reported, wrong ones included:
+  - **Record it: one comment per review, posted before any push.** Post it from the tree's login
+    with `gh pr comment <pr> --body-file -`, as the body-entry bullet above posts one, as soon as
+    the findings are verified. It is the review's only durable record (the reviewer posts
+    nothing, and no comment from another login reads as one), so it must exist before a push the
+    round count has to see. Its first line is the script's `record:` line with `<n>` filled in,
+    the number of findings the reviewer reported, wrong ones included:
     `Local review: <reviewer> (<model>) on <head sha> range <from sha>..<head sha>[ files <path>, …]: <n> findings`
     (`files …` alone, with no range, for a files-only review). Then one line per finding, in the
-    disposition-line shape above: `<path>:<line> (<severity>: <title>) — fixing — <the fix>`,
-    `not changing — <why>` for a finding you found wrong or won't fix, or at the cap
-    `agree, held at the round cap — <the fix>`. Write the lines in your own words, and never
-    spell a review bot's trigger phrase in them. A review with no findings is the first line
-    alone. The fixes then go out in one push, and the next head's review covers them.
+    disposition-line shape above with verbs of its own: `<path>:<line> (<severity>: <title>) —
+    fixing — <the fix>`, `— not changing — <why>` for a finding you found wrong or won't fix, or,
+    where *At the cap* or a spawner's stop has you answer by disposition, `— held — <the fix>`.
+    Write the lines in your own words, and never spell a review bot's trigger phrase in them. A
+    review with no findings is the first line alone. The fixes then go out in one push, and the
+    next head's review covers them.
+  - **A record is not a disposition comment.** It never carries an `agree, held at the round
+    cap` line, and FINISH Step 1's held-findings check, which reads the newest disposition
+    comment from the tree's login, skips it. So where *At the cap* or a spawner's stop has you
+    answer by disposition, post the round's one disposition comment as *At the cap* defines it,
+    after every reviewer's record on the head (and your answer to any cloud bot's review of it):
+    a line for every finding those records and that review count, each one a record holds as
+    `agree, held at the round cap`, and every held finding carried forward as that bullet says.
+    Its held lines are the `Review rounds:` line's `<m>`, as everywhere else.
   - **Rounds.** A local review counts as a round only when it reviews a new head, by the same
     rule as a bot's: a head no earlier counted review, local or cloud, carried. A second record
     on the same head (another reviewer, a narrower scope) adds nothing, a `not needed` or
@@ -929,8 +943,10 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     record's `created_at` standing for the review's time. So a conflict-free restack costs no
     round here, where a cloud bot's review of the same push would. Post an `Owner request:` record
     only once the current head's local records are posted, which is what "no review pending"
-    means here. Read the count off the PR with this query, never *Count the rounds*' query, which
-    can't see local records. `<bot login>` is the cloud bot that reviewed the PR (the engaged bot
+    means here. Like every record here, a `Local review:` comment counts only from the tree's
+    login, by REST's `.user.login` (*Owner requests*), never by its text, so one shaped like it
+    from any other login is no review and no round. Read the count off the PR with this query,
+    never *Count the rounds*' query, which can't see local records. `<bot login>` is the cloud bot that reviewed the PR (the engaged bot
     under `+ cloud`, or one that reviewed anyway), as *Count the rounds* says, and empty when none
     did. The query needs both reads: when either fails it prints no number, so run it again:
     ```bash
@@ -966,16 +982,16 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     name the PR's head while that reviewer's coverage holds. That comment is one of three: a
     record with a line for each of its `<n>` findings and no `fixing` line, since fixes that
     haven't landed leave the head unfinished and the head they land on needs its own review, and
-    with `agree, held` lines only under a valid cap marker (below), since below the cap a finding
-    agreed with is fixed, not held; an
+    with `held` lines only where the round's disposition comment follows it (the bullet above),
+    since below the cap, with no stop, a finding agreed with is fixed, not held; an
     `unavailable` line; or a `not needed` line whose cited head has this reviewer's record that
     passes as this sentence says, or its `unavailable` line. Without `+ cloud` this stands in for gate (2)'s alternatives, but a cloud
     review the PR has anyway still needs gate (2) as the steps above define it. With `+ cloud`,
-    gate (2) needs both. Gate (1) holds any bot threads either way. At the cap the **valid cap marker** reads the count
-    from *Rounds* above, and the head's comments together stand in for the bot's review and its
-    disposition comment: every reviewer's newest record on the head, plus the disposition
-    comment for any cloud bot that reviewed the head, with or without `+ cloud`. Every finding
-    they count has a line, and `<m>` equals the `agree, held` lines across all of them.
+    gate (2) needs both. Gate (1) holds any bot threads either way. At the cap the **valid cap
+    marker** reads the count from *Rounds* above, and the round's one disposition comment (the
+    bullet above) stands in for the bot's review's: it must be newer than every reviewer's newest
+    record on the head and any cloud bot's review of it, with or without `+ cloud`, give every
+    finding those count a line, and have `<m>` equal to its `agree, held` lines.
   - **What the reviewer is given**, and so what it can do: a scratch copy of the scoped diff and
     of each file at the head, outside every git work tree, never a checkout. Its commands read
     nothing else and reach no network. Codex runs read-only under a permission profile that

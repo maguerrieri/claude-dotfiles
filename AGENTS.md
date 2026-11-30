@@ -239,11 +239,7 @@ macOS's `/bin/bash` 3.2. Write them for 3.2: no associative arrays
 accumulate in newline-separated strings, as `owner-approval.sh` does. Run a
 script's tests under it before pushing, with a `PATH` of `/bin:/usr/bin`
 plus a directory holding only the tools the test needs (jq, say). Found
-while writing `owner-approval.sh` (#341). Bash 3.2 also can't parse a `case`
-statement inside `$( … )`, since it reads the pattern's `)` as the
-substitution's end (`syntax error near unexpected token`), so move the `case`
-into a function and call that. Found in `test-local-review.sh` (#379), which
-bash 5 ran clean.
+while writing `owner-approval.sh` (#341).
 
 The scripts' jq filters default missing fields with `// ""`, but `//` treats
 `false` as missing too, so `.draft // ""` prints an empty string for a PR
@@ -263,8 +259,10 @@ passed under bash 5 and failed under 3.2.
 `y=$(case $x in *b*) echo yes ;; esac)` is a syntax error, and the same
 inside double quotes yields the rest of the text as a string. Write the
 pattern with its optional opening paren, `(*b*)`, which 3.2 parses, or match
-outside the substitution and keep only the result in it. Found while writing
-#358's tests; `test-gh-verified.sh` still fails under 3.2 for this reason.
+outside the substitution and keep only the result in it, or move the `case`
+into a function and call that (`test-local-review.sh`, #379). Found while
+writing #358's tests; `test-gh-verified.sh` still fails under 3.2 for this
+reason.
 
 ## Prompts built from outside text: an at sign attaches a file
 

@@ -219,4 +219,16 @@ record 1 "a wait with no review stops the pass, never reads as nothing held" \
 record 1 "only declines and deferrals keep the owner's approval standing" \
 	"$(grep '^4\. \*\*START is complete\.\*\*' "$finish_md" | grep -cF 'Only declines and deferrals keep the approval standing')"
 
+# A local reviewer's record (#379) holds no `agree, held` line and is never the
+# newest disposition comment FINISH reads; at the cap the round's one
+# disposition comment follows the records and carries `<m>`.
+record 1 "FINISH's held-findings check skips a Local review: record" \
+	"$(grep '^- \*\*Held findings\.\*\*' "$finish_md" | grep -cF "posted by the tree's login (never a \`Local review:\` record")"
+record 1 "a Local review: record is not a disposition comment" \
+	"$(has "$profile" '  - **A record is not a disposition comment.** It never carries an `agree, held at the round')"
+record 1 "a record's held finding is answered as agree, held in the round's one disposition comment" \
+	"$(has "$profile" 'a line for every finding those records and that review count, each one a record holds as')"
+record 1 "the local cap marker reads the round's one disposition comment's held lines" \
+	"$(has "$profile" 'finding those count a line, and have `<m>` equal to its `agree, held` lines.')"
+
 finish
