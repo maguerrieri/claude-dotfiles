@@ -347,6 +347,23 @@ rm -f "$STUB/agy.slow"
 record "1|yes" 'a runner killed before its turn showed init: a failed start, not a slow one' \
 	"$(cat "$tmp/drc")|$(grep -q 'died before its turn showed it started' "$tmp/dout" && echo yes || echo no)"
 
+# A runner killed alone leaves its agy running the turn: the conversation
+# stays taken until that agy ends (Codex's second finding on #408).
+n0=$(turns)
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+record 0 'a turn starts' "$?"
+kill -9 "$(cat "$state/$h/lock/pid")" 2>/dev/null
+sleep 1
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+record "75|$((n0 + 1))" 'its runner killed, its agy alive: 75, and no second agy' "$?|$(turns)"
+release "$((n0 + 1))"
+i=0
+while [ -n "$(pgrep -f "$tmp/bin/agy" 2>/dev/null)" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+record "0|$((n0 + 2))" 'once that agy ends, the next wake takes the conversation over' "$?|$(turns)"
+release "$((n0 + 2))"
+settled "$h" "$(rec "$h" '.turns')"
+
 # status: an unreadable record fails the listing (exit 1), and is listed so.
 # adopt: a new spawner takes a session over, and its turn ends wake that one.
 reset
