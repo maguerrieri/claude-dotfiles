@@ -929,7 +929,7 @@ cmd_wake() {
 	fi
 	if jq -e --arg s "$key" --argjson b "$before" --argjson now "$now" \
 		'.pending[$s] | (.wake_failures // 0) > $b or (.next_wake_at // 0) > $now' "$state_file" >/dev/null; then
-		echo "failed: $(jq -r --arg s "$key" '.pending[$s] | [.last_hold // "not delivered", .last_error // empty] | join(": ")' "$state_file")"
+		echo "failed: $(jq -r --arg s "$key" '.pending[$s] | [.last_hold // "not delivered", (.last_error // "" | select(. != ""))] | join(": ")' "$state_file")"
 		exit 1
 	fi
 	# A queued wake waits for the next check, so a dead check job is worth

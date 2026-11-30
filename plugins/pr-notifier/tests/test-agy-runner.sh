@@ -62,7 +62,9 @@ pwd -P >"$STUB/agy.cwd.$n"
 env >"$STUB/agy.env.$n"
 if [ -n "$conv" ] && [ -f "$STUB/agy.unknown" ]; then
 	printf '{"event":"result","result":{"conversation_id":"%s","status":"ERROR","error":"conversation \\"%s\\" not found"}}\n' "$conv" "$conv"
+	echo 'warning: a warning printed first' >&2
 	echo "error: conversation \"$conv\" not found" >&2
+	echo 'a line after it' >&2
 	exit 1
 fi
 [ -n "$conv" ] || conv=c0ffee00-0000-4000-8000-00000000000$n
@@ -188,7 +190,8 @@ h=$(CLAUDE_CONFIG_DIR=$tmp/root2 CLAUDE_CODE_SESSION_ID=$SID launch --allow 'com
 record "$SID|$tmp/root2" 'the spawner defaults to the launching session, with its root' "$(rec "$h" '"\(.spawner.session_id)|\(.spawner.config_dir)"')"
 record '["command(gh)","command(git)","command(npm test)"]|600' '--allow adds rules, --print-timeout is recorded' \
 	"$(rec "$h" '"\(.allow | tojson)|\(.print_timeout)"')"
-record no "agy gets none of the launching session's variables" "$(grep -q CLAUDE_CODE_SESSION_ID "$STUB/agy.env.1" && echo yes || echo no)"
+record '' "agy gets none of the launching session's variables" \
+	"$(grep -E '^(CLAUDE_CODE_SESSION_ID|CLAUDE_SESSION_ID|CLAUDE_CODE_MESSAGING_SOCKET|CLAUDE_CODE_MESSAGING_TOKEN)=' "$STUB/agy.env.1")"
 release 1
 settled "$h" 1
 record "cfg=$tmp/root2" 'and the turn-end wake runs in the spawner root' "$(sed 's/.*|\(cfg=[^|]*\)|.*/\1/' "$STUB/cli.log")"

@@ -12,7 +12,9 @@ It also wakes a session that signed up for it once the usage limit that cut it o
 resets (#367, *The usage-limit reset wake*, below), since nothing else brings such a
 session back, and a session that handed it a wait on its PR's CI, review or
 mergeability once that wait ends (#358, *Waits*, below), so the session needn't hold a
-turn open for it.
+turn open for it. And it delivers the wakes of a spawn tree that crosses harnesses (epic
+#374): a direct wake of one session (#392, *Wake*), and Antigravity sessions' turns,
+which its runner starts detached (*Antigravity*).
 
 It is a plain local process, with no model of its own: only a relay wake (below) runs
 a short Haiku session. It runs as the macOS user whose
@@ -27,13 +29,14 @@ LaunchDaemon. [INSTALL.md](INSTALL.md) has the checklist Mari runs, what
 
 | Path | What |
 |---|---|
-| `bin/pr-notifier` | The CLI: `subscribe`, `unsubscribe`, `wait`, `unwait`, `usage-watch`, `usage-unwatch`, `status`, `check` |
+| `bin/pr-notifier` | The CLI: `subscribe`, `unsubscribe`, `wait`, `unwait`, `usage-watch`, `usage-unwatch`, `wake`, `antigravity`, `status`, `check` |
 | `hooks/hooks.json`, `hooks/usage-signup.sh` | The `StopFailure` hook that signs a session up for the usage-limit reset wake when a rate limit ends its turn |
 | `lib/examine.jq` | The filter: one PR's issue timeline and state, turned into wake events and their details |
 | `lib/wake.jq` | The wake prompt: renders a session's held events, checking every value as it enters |
 | `scripts/owner-check.sh` | Vendored from ticket-workflow (#291), below |
 | `scripts/pr-wait.sh`, `scripts/gh-rest-list.sh` | Vendored from ticket-workflow (#351, #358): what a wait reads, below |
-| `lib/harness-<name>.sh` | None yet: a harness other than Claude Code (#374), *Harnesses* below |
+| `lib/harness-<name>.sh` | A harness other than Claude Code (#374), *Harnesses* below: `lib/harness-antigravity.sh` (#392) so far |
+| `scripts/agy-runner.sh` | Antigravity's runner (#392): launches a conversation and runs each turn detached, *Antigravity* below. Reached as `pr-notifier antigravity` |
 | `scripts/pr-notifier-shim.sh` | What the install copies to the stable path |
 | `scripts/install.sh` | The install: the shim, the job script, `wake_path`, and the launchd job |
 | `scripts/install-daemon.sh` | The one root step: writes and loads the LaunchDaemon's plist. Mari runs it from their own checkout |
@@ -41,6 +44,7 @@ LaunchDaemon. [INSTALL.md](INSTALL.md) has the checklist Mari runs, what
 | `INSTALL.md` | Mari's install checklist, and why the job is a LaunchDaemon |
 | `skills/pr-notifier/SKILL.md` | When sessions call it, and the wake prompt's exact shape |
 | `tests/test-pr-notifier.sh` | Tests against stubbed `gh` and `claude` |
+| `tests/test-agy-runner.sh` | Tests of the runner, its harness and `wake` end to end, against stubbed `agy` and `claude`; also run under macOS's `/bin/bash` 3.2 |
 | `tests/test-install.sh` | Tests of the install and the job against stubbed `launchctl` and `security` |
 
 ## The stable path
@@ -100,6 +104,8 @@ macOS user and shared by all of that user's config roots:
 - `signups/`: one file per session the `StopFailure` hook signed up, written without the
   lock and taken in by the next `check`, which moves it to `signups/taken/` and removes it
   once it has saved the registry (*The usage-limit reset wake*).
+- `antigravity/`: the Antigravity runner's own state (#392), mode 700: a launch record,
+  a conversation lock and a pending flag per handle (*Antigravity*, below).
 - `lock/`: held by any command that writes, so a `subscribe` never races a `check`.
   `subscribe` and `unsubscribe` wait up to five minutes for it; `check` skips its turn
   if it's held. A lock whose holder died, or that has been held over 30 minutes (a dead
@@ -623,21 +629,140 @@ file for any other, which the CLI sources at start:
 A harness without both is refused at registration. `deliver <key>` dispatches on the
 key before anything Claude-only (`claude agents` rows, the usage hold, `PATH`s, kinds,
 cwds, stop-then-resume), which are all `deliver_claude`'s; a check pass calls it for each
-session, and anything else that delivers to one session (#374's `wake`) takes the lock,
-loads the files, runs `prepare_delivery`, and calls it the same way. The wake text is the
-one `lib/wake.jq` renders for every harness, and an event with no PR renders no PR block.
+session, and `wake` (below), which delivers to one session, takes the lock, loads the
+files, runs `prepare_delivery`, and calls it the same way. The wake text is the one
+`lib/wake.jq` renders for every harness, and an event with no PR renders no PR block.
 It quotes none of the owner's text, as a relayed wake doesn't (`text=withheld`): only a
 Claude session's resume carries it (#354), and another harness's session reads each item
 from GitHub.
 
 **An event no wake renders stays held.** A wake renders a held event with a PR ref
-(`<owner>/<repo>#<n>`) and a `usage-reset` (`rendered_def` in `bin/pr-notifier`, one
-definition). Any other event, such as a kind a harness adds before `lib/wake.jq`
-renders it, is never counted as carried: a wake that delivers other events leaves it
-held, a relay doesn't record it as sent, and a session holding only such events isn't
-woken at all (`hold … reason=nothing-renders`, reported stale like any other hold) rather
-than sent an empty wake on every check. A new kind reaches its session once
-`lib/wake.jq` renders it and `rendered_def` admits it.
+(`<owner>/<repo>#<n>`), a `usage-reset`, and a direct wake's `mailbox` and `turn-ended`
+(`rendered_def` in `bin/pr-notifier`, one definition). Any other event, such as a kind a
+harness adds before `lib/wake.jq` renders it, is never counted as carried: a wake that
+delivers other events leaves it held, a relay doesn't record it as sent, and a session
+holding only such events isn't woken at all (`hold … reason=nothing-renders`, reported
+stale like any other hold) rather than sent an empty wake on every check. A new kind
+reaches its session once `lib/wake.jq` renders it and `rendered_def` admits it.
+
+## Wake (#392)
+
+A direct wake: one event queued for one session and delivered at once, outside a check
+pass, for the spawn tree's edges that cross harnesses (epic #374), where SendMessage
+doesn't reach:
+
+```bash
+"$HOME/.local/bin/pr-notifier" wake <harness> <handle> [--pr <owner>/<repo>#<n>]
+"$HOME/.local/bin/pr-notifier" wake claude <spawner> --turn-ended <harness>:<handle> [--result ok|timeout|failed]
+```
+
+- **It carries no message.** It takes no text argument, so it can't carry content: its
+  event's kind says what moved, and the woken session reads its own mailbox (its PR's and
+  its issue's comments, authority taken from the login that posted each). `mailbox` is a
+  spawner's wake of a session it spawned, after it posted a `restack:`, `request:` or
+  raise record for it. `turn-ended` is a runner's wake of the session that spawned the one
+  whose turn just ended, with how the turn ended. Either names a PR when there is one:
+  `--pr`, else the newest PR the session it is about (the woken one for `mailbox`, the one
+  whose turn ended for `turn-ended`) has a subscription or wait on.
+- **Its answer.** One line, and the exit code says the same: `delivered` (0), `queued`
+  (75: the session is busy, so the event is held and a check delivers it later), or
+  `failed: <why>` (1, or 2 for a usage error). The answer comes from the state delivery
+  left, never from its log or a harness's output: the event gone is delivered, a failure
+  counted (or a backoff from earlier ones still in force) is failed, anything else held is
+  queued. A failed or queued event stays held and is retried as any other is. `queued`
+  with no check for `wait_liveness` says on stderr that the wake waits for one.
+- **Held events coalesce.** A held event of the same kind about the same session and PR is
+  replaced, never added to, under a new key, so a relay that carried the old one and lands
+  late can't drop the new one.
+- **A turn-ended wake also delivers the ended session's held events.** A wake that came
+  while its turn ran (Antigravity's deliver answered 75) gets the next turn now, rather
+  than at the next check.
+- **Its Claude spawner's root rides on the event**, from the caller's `CLAUDE_CONFIG_DIR`
+  under subscribe's rule, so a spawner with no record of its own (it never subscribed to
+  anything) still wakes in its own root. The runner sets it to the root it was launched
+  from. And a closed terminal spawner isn't brought back in the background for it: the
+  in-place rule a wait's wake follows holds the event until the session is open again.
+
+## Antigravity (#392)
+
+Antigravity (`agy`) has no push delivery: `agy -p --conversation <id> "<prompt>"` runs the
+turn in whoever calls it, for minutes. So waking an Antigravity session means running its
+turn, and nothing may hold the notifier's lock, or depend on a process its two-minute kill
+or launchd's cleanup could end, for a turn's length. `scripts/agy-runner.sh` runs each
+turn detached instead (#374 decided: no Antigravity daemon), and `lib/harness-antigravity.sh`
+is the harness that calls it.
+
+```bash
+printf '%s' "$briefing" | "$HOME/.local/bin/pr-notifier" antigravity launch --dir <dir> \
+    [--name <name>] [--spawner <session id>] [--allow <rule>]... [--print-timeout <dur>] [--plugin-root <dir>]
+"$HOME/.local/bin/pr-notifier" antigravity status [<handle>]
+```
+
+- **Launch** issues the session's handle, `agy-<8 hex>`, before the first turn, since
+  `agy` reveals its conversation id only once that turn is under way, writes its launch
+  record, starts the first turn with the prompt on stdin, and prints the handle once the
+  turn is seen to start (exit 0), or `failed: <why>` (1). The spawner defaults to the
+  launching session (`CLAUDE_CODE_SESSION_ID`), with its root. The runner appends two
+  lines to the first prompt only, `Harness: antigravity` and `Session handle: <handle>`,
+  the directives ticket-workflow's foreign-implementer skill (#393) reads, since nobody
+  else knows the handle in time. `status` prints the launch record, or every one, as JSON,
+  with `running` and `pending`.
+- **Each turn** is `agy -p <prompt> [--conversation <id>] --output-format stream-json
+  --print-timeout <dur> --settings <allow list>`, run in the launch directory as its own
+  session (`setsid`), with none of a Claude session's variables (`CLAUDE_CODE_SESSION_ID`,
+  `CLAUDE_SESSION_ID`, the messaging socket and token, and the rest the notifier strips
+  from its own `claude` calls), so neither a `pr-notifier wait` with no `--session` nor a
+  ticket-workflow script the child runs takes it for its spawner. The print timeout is an
+  hour by default (at most six), since `agy`'s default waits forever; a hard stop five
+  minutes past it covers an `agy` that hangs. The allow list is `command(git)` and
+  `command(gh)`, plus each `--allow`: what a headless `agy` needs to run START's commands
+  at all, since its print mode otherwise sends every unsandboxed command to its own
+  reviewers and refuses `gh pr create` (the spike, #383). There is no deny list, as there
+  is none for a Claude implementer (#374): a foreign child is held by its briefing.
+  **What the rules approve**: a `command(…)` rule matches by token prefix, so
+  `command(git)` approves every `git` command and `command(gh)` every `gh` command,
+  unsandboxed and with no review: a force push, a `+refspec`, `--force-with-lease` and a
+  branch deletion, `git -c …` and aliases, `gh api` (a merge through the API included) and
+  `gh pr merge`. That is the point of the bare rules: they also match the `git -C <dir>`
+  form the agent writes, which a narrower prefix doesn't (#383). An `--allow` rule
+  approves whatever starts with its tokens the same way. Anything else still runs
+  sandboxed first and goes to `agy`'s reviewers.
+  `--mode auto`, which would replace the list, still says `not available for this
+  account` (tested on 1.5.20, 2026-11-30).
+- **Outcomes come from exit codes**, never from output text, as #380's waits do: 0 `ok`,
+  3 `timeout` (`agy`'s print timeout fired; the conversation resumes), anything else
+  `failed`. The only thing read from the output is the stream's first event, `init`, for
+  the conversation id and the moment the turn started; the rest is dropped unread. On a
+  failure, `agy`'s first stderr line is kept as the record's `error`, for people to read.
+- **One turn per conversation.** A turn holds the conversation's lock (`lock/`, its pid
+  inside); liveness is that pid alive and a runner, since `agy` exposes no run state from
+  outside, and a lock whose runner died (a reboot) is taken over. A deliver that finds a
+  turn running marks it `pending` and answers 75: the notifier holds the wake. At the
+  turn's end the runner records its result, frees the lock, and wakes the spawner with
+  `pr-notifier wake claude <spawner> --turn-ended antigravity:<handle> --result <…>`, which
+  also delivers the held wake as the next turn. So no wake is dropped and two turns never
+  share a conversation. With no spawner, a pending wake goes to a `check` instead.
+- **Deliver** starts a turn with the wake text as its prompt (on the runner's stdin, never
+  an argument of the runner's) and answers 0 once `agy`'s stream opens with `init`. A turn
+  that ends before that (a conversation `agy` no longer has: it ends at once, exit 1,
+  `conversation "<id>" not found`, tested) is a failure, retried after the usual backoff;
+  so is a turn that hasn't started within a minute.
+- **State**: one directory per user, `$PR_NOTIFIER_HOME/antigravity`, mode 700, this
+  user's and not a symlink, and never under `/tmp`, which `agy`'s sandboxed terminal can
+  write to and swap a file for a symlink in. Per handle: `record.json` (the launch
+  record: name, launch directory, conversation id once known, the spawner and its root,
+  the allow list, the turn count, the turn running and the last one's result, and the
+  plugin check), `lock/`, `pending` and `runner.log` (a line a turn). No message content
+  is stored: not the prompt, not the response.
+- **The installed plugin.** Each turn compares the ticket-workflow plugin installed in
+  `agy`'s config (`~/.gemini/config/plugins/ticket-workflow`, the global install #374
+  decided on) with the current one (the spawner's `CLAUDE_TICKET_WORKFLOW_ROOT`, or
+  `--plugin-root`, else the launch directory's own checkout of it) and records
+  `match`, `mismatch`, `not-installed` or `unknown`, since a stale install runs old skill
+  text. The installed version is read from its `plugin.json`, else a converted install's
+  `.claude-plugin/plugin.json`; `agy`'s own manifest documents no version, so a converted
+  install that keeps none reads `unknown` (not tested against a real install: a scratch
+  install was refused by the testing session's permission classifier).
 
 ## The usage-limit reset wake (#367)
 
@@ -934,13 +1059,15 @@ other matches. `PR_NOTIFIER_OWNER_CHECK` points the notifier at another copy.
 
 ```bash
 bash plugins/pr-notifier/tests/test-pr-notifier.sh
+bash plugins/pr-notifier/tests/test-agy-runner.sh
 bash plugins/pr-notifier/tests/test-install.sh
 ```
 
 They run the CLI against stubbed `gh` and `claude` (and the real vendored
-`owner-check.sh` on the `gh` stub), and the install and the job script against stubbed
-`launchctl` and `security`, in CI through `.github/workflows/pr-notifier-ci.yml`. The
-install tests also run there on macOS, under its own `/bin/bash` 3.2.
+`owner-check.sh` on the `gh` stub), the Antigravity runner against a stubbed `agy` whose
+turns the test holds open and releases, and the install and the job script against
+stubbed `launchctl` and `security`, in CI through `.github/workflows/pr-notifier-ci.yml`.
+The runner and install tests also run there on macOS, under its own `/bin/bash` 3.2.
 
 ## Not here
 
