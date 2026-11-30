@@ -10,7 +10,9 @@ the program that does it (#293). The design follows the #292 spike's findings
 
 It also wakes a session that signed up for it once the usage limit that cut it off
 resets (#367, *The usage-limit reset wake*, below), since nothing else brings such a
-session back.
+session back, and a session that handed it a wait on its PR's CI, review or
+mergeability once that wait ends (#358, *Waits*, below), so the session needn't hold a
+turn open for it.
 
 It is a plain local process, with no model of its own: only a relay wake (below) runs
 a short Haiku session. It runs as the macOS user whose
@@ -25,11 +27,13 @@ LaunchDaemon. [INSTALL.md](INSTALL.md) has the checklist Mari runs, what
 
 | Path | What |
 |---|---|
-| `bin/pr-notifier` | The CLI: `subscribe`, `unsubscribe`, `usage-watch`, `usage-unwatch`, `status`, `check` |
+| `bin/pr-notifier` | The CLI: `subscribe`, `unsubscribe`, `wait`, `unwait`, `usage-watch`, `usage-unwatch`, `status`, `check` |
 | `hooks/hooks.json`, `hooks/usage-signup.sh` | The `StopFailure` hook that signs a session up for the usage-limit reset wake when a rate limit ends its turn |
 | `lib/examine.jq` | The filter: one PR's issue timeline and state, turned into wake events and their details |
 | `lib/wake.jq` | The wake prompt: renders a session's held events, checking every value as it enters |
 | `scripts/owner-check.sh` | Vendored from ticket-workflow (#291), below |
+| `scripts/pr-wait.sh`, `scripts/gh-rest-list.sh` | Vendored from ticket-workflow (#351, #358): what a wait reads, below |
+| `lib/harness-<name>.sh` | None yet: a harness other than Claude Code (#374), *Harnesses* below |
 | `scripts/pr-notifier-shim.sh` | What the install copies to the stable path |
 | `scripts/install.sh` | The install: the shim, the job script, `wake_path`, and the launchd job |
 | `scripts/install-daemon.sh` | The one root step: writes and loads the LaunchDaemon's plist. Mari runs it from their own checkout |
@@ -62,7 +66,12 @@ macOS user and shared by all of that user's config roots:
   the caller's `PATH`, which a resume passes back (*The session's PATH*). No launch dir
   (the spike's *Subscribe: what to record*). It also holds the usage watches
   (`usage_watches`): each the session id, its name, its `CLAUDE_CONFIG_DIR` under the same
-  rule, its `PATH` under subscribe's, and `since`.
+  rule, its `PATH` under subscribe's, and `since`. And it holds the waits (`waits`,
+  #358): each its id, the session, the PR, what it waits for (`for`), the head, the bot
+  for a review, its timeout, `registered_at` and `deadline`, and, for a Claude session,
+  whether it is `in_place`, with the root, name and `PATH` under subscribe's rules. Every
+  record carries its `harness` (none means `claude`), and a session of another harness
+  is keyed `<harness>:<handle>` wherever a Claude session's id would go.
 - `state.json`: the feed's cursor (`Last-Modified`, `since`, the next poll time), the
   direct poll's pace (`pr_poll`: its next time, mode, failures, and the GraphQL budget it
   last read), each PR's cursor (timeline items seen, owner checks being retried, tracked
@@ -71,7 +80,8 @@ macOS user and shared by all of that user's config roots:
   events held per session (with any resume or relay backoff), and, per watched session,
   what its transcript last showed (`usage`: the cut-off, its limit and reset, the reset
   wake sent for it, and the rehits), with each root's recent reset wakes and any hold on
-  them (`usage_roots`).
+  them (`usage_roots`), each open wait's reads (`waits`: when next, the state last read,
+  failed reads in a row, and any outage), and when a check last ran (`checked_at`).
 - `config.json`: optional settings (below).
 - `notifier.log`: append-only. One line per feed poll (once a minute), and only when
   something happens otherwise: the direct poll marking a PR, failing or changing pace, a
@@ -85,6 +95,8 @@ macOS user and shared by all of that user's config roots:
   `check`'s stderr, rotated the same way), its last run's outcome, and the `jq` the
   install found on `wake_path`, which the job reads `config.json` with
   ([INSTALL.md](INSTALL.md)).
+- `waits/`: one file per open wait, the clocks `pr-wait.sh --once` keeps between reads
+  (when the wait began, when the PR first showed its head, when the bot went quiet).
 - `signups/`: one file per session the `StopFailure` hook signed up, written without the
   lock and taken in by the next `check`, which moves it to `signups/taken/` and removes it
   once it has saved the registry (*The usage-limit reset wake*).
@@ -134,6 +146,8 @@ skipped=locked` and exits 0), then:
 5. **Read each watched session's last turn**, once a `usage_interval` (a minute), and
    queue a reset wake for each one whose usage limit has reset (*The usage-limit reset
    wake*). With watches and no subscription, steps 1 to 4 read nothing from GitHub.
+   Then **read each open wait** that is due, and queue an event for each one that ended
+   (*Waits*).
 6. **Deliver** what each session has queued (below), one wake per session however many
    events and PRs it covers. Every check retries what is held, so a session that goes
    idle gets its events within about 15 seconds.
@@ -450,6 +464,83 @@ whole environment, since it restarts nothing.
   sees the PR's state change on the next check, and the sweep finds it within
   `sweep_interval` should that poll fail.
 
+## Waits (#358)
+
+A session that pushed waits for its CI, a bot's review or GitHub's mergeability. It can
+hold that wait in its own turn (ticket-workflow's `pr-wait.sh`), or hand it here and end
+the turn:
+
+```bash
+"$HOME/.local/bin/pr-notifier" wait <owner>/<repo>#<n> --for ci|review|mergeable --head <sha> [--timeout <dur>]
+```
+
+- **Registering.** `--timeout` takes `pr-wait.sh`'s durations (seconds, or a number with
+  `s`, `m` or `h`), from a minute to six hours, 30 minutes by default; `--bot` names a
+  review wait's bot (`copilot` by default, as `pr-wait.sh`'s). One wait per session, PR
+  and kind is open at once: a new one replaces the last. It exits 0 only when it
+  registered, and **refuses (exit 1) when no check has run for `wait_liveness`** (five
+  minutes), since a session that parks on a dead job would never be woken; the caller
+  then waits in-turn. `unwait <ref> [--for <kind>]` drops a session's waits, and so do
+  `unsubscribe` for that PR and dropping the session.
+- **Reading.** Each check runs the vendored `pr-wait.sh --once --state waits/<id>.json`
+  on each wait once a `wait_interval` (30 seconds): one read, with the clocks `--settle`
+  and `--idle` need kept in that file, so "CI is done on this head" has one definition
+  and one test suite, the in-turn wait's. Its exit code decides: a settled state (0, 1,
+  3, 5, 6) ends the wait with the state its last line names as the outcome (`green`,
+  `failed`, `none`, `clean`, `findings`, `unable`, `idle`, `mergeable`,
+  `conflicting`, `moved`, `merged`, `closed`); 8, not settled, does nothing until the
+  deadline, which ends it as `timeout`, with the state last read; 2, a read that failed
+  outright, ends it as `error` after three in a row.
+- **Outages.** Exit 7, a read that looks like GitHub being unavailable, suspends the
+  deadline. Once reads have looked so for `outage_window` (four minutes, the in-turn
+  script's own retry window), the wait follows `pr-wait.sh outage-ladder` (a try 15
+  minutes on, then an hour after that, then four hours), each try reading as usual for
+  up to `outage_window`: a settled read ends the wait, a pending one ends the outage
+  with a fresh deadline, and a failed last try ends it as `unavailable`. The owner
+  decided this on #358: one schedule, held here for the waits it holds, and by the
+  session's own one-shot wakes only on the in-turn path.
+- **Delivery.** The ended wait is one event in the session's held events, delivered as
+  any other: held while it's busy, relayed while it's idle, its stopped session
+  resumed. It renders as a `- wait` line in its PR's block, under a header of its own
+  when the wake carries nothing else (*The wake prompt*). A wait isn't a subscription:
+  it reads the PR through `pr-wait.sh`, never its timeline, and its wake carries no other
+  PR event. **A terminal session is woken only in place**: a wait registered
+  `--in-place`, or any wait whose stopped session's row isn't a background one, is held
+  (`closed terminal session`, never reported stale) until the session is open and idle
+  again, then relayed. Resuming it would bring it back in the background after its owner
+  closed it.
+- **Seen from outside.** `status` lists each open wait with its deadline and last read,
+  marks it `OVERDUE` once its deadline (in an outage, its next try), plus
+  `outage_window` and `wait_grace`, has passed with the wait still open, which a running
+  check never allows, and says when a check last ran, `STALE` past `wait_liveness`.
+  `status --json` carries the same (`waits[]`, each with `overdue`, and `check_stale`), by
+  session key, so a coordinator can tell a parked session from a stuck one (#358's
+  second line of defense, after the registration's refusal).
+
+## Harnesses (#374)
+
+The notifier delivers every wake, Claude Code's and, once #374 adds them, other
+harnesses' (the owner's decision on #358). A session belongs to one harness, `claude`
+unless `subscribe` or `wait` says `--harness <name>`, and `--session <handle>` is all
+it needs: no environment variable, so a session of any harness can run it from a shell.
+A harness is two functions, defined here for `claude` and in a `lib/harness-<name>.sh`
+file for any other, which the CLI sources at start:
+
+- `handle_ok_<harness> <handle>`: 0 when the handle names one of its sessions. A handle is
+  opaque here, beyond matching `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`: a harness may hand
+  out handles of its own rather than its native ids. Claude's is the full session id.
+- `deliver_<harness> <key> <wake file>`: delivers the wake text in the file to the
+  session `<key>` names (`<harness>:<handle>`). Exit 0 is delivered (the events go), 75
+  busy (held, tried again at the next check, no backoff and no failure counted), anything
+  else failed (held, and retried after the same backoff as a refused resume).
+
+A harness without both is refused at registration. `deliver <key>` dispatches on the
+key before anything Claude-only (`claude agents` rows, the usage hold, `PATH`s, kinds,
+cwds, stop-then-resume), which are all `deliver_claude`'s; a check pass calls it for each
+session, and anything else that delivers to one session (#374's `wake`) takes the lock,
+loads the files, runs `prepare_delivery`, and calls it the same way. The wake text is the
+one `lib/wake.jq` renders for every harness, and an event with no PR renders no PR block.
+
 ## The usage-limit reset wake (#367)
 
 A background session that runs into its account's usage limit stops mid-task and stays
@@ -629,7 +720,9 @@ resume delivers it as the prompt or a relay delivers it inside a cross-session m
 `lib/wake.jq` renders it. A reset wake (#367) opens the same way, with a first line of its
 own when it carries nothing else, and ends with one `usage-reset limit=<…> reset=<…>
 cut=<…>` line; PR events held for the session go in the same wake, under the usual first
-line.
+line. A wait's end (#358) is one `- wait for=<…> outcome=<…> … head=<…> registered=<…>
+deadline=<…>` line in its PR's block, every token checked, and a wake that carries only
+wait lines opens with the wait header.
 
 Each event carries details (#353) taken from the reads the filter already makes, so a
 woken session can go straight to what it must answer: who acted and when, a review's
@@ -712,11 +805,21 @@ budget of its own.
 | `usage_batch` | `2` | Reset wakes per root per `usage_spacing` (at least 1) |
 | `usage_spacing` | `300` | Seconds over which `usage_batch` counts |
 | `usage_rehits` | `3` | Reset wakes in a row that may run into a limit again before the session gets none until a turn of its own goes through (at least 1) |
+| `wait_interval` | `30` | Seconds between reads of each open wait (at least 15), less three of slack |
+| `outage_window` | `240` | Seconds a wait's reads may look like an outage before the outage ladder takes over, and how long each of its tries reads |
+| `wait_grace` | `300` | Seconds, past a wait's deadline and the outage window, before `status` calls it `OVERDUE` |
+| `wait_liveness` | `300` | Seconds since the last check within which `wait` still registers a wait |
 
 The install sets `wake_path` to the user's full login-shell `PATH`, captured once, and
 the launchd job runs `check` with it as its own `PATH` too.
 
-## owner-check.sh is vendored
+## owner-check.sh, pr-wait.sh and gh-rest-list.sh are vendored
+
+`scripts/pr-wait.sh` and the `scripts/gh-rest-list.sh` it calls are copies of
+ticket-workflow's, for the same reason as `owner-check.sh` below: a wait must read "done"
+exactly as the in-turn wait does (#358). The test suite compares each pair the same way,
+so a change to one fails CI until the other matches. `PR_NOTIFIER_PR_WAIT` points the
+notifier at another `pr-wait.sh`.
 
 `scripts/owner-check.sh` is a byte-for-byte copy of
 `plugins/ticket-workflow/scripts/owner-check.sh` from #291 (PR #297, at its head

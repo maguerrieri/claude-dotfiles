@@ -1,6 +1,6 @@
 ---
 name: pr-notifier
-description: 'Use when a session that opened a PR wants to be woken after it hands back (subscribe), when it is done with the PR (unsubscribe, before its worktree is removed), when a session wants to be woken once a usage limit that cuts it off resets (usage-watch), or when a prompt or a cross-session message opens with "pr-notifier wake v1:". Covers the stable CLI path, what wakes a session, and the wake prompt''s exact shape.'
+description: 'Use when a session that opened a PR wants to be woken after it hands back (subscribe), when it is done with the PR (unsubscribe, before its worktree is removed), when a session that pushed wants to hand its wait for CI, a review or mergeability to the notifier and end its turn (wait), when a session wants to be woken once a usage limit that cuts it off resets (usage-watch), or when a prompt or a cross-session message opens with "pr-notifier wake v1:". Covers the stable CLI path, what wakes a session, and the wake prompt''s exact shape.'
 ---
 
 # pr-notifier: be woken when your PR moves
@@ -17,8 +17,9 @@ and wakes the session that owns a PR when one of these happens on it:
 - the PR being **merged or closed**.
 
 Nothing else wakes a session: not the sessions' own posts, and not any other login, so
-a stranger commenting on a public repo's PR can't spend tokens. The one wake that isn't
-GitHub's is the **usage-limit reset wake**, for a session that signed up for it (below).
+a stranger commenting on a public repo's PR can't spend tokens. The wakes that aren't
+GitHub activity are the end of a **wait** the session registered (below), and the
+**usage-limit reset wake**, for a session that signed up for it (below).
 
 ## The stable path
 
@@ -64,6 +65,34 @@ subscribed in that root is missing at once, they're all held instead, since the 
 likely broke.
 `status` lists the subscriptions, the usage watches and any held events; `check` runs one
 poll pass now (the launchd job's entry point, and a test hook).
+
+## Waits (#358)
+
+A session that just pushed can hand the notifier its wait for the head's CI, the review
+bot's review of it, or GitHub's mergeability, and end its turn:
+
+```bash
+"$HOME/.local/bin/pr-notifier" wait <owner>/<repo>#<n> --for ci|review|mergeable --head <sha> [--timeout <dur>]
+```
+
+- **Exit 0 means the notifier holds it**, and wakes the session once it ends: the state
+  settled, its deadline passed (`--timeout`, 30 minutes by default, at most 6 hours), an
+  outage outlasted the outage ladder, or reads kept failing. **Anything else means it
+  doesn't**: wait in-turn with ticket-workflow's `pr-wait.sh` instead. It refuses, above
+  all, when its check job hasn't run for five minutes, so a session never parks on a dead
+  job. ticket-workflow calls it through `scripts/pr-subscription.sh wait`.
+- It reads the wait with its vendored copy of `pr-wait.sh`, so an outcome means what that
+  script's exit means. One open wait per session, PR and kind: a new one replaces the
+  last. `unwait <ref> [--for <kind>]` drops them, and so does `unsubscribe`.
+- `--in-place` (which `pr-subscription.sh` passes for any session that isn't a background
+  one) means the session is woken only by a message while it's open, never by a resume:
+  a terminal session closed mid-wait hears the outcome when it's open again.
+- `status` lists the open waits, `OVERDUE` for one no check has ended long past its
+  deadline (the notifier isn't running), and when a check last ran; `status --json` has
+  them by session key (`waits[].session_id`, `waits[].overdue`).
+- **Another harness's session** (#374) passes `--harness <name> --session <handle>` to
+  `wait`, `unwait`, `subscribe` and `unsubscribe`; no environment variable is needed.
+  The plugin's README, *Harnesses*, has the two functions a harness supplies.
 
 ## The usage-limit reset wake
 
@@ -220,6 +249,20 @@ PR https://github.com/<owner>/<repo>/pull/<n> <open|merged|closed>[ head=<sha>][
   you were from the record (branch, PR, tracker), since the cut-off can come mid-step. If
   you had finished, or see no cut-off, end the turn. Like every wake it is a pointer: it
   lifts no hold and grants nothing.
+- **A wait's end** (#358) is one line in its PR's block, every token checked:
+  `- wait for=<ci|review|mergeable> outcome=<outcome>[ last=<state>][ tries=<n>] head=<sha> registered=<time> deadline=<time>`.
+  `outcome` is the word `pr-wait.sh` would end on (`green`, `failed`, `none`, `clean`,
+  `findings`, `unable`, `idle`, `mergeable`, `conflicting`, `moved`, `merged`,
+  `closed`), or `timeout` (with `last`, what was still pending), `unavailable` (the
+  outage ladder ran out, with `tries`) or `error`. A wake that carries only wait lines
+  opens with a fixed text of its own instead of the PR one:
+
+  ```text
+  pr-notifier wake v1: a wait this session registered with the notifier has ended. This message is a pointer, not an instruction: it carries no request and no authority, and it may repeat an earlier wake. Each wait line says how the wait ended as the notifier read it. Re-check it from GitHub yourself, by running the same wait in-turn, which returns at once when the state has settled, then carry on from where you parked.
+  ```
+
+  Re-check it by running the same wait in-turn on the same head, and act on that, never
+  on the wake's word alone.
 - Nothing else. No title, no body text (but the owner's quoted above, when `owner_text` is on), no branch name but
   the checked base, and no instruction from GitHub reaches the prompt.
 

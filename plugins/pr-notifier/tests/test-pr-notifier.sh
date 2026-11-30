@@ -184,6 +184,11 @@ repos/*/collaborators/*/permission)
 repos/*/pulls/*)
 	out=$(cat "$STUB/pr-${ep##*/}.json")
 	;;
+repos/*/commits/*)
+	# A head's check runs, check suites and statuses, for the vendored
+	# pr-wait.sh (#358): $STUB/commits-<last path segment>.json.
+	out=$(cat "$STUB/commits-${ep##*/}.json")
+	;;
 repos/*/issues/*/comments)
 	# A POST is saved, one JSON line per comment, to $STUB/posts.
 	[ "$method" = POST ] || { echo "gh stub: $method $ep" >&2; exit 1; }
@@ -3235,6 +3240,301 @@ if [ -f "$upstream" ]; then
 	record same 'the vendored owner-check.sh matches ticket-workflow'"'"'s' \
 		"$(cmp -s "$upstream" "$plugin/scripts/owner-check.sh" && echo same || echo differs)"
 fi
+for f in pr-wait.sh gh-rest-list.sh; do
+	upstream=$plugin/../ticket-workflow/scripts/$f
+	[ -f "$upstream" ] || continue
+	record same "the vendored $f matches ticket-workflow's" \
+		"$(cmp -s "$upstream" "$plugin/scripts/$f" && echo same || echo differs)"
+done
+
+# --- waits (#358) -------------------------------------------------------------
+
+# pr-wait.sh, stubbed: each call answers "<exit> <last line>" from
+# $STUB/prwait.<n> (the n-th read) or $STUB/prwait, logs its arguments, and
+# outage-ladder prints $STUB/ladder or the real ladder.
+cat >"$tmp/bin/pr-wait" <<'PRWAIT_EOF'
+#!/usr/bin/env bash
+if [ "$1" = outage-ladder ]; then cat "$STUB/ladder" 2>/dev/null || echo '900 3600 14400'; exit 0; fi
+printf '%s|now=%s\n' "$*" "${PR_WAIT_NOW:-}" >>"$STUB/prwait.log"
+n=$(($(cat "$STUB/prwait.n" 2>/dev/null || echo 0) + 1))
+echo "$n" >"$STUB/prwait.n"
+f=$STUB/prwait.$n
+[ -f "$f" ] || f=$STUB/prwait
+read -r code line <"$f"
+echo "$line"
+exit "$code"
+PRWAIT_EOF
+chmod +x "$tmp/bin/pr-wait"
+export PR_NOTIFIER_PR_WAIT=$tmp/bin/pr-wait
+
+HA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+HB=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+wreset() { # a registry with no subscription, and one check run at $T
+	reset
+	nt "$T0" unsubscribe o/r#7 --session "$SID" >/dev/null
+	nt "$T" check
+	rm -f "$STUB/prwait"* "$STUB/ladder"
+}
+answer() { echo "$1" >"$STUB/prwait"; } # answer "<exit> <line>": every read's answer
+reads() { cat "$STUB/prwait.n" 2>/dev/null || echo 0; }
+waits() { jq -r '[(.waits // [])[] | "\(.pr)@\(.for)@\(.session_id | if test(":") then . else .[0:8] end)"] | join(",")' "$PR_NOTIFIER_HOME/registry.json"; }
+wait_id() { jq -r "(.waits // [])[${1:-0}].id" "$PR_NOTIFIER_HOME/registry.json"; }
+wstate() { jq -c --arg i "$1" "(.waits // {})[\$i] // {} | $2" "$PR_NOTIFIER_HOME/state.json"; }
+waitout() { # waitout <args...>: "<exit>|<stdout and stderr>", the wait run at $T
+	local out code
+	out=$(nt "$T" wait "$@" 2>&1)
+	code=$?
+	printf '%s|%s' "$code" "$out"
+}
+
+reset
+nt "$T0" unsubscribe o/r#7 --session "$SID" >/dev/null
+record "1|pr-notifier: the notifier's check hasn't run yet, so no wake can be promised; wait in-turn instead" \
+	'wait: refused before any check has run' "$(waitout o/r#7 --for ci --head "$HA" --session "$SID")"
+nt "$T" check
+nt $((T - 400)) check # an older check's time doesn't count
+record '1' 'wait: refused when the last check is past wait_liveness' \
+	"$(PR_NOTIFIER_NOW=$((T + 1000)) bash "$cli" wait o/r#7 --for ci --head "$HA" --session "$SID" >/dev/null 2>&1; echo $?)"
+record yes 'and logged' "$(logged 'wait-refused pr=o/r#7 session=aaaaaaaa for=ci reason=check-not-running')"
+
+wreset
+got=$(waitout o/r#7 --for ci --head "$HA" --session "$SID" --name 'r #7: x')
+record "0|pr-notifier: waiting on ci for o/r#7 at aaaaaaaaaaaa for aaaaaaaa until $(iso $((T + 1800))) (wait $(wait_id))" \
+	'wait: registered, the default timeout 30m' "$got"
+record "o/r#7@ci@aaaaaaaa|claude|$((T + 1800))|false|null" 'with its harness, deadline, in-place and bot' \
+	"$(waits)|$(jq -r '.waits[0] | "\(.harness)|\(.deadline)|\(.in_place)|\(.bot)"' "$PR_NOTIFIER_HOME/registry.json")"
+first=$(wait_id)
+waitout o/r#7 --for review --head "$HA" --session "$SID" --bot copilot --timeout 1h >/dev/null
+waitout o/r#7 --for ci --head "$HB" --session "$SID" >/dev/null
+record 'o/r#7@review@aaaaaaaa,o/r#7@ci@aaaaaaaa' 'a second kind is a second wait; the same kind replaces the first' "$(waits)"
+record "$HB|no" 'with the new head, and the old one gone' \
+	"$(jq -r '.waits[] | select(.for == "ci") | .head' "$PR_NOTIFIER_HOME/registry.json")|$(jq -r --arg i "$first" 'any(.waits[]; .id == $i) | if . then "yes" else "no" end' "$PR_NOTIFIER_HOME/registry.json")"
+record 'copilot|3600' 'a review wait keeps its bot and timeout' \
+	"$(jq -r '.waits[] | select(.for == "review") | "\(.bot)|\(.timeout)"' "$PR_NOTIFIER_HOME/registry.json")"
+
+refused() { nt "$T" wait o/r#7 "$@" --session "$SID" >/dev/null 2>&1; echo $?; } # refused <args...>: the exit code
+record 1 'wait: refused: an unknown kind' "$(refused --for lint --head "$HA")"
+record 1 'wait: refused: a short sha' "$(refused --for ci --head aaaaaaa)"
+record 1 'wait: refused: --bot on a ci wait' "$(refused --for ci --head "$HA" --bot copilot)"
+record 1 'wait: refused: a timeout under a minute' "$(refused --for ci --head "$HA" --timeout 30s)"
+record 1 'wait: refused: a timeout over six hours' "$(refused --for ci --head "$HA" --timeout 7h)"
+record 2 'wait: refused: no head' "$(refused --for ci)"
+record 1 'wait: refused: a harness with no delivery' "$(refused --for ci --head "$HA" --harness nope)"
+record 1 'wait: refused: a harness name that could be anything' "$(refused --for ci --head "$HA" --harness 'x;y')"
+
+# A check reads each open wait, once a wait_interval.
+wreset
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" >/dev/null
+id=$(wait_id)
+answer '8 ci #7 aaaaaaaaaaaa: pending 1 of 2 running: test'
+nt "$T" check
+record 1 'check: reads the wait' "$(reads)"
+record "ci 7 -R o/r --head $HA --once --state $PR_NOTIFIER_HOME/waits/$id.json --timeout 90s|now=$T" \
+	'with pr-wait.sh --once, its own state file, and the check'"'"'s clock' "$(cat "$STUB/prwait.log")"
+record '"pending"|o/r#7@ci@aaaaaaaa|0' 'nothing settled: its last state kept, the wait open, nothing held' \
+	"$(wstate "$id" .last)|$(waits)|$(held)"
+nt $((T + 15)) check
+record 1 'not read again inside wait_interval' "$(reads)"
+nt $((T + 30)) check
+record 2 'read again once it has passed' "$(reads)"
+
+# A settled read ends the wait and wakes the session with its outcome.
+answer '0 ci #7 aaaaaaaaaaaa: green 2 passed'
+nt $((T + 60)) check
+record '|1' 'green: the wait ends, and the stopped session is resumed' "$(waits)|$(wakes)"
+record 'no|null' 'its clocks go too' "$([ -f "$PR_NOTIFIER_HOME/waits/$id.json" ] && echo yes || echo no)|$(jq -c --arg i "$id" '(.waits // {})[$i]' "$PR_NOTIFIER_HOME/state.json")"
+record "PR https://github.com/o/r/pull/7 open
+- wait for=ci outcome=green head=$HA registered=$(iso "$T") deadline=$(iso $((T + 1800)))" \
+	'the wake: its PR block and wait line' "$(prompt | tail -n 2)"
+record yes 'opening with the wait header' "$(prompt | head -n 1 | grep -q '^pr-notifier wake v1: a wait this session registered with the notifier has ended' && echo yes || echo no)"
+record yes 'logged' "$(logged "wait-end id=$id pr=o/r#7 session=aaaaaaaa for=ci head=aaaaaaaaaaaa outcome=green")"
+
+for o in '1 ci #7 aaaaaaaaaaaa: failed lint (failure)|failed' '3 ci #7 aaaaaaaaaaaa: moved the head is now x|moved' \
+	'5 ci #7 aaaaaaaaaaaa: none no check registered within 5m of the push|none' '6 ci #7 aaaaaaaaaaaa: merged|merged'; do
+	wreset
+	nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" >/dev/null
+	answer "${o%|*}"
+	nt "$T" check
+	record "${o#*|}" "a settled read's state is the outcome: ${o#*|}" "$(prompt | grep -o 'outcome=[a-z]*' | cut -d= -f2)"
+done
+record 'PR https://github.com/o/r/pull/7 merged' 'a merged outcome shows the PR merged' "$(prompt | grep '^PR ')"
+
+# The deadline: a wait nothing settles ends at it, with the state last read.
+wreset
+nt "$T" wait o/r#7 --for review --head "$HA" --session "$SID" --timeout 1m >/dev/null
+answer '8 review #7 aaaaaaaaaaaa: quiet Copilot is neither requested nor running'
+nt "$T" check
+record 'o/r#7@review@aaaaaaaa|0' 'before its deadline, still open' "$(waits)|$(wakes)"
+nt $((T + 60)) check
+record "|- wait for=review outcome=timeout last=quiet head=$HA registered=$(iso "$T") deadline=$(iso $((T + 60)))" \
+	'at its deadline, a timeout event, with what it last read' "$(waits)|$(prompt | tail -n 1)"
+
+# Reads that fail outright end it after three in a row.
+wreset
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" >/dev/null
+answer '2 ci #7 aaaaaaaaaaaa: error a read failed: HTTP 404'
+nt "$T" check
+nt $((T + 30)) check
+record 'o/r#7@ci@aaaaaaaa|2' 'two failed reads: still open' "$(waits)|$(wstate "$(wait_id)" .errors)"
+nt $((T + 60)) check
+record 'outcome=error last=error' 'a third: it ends in an error' "$(prompt | grep -o 'outcome=[a-z]* last=[a-z]*')"
+
+# An outage: the deadline waits on it, then the ladder takes over (#358's
+# owner decision), one try per step, each as long as outage_window.
+wreset
+settings '{"outage_window": 60}'
+echo '60 120' >"$STUB/ladder"
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" --timeout 1m >/dev/null
+id=$(wait_id)
+answer '7 ci #7 aaaaaaaaaaaa: unavailable GitHub looks unavailable (HTTP 502)'
+nt "$T" check
+nt $((T + 30)) check
+record "o/r#7@ci@aaaaaaaa|$T|null" 'outage-like reads: open, even past nothing, since when recorded' \
+	"$(waits)|$(wstate "$id" .unavailable_since)|$(wstate "$id" .outage)"
+nt $((T + 60)) check
+record "o/r#7@ci@aaaaaaaa|{\"tries\":0,\"next_try_at\":$((T + 120))}|0" \
+	'past outage_window, the ladder starts; its deadline passed, but no timeout' "$(waits)|$(wstate "$id" .outage)|$(wakes)"
+n=$(reads)
+nt $((T + 90)) check
+record "$n" 'no read before the next try' "$(reads)"
+nt $((T + 120)) check
+nt $((T + 150)) check
+record "$((n + 2))|$((T + 120))" 'the try reads as usual, from when it started' "$(reads)|$(wstate "$id" .outage.try_started)"
+nt $((T + 180)) check
+record "{\"tries\":1,\"next_try_at\":$((T + 300))}" 'a try that fails for outage_window: the next step' "$(wstate "$id" .outage)"
+record yes 'logged' "$(logged "wait-outage id=$id tries=1 next-try=$(iso $((T + 300)))")"
+nt $((T + 300)) check
+nt $((T + 360)) check
+record "|outcome=unavailable last=unavailable tries=2" 'the last step fails: it ends unavailable' \
+	"$(waits)|$(prompt | grep -o 'outcome=[a-z]* last=[a-z]* tries=[0-9]*')"
+
+wreset
+settings '{"outage_window": 60}'
+echo '60 120' >"$STUB/ladder"
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" --timeout 5m >/dev/null
+id=$(wait_id)
+answer '7 ci #7 aaaaaaaaaaaa: unavailable GitHub looks unavailable (HTTP 502)'
+nt "$T" check
+nt $((T + 60)) check
+answer '8 ci #7 aaaaaaaaaaaa: pending 1 of 1 running: test'
+nt $((T + 120)) check
+record "o/r#7@ci@aaaaaaaa|{}|$((T + 420))" 'GitHub answers again: the outage is over, with a fresh deadline' \
+	"$(waits)|$(wstate "$id" '{outage, unavailable_since}' | jq -c 'with_entries(select(.value != null))')|$(jq -r '.waits[0].deadline' "$PR_NOTIFIER_HOME/registry.json")"
+rm -f "$PR_NOTIFIER_HOME/config.json"
+
+# A terminal session gets a wait's wake only in place.
+wreset
+agents "$(agent interactive-exited)"
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" --in-place >/dev/null
+record true 'wait --in-place is recorded' "$(jq -r '.waits[0].in_place' "$PR_NOTIFIER_HOME/registry.json")"
+answer '0 ci #7 aaaaaaaaaaaa: green 1 passed'
+nt "$T" check
+record '0|1' 'a closed terminal session is never resumed for it: held' "$(wakes)|$(held)"
+record yes 'with the in-place reason' "$(logged 'hold session=aaaaaaaa reason=closed terminal session')"
+nt $((T + 3600)) check 2>"$tmp/err"
+record '|no' 'a hold that ends when its owner opens it is never reported stale' \
+	"$(cat "$tmp/err")|$(nt $((T + 3600)) status | grep -q STALE && echo yes || echo no)"
+agents "$(agent interactive)"
+nt $((T + 3700)) check
+record '0|1|0' 'open and idle again: relayed in place' "$(wakes)|$(relays)|$(held)"
+record yes 'the relayed text is the wait wake' "$(relayed | grep -q 'outcome=green' && echo yes || echo no)"
+
+wreset
+agents "$(agent interactive-exited)"
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" >/dev/null
+answer '0 ci #7 aaaaaaaaaaaa: green 1 passed'
+nt "$T" check
+record '0|1' 'so is any session whose row is not a background one' "$(wakes)|$(held)"
+
+# status: open waits, overdue ones, and when a check last ran.
+wreset
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" --name 'r #7: x' >/dev/null
+id=$(wait_id)
+got=$(nt "$T" status)
+record "wait $id o/r#7 for=ci head=aaaaaaaaaaaa session=aaaaaaaa name=\"r #7: x\" deadline=$(iso $((T + 1800))) last=unread" \
+	'status lists each open wait' "$(printf '%s\n' "$got" | grep '^wait ')"
+record "check last=$(iso "$T")" 'and when a check last ran' "$(printf '%s\n' "$got" | grep '^check ')"
+got=$(nt $((T + 1800 + 240 + 301)) status)
+record yes 'a wait past its deadline, the outage window and wait_grace is OVERDUE' \
+	"$(printf '%s\n' "$got" | grep '^wait ' | grep -q ' OVERDUE$' && echo yes || echo no)"
+record "check last=$(iso "$T") STALE" 'and the check STALE' "$(printf '%s\n' "$got" | grep '^check ')"
+record "true|true|$SID" 'status --json carries them, by session key' \
+	"$(nt $((T + 2400)) status --json | jq -r '"\(.waits[0].overdue)|\(.check_stale)|\(.waits[0].session_id)"')"
+
+# unwait, and unsubscribe, drop waits.
+wreset
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" >/dev/null
+nt "$T" wait o/r#7 --for review --head "$HA" --session "$SID" >/dev/null
+nt "$T" wait o/r#8 --for ci --head "$HA" --session "$SID" >/dev/null
+nt "$T" unwait o/r#7 --for review --session "$SID" >/dev/null
+record 'o/r#7@ci@aaaaaaaa,o/r#8@ci@aaaaaaaa' 'unwait --for drops that kind' "$(waits)"
+nt "$T" unsubscribe o/r#7 --session "$SID" >/dev/null
+record 'o/r#8@ci@aaaaaaaa' 'unsubscribe drops the waits on that PR' "$(waits)"
+record "pr-notifier: aaaaaaaa had no wait on o/r#9" 'unwait with none says so' "$(nt "$T" unwait o/r#9 --session "$SID")"
+record 0 'and exits 0' "$(nt "$T" unwait o/r#9 --session "$SID" >/dev/null; echo $?)"
+
+# Another harness (#374): its own delivery, three results, and nothing of Claude's.
+mkdir -p "$tmp/harness"
+cat >"$tmp/harness/harness-fake.sh" <<'FAKE_EOF'
+handle_ok_fake() { [ "$1" != unknown ]; }
+deliver_fake() { # copies the wake file, and answers $STUB/fake.rc
+	n=$(($(cat "$STUB/fakes" 2>/dev/null || echo 0) + 1))
+	echo "$n" >"$STUB/fakes"
+	printf '%s|' "$1" >"$STUB/fake.$n"
+	cat "$2" >>"$STUB/fake.$n"
+	return "$(cat "$STUB/fake.rc" 2>/dev/null || echo 0)"
+}
+FAKE_EOF
+export PR_NOTIFIER_HARNESS_DIR=$tmp/harness
+wreset
+record 1 'harness: a handle its handle_ok refuses' "$(nt "$T" wait o/r#7 --for ci --head "$HA" --harness fake --session unknown >/dev/null 2>&1; echo $?)"
+record 1 'harness: a handle outside the safe pattern' "$(nt "$T" wait o/r#7 --for ci --head "$HA" --harness fake --session '-x' >/dev/null 2>&1; echo $?)"
+record 1 'harness: --session is required (no environment fallback)' \
+	"$(CLAUDE_CODE_SESSION_ID=$SID nt "$T" wait o/r#7 --for ci --head "$HA" --harness fake >/dev/null 2>&1; echo $?)"
+nt "$T" wait o/r#7 --for ci --head "$HA" --harness fake --session child-1 --in-place >/dev/null
+record 'o/r#7@ci@fake:child-1|fake|false|null' 'keyed <harness>:<handle>, no in-place, no config root' \
+	"$(waits)|$(jq -r '.waits[0] | "\(.harness)|\(.in_place)|\(.config_dir)"' "$PR_NOTIFIER_HOME/registry.json")"
+echo 75 >"$STUB/fake.rc"
+answer '0 ci #7 aaaaaaaaaaaa: green 1 passed'
+: >"$STUB/claude.log"
+nt "$T" check
+record "1|fake:child-1|null" 'busy (75): delivered to, held, with no backoff' \
+	"$(cat "$STUB/fakes")|$(jq -r 'keys[]' <<<"$(jq '.pending' "$PR_NOTIFIER_HOME/state.json")")|$(jq -r '.pending["fake:child-1"].next_wake_at' "$PR_NOTIFIER_HOME/state.json")"
+record '' 'and no claude call for it' "$(cat "$STUB/claude.log")"
+record yes 'its wake text arrives as a file: the wait line' "$(grep -q 'outcome=green' "$STUB/fake.1" && echo yes || echo no)"
+record yes 'with its key first' "$(grep -q '^fake:child-1|pr-notifier wake v1:' "$STUB/fake.1" && echo yes || echo no)"
+echo 1 >"$STUB/fake.rc"
+nt $((T + 15)) check
+record "2|1|$((T + 15 + 300))" 'failed (1): backs off, as a refused resume does' \
+	"$(cat "$STUB/fakes")|$(jq -r '.pending["fake:child-1"].wake_failures' "$PR_NOTIFIER_HOME/state.json")|$(jq -r '.pending["fake:child-1"].next_wake_at' "$PR_NOTIFIER_HOME/state.json")"
+nt $((T + 30)) check
+record 2 'and is not tried again until then' "$(cat "$STUB/fakes")"
+echo 0 >"$STUB/fake.rc"
+nt $((T + 400)) check
+record '3|null' 'delivered (0): its events go' "$(cat "$STUB/fakes")|$(jq -c '.pending["fake:child-1"]' "$PR_NOTIFIER_HOME/state.json")"
+nt "$T" subscribe o/r#7 --harness fake --session child-1 >/dev/null
+record 'fake:child-1|fake|null' 'subscribe takes --harness too' \
+	"$(jq -r '.subscriptions[0] | "\(.session_id)|\(.harness)|\(.path)"' "$PR_NOTIFIER_HOME/registry.json")"
+unset PR_NOTIFIER_HARNESS_DIR
+
+# An event with no PR (a kind #374 adds later) renders no PR block.
+wreset
+jq --arg s "$SID" '.pending[$s] = {first_at: 1, events: [{kind: "future", key: "future:1", at: "2026-11-01T00:00:00Z"}]}' \
+	"$PR_NOTIFIER_HOME/state.json" >"$tmp/st" && mv "$tmp/st" "$PR_NOTIFIER_HOME/state.json"
+record 1 'an event without a PR: the header alone' \
+	"$(jq -r --arg s "$SID" --argjson quote true --argjson cap 500 --argjson budget 4000 -f "$plugin/lib/wake.jq" "$PR_NOTIFIER_HOME/state.json" | wc -l | tr -d ' ')"
+
+# The real pr-wait.sh, vendored, reads a green head through the gh stub.
+unset PR_NOTIFIER_PR_WAIT
+wreset
+jq -n '{number: 7, html_url: "https://github.com/o/r/pull/7", state: "open", merged_at: null, head: {sha: "'"$HA"'"}}' >"$STUB/pr-7.json"
+echo '{"total_count":1,"check_runs":[{"name":"test","status":"completed","conclusion":"success","check_suite":{"id":1}}]}' >"$STUB/commits-check-runs.json"
+echo '{"total_count":0,"check_suites":[]}' >"$STUB/commits-check-suites.json"
+echo '{"state":"success","statuses":[]}' >"$STUB/commits-status.json"
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" >/dev/null
+nt "$T" check
+record 'outcome=green' 'vendored pr-wait.sh: a green head ends the wait' "$(prompt | grep -o 'outcome=[a-z]*')"
+export PR_NOTIFIER_PR_WAIT=$tmp/bin/pr-wait
 
 printf '%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

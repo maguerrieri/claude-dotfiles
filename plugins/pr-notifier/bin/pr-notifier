@@ -2,28 +2,41 @@
 # pr-notifier: wake the local Claude Code session that owns a PR when the
 # owner or a configured review bot acts on it, or when it merges or closes,
 # and, for a session that signed up, when the usage limit that cut it off
-# resets (#367).
+# resets (#367), and when a wait it registered ends (#358).
 # The plugin's README has the design; skills/pr-notifier/SKILL.md has the
 # contract sessions rely on (the stable path and the wake prompt).
 #
-#   pr-notifier subscribe <owner>/<repo>#<n> [--session <id>] [--name <name>]
-#   pr-notifier unsubscribe <owner>/<repo>#<n> [--session <id>] [--with-usage-watch]
+#   pr-notifier subscribe <owner>/<repo>#<n> [--session <handle>] [--harness <name>] [--name <name>]
+#   pr-notifier unsubscribe <owner>/<repo>#<n> [--session <handle>] [--harness <name>] [--with-usage-watch]
+#   pr-notifier wait <owner>/<repo>#<n> --for ci|review|mergeable --head <sha> [--timeout <dur>]
+#                    [--bot <bot>] [--session <handle>] [--harness <name>] [--name <name>] [--in-place]
+#   pr-notifier unwait <owner>/<repo>#<n> [--for <kind>] [--session <handle>] [--harness <name>]
 #   pr-notifier usage-watch [--session <id>] [--name <name>]
 #   pr-notifier usage-unwatch [--session <id>]
 #   pr-notifier status [--json]
 #   pr-notifier check
 #
 # State lives in $PR_NOTIFIER_HOME (default ~/.local/state/pr-notifier), for
-# the one macOS user the notifier serves: registry.json (subscriptions and
-# usage watches), state.json (cursors, held events and what each watched
-# session's transcript last showed), config.json (optional settings),
-# notifier.log (append-only), and lock/ (held by any command that writes).
+# the one macOS user the notifier serves: registry.json (subscriptions, usage
+# watches and waits), state.json (cursors, held events, what each watched
+# session's transcript last showed, and each wait's reads), config.json
+# (optional settings), notifier.log (append-only), waits/ (each wait's
+# clocks, kept by scripts/pr-wait.sh), and lock/ (held by any command that
+# writes).
 #
-# Test seams: PR_NOTIFIER_GH, PR_NOTIFIER_CLAUDE, PR_NOTIFIER_PS and
-# PR_NOTIFIER_OWNER_CHECK replace gh, claude, ps and owner-check.sh;
-# PR_NOTIFIER_NOW fixes the clock
+# A session is a Claude Code session unless --harness names another (#374):
+# its records and held events go under its key, the bare session id for
+# Claude and <harness>:<handle> for any other, and delivery dispatches on
+# that (deliver). A harness is two functions, handle_ok_<harness> and
+# deliver_<harness>, either here (claude) or in a lib/harness-<name>.sh file.
+#
+# Test seams: PR_NOTIFIER_GH, PR_NOTIFIER_CLAUDE, PR_NOTIFIER_PS,
+# PR_NOTIFIER_OWNER_CHECK and PR_NOTIFIER_PR_WAIT replace gh, claude, ps,
+# owner-check.sh and pr-wait.sh; PR_NOTIFIER_NOW fixes the clock
 # (epoch seconds); PR_NOTIFIER_SOCK_DIRS (colon-separated) replaces the
-# directories a live session's messaging socket is looked for in.
+# directories a live session's messaging socket is looked for in; and
+# PR_NOTIFIER_HARNESS_DIR adds harness-<name>.sh files from another
+# directory.
 set -uo pipefail
 
 self=${BASH_SOURCE[0]}
@@ -46,14 +59,19 @@ gh_bin=${PR_NOTIFIER_GH:-gh}
 claude_bin=${PR_NOTIFIER_CLAUDE:-claude}
 ps_bin=${PR_NOTIFIER_PS:-ps}
 owner_check=${PR_NOTIFIER_OWNER_CHECK:-$root/scripts/owner-check.sh}
+pr_wait=${PR_NOTIFIER_PR_WAIT:-$root/scripts/pr-wait.sh}
+waits_dir=$home/waits
 
 now=${PR_NOTIFIER_NOW:-$(date -u +%s)}
 case $now in '' | *[!0-9]*) echo "pr-notifier: PR_NOTIFIER_NOW must be epoch seconds" >&2 && exit 2 ;; esac
 
 usage() {
 	cat >&2 <<'USAGE_EOF'
-usage: pr-notifier subscribe <owner>/<repo>#<n> [--session <id>] [--name <name>]
-       pr-notifier unsubscribe <owner>/<repo>#<n> [--session <id>] [--with-usage-watch]
+usage: pr-notifier subscribe <owner>/<repo>#<n> [--session <handle>] [--harness <name>] [--name <name>]
+       pr-notifier unsubscribe <owner>/<repo>#<n> [--session <handle>] [--harness <name>] [--with-usage-watch]
+       pr-notifier wait <owner>/<repo>#<n> --for ci|review|mergeable --head <sha> [--timeout <dur>]
+                        [--bot <bot>] [--session <handle>] [--harness <name>] [--name <name>] [--in-place]
+       pr-notifier unwait <owner>/<repo>#<n> [--for <kind>] [--session <handle>] [--harness <name>]
        pr-notifier usage-watch [--session <id>] [--name <name>]
        pr-notifier usage-unwatch [--session <id>]
        pr-notifier status [--json]
@@ -153,6 +171,16 @@ load_settings() {
 	usage_spacing=$(number_setting usage_spacing 300)
 	usage_rehits=$(number_setting usage_rehits 3)
 	[ "$usage_rehits" -ge 1 ] || usage_rehits=1
+	# Waits (#358): how often each open wait is read, how long its reads
+	# may look like an outage before the outage ladder takes over (the
+	# in-turn script's own window, about four minutes), how long past its
+	# deadline status calls one overdue, and how long since the last check a
+	# wait may still be registered.
+	wait_interval=$(number_setting wait_interval 30)
+	[ "$wait_interval" -ge 15 ] || wait_interval=15
+	outage_window=$(number_setting outage_window 240)
+	wait_grace=$(number_setting wait_grace 300)
+	wait_liveness=$(number_setting wait_liveness 300)
 	# The PATH every claude the notifier runs gets. A resumed session keeps
 	# its waker's PATH as its tool PATH (the spike's Trap 2), so a resume
 	# passes the session's own recorded PATH in front of this one
@@ -166,11 +194,12 @@ load_settings() {
 # at once, and then again at each new cut. The one rule, for status, the
 # hold on its PR events and the reset wake alike.
 usage_defs='def wake_at($slack): ([.resets_at, (.at + 300)] | max) + $slack; '
-# The hold reasons of a session waiting for a usage limit to reset
-# (usage_hold): its own, or, past it, its root's for an account-wide rehit.
-# Each ends at a known reset, hours or days out, so they are the holds never
-# reported stale.
-usage_wait_re='\Ausage-limit [a-z0-9_]+ (until |reset, but its root is held until )'
+# The hold reasons that aren't stuck, so never reported stale: a session
+# waiting for a usage limit to reset (usage_hold), its own or, past it, its
+# root's for an account-wide rehit, each ending at a known reset, hours or
+# days out; and a closed terminal session holding a wait's wake, which ends
+# when its owner opens it again (#358).
+usage_wait_re='\A(usage-limit [a-z0-9_]+ (until |reset, but its root is held until )|closed terminal session)'
 # A full session id, for jq, anchored at both ends of the string: in jq, ^
 # and $ are line anchors, so a value with a line break could pass them.
 session_jq_re='\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z'
@@ -272,15 +301,107 @@ parse_ref() { # parse_ref <ref>: prints the lowercased ref, or fails
 	lc "$1"
 }
 
-short() { printf '%s' "${1:0:8}"; }
+short() { # short <session key>: a Claude session's short id, or another harness's whole key
+	case $1 in *:*) printf '%s' "$1" ;; *) printf '%s' "${1:0:8}" ;; esac
+}
+
+dur() { # dur <value>: seconds, from a whole number of seconds or a number with s, m or h (pr-wait.sh's)
+	[[ $1 =~ ^([0-9]{1,6})([smh]?)$ ]] || return 1
+	local n=$((10#${BASH_REMATCH[1]}))
+	case ${BASH_REMATCH[2]} in
+	m) n=$((n * 60)) ;;
+	h) n=$((n * 3600)) ;;
+	esac
+	echo "$n"
+}
+
+# --- sessions and harnesses (#358, for #374) -------------------------------
+
+# A harness is the program a session runs in: claude (Claude Code) here, and
+# any other a lib/harness-<name>.sh file defines (epic #374). Each is two
+# functions:
+#   handle_ok_<harness> <handle>   0 when <handle> names a session of its own
+#   deliver_<harness> <key> <wake file>
+#                                  delivers the wake text in <wake file> to
+#                                  the session <key> names: exit 0 delivered
+#                                  (the events it carried go), 75 busy (held,
+#                                  tried again at the next check, with no
+#                                  backoff and no failure counted), anything
+#                                  else failed (held, and retried after a
+#                                  backoff, as a refused resume is)
+# A Claude session's key is its full session id, lowercased, as it always
+# was; any other harness's is <harness>:<handle>, with a handle matching
+# handle_re whatever the harness checks besides. The handle is opaque here:
+# what it names (a native id, or a handle a runner issued) is the harness's
+# own business.
+harness_re='^[a-z][a-z0-9_]{0,31}$'
+handle_re='^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
+
+handle_ok_claude() { [[ $1 =~ $session_re ]]; }
+
+for harness_file in "$root"/lib/harness-*.sh ${PR_NOTIFIER_HARNESS_DIR:+"$PR_NOTIFIER_HARNESS_DIR"/harness-*.sh}; do
+	[ -f "$harness_file" ] || continue
+	# shellcheck source=/dev/null
+	. "$harness_file"
+done
+unset harness_file
+
+session_key() { # session_key <harness> <handle>: the session's key, or a reason on stderr and 1
+	local h=$1 s=$2
+	if ! [[ $h =~ $harness_re ]]; then
+		echo "pr-notifier: '$h' isn't a harness name" >&2
+		return 1
+	fi
+	if ! declare -F "handle_ok_$h" >/dev/null || ! declare -F "deliver_$h" >/dev/null; then
+		echo "pr-notifier: no delivery for harness '$h' here" >&2
+		return 1
+	fi
+	if [ "$h" = claude ]; then
+		if ! handle_ok_claude "$s"; then
+			echo "pr-notifier: '$s' isn't a full session id" >&2
+			return 1
+		fi
+		lc "$s"
+		return 0
+	fi
+	if ! [[ $s =~ $handle_re ]] || ! "handle_ok_$h" "$s"; then
+		echo "pr-notifier: '$s' isn't a $h session handle" >&2
+		return 1
+	fi
+	printf '%s:%s' "$h" "$s"
+}
+
+key_harness() { case $1 in *:*) printf '%s' "${1%%:*}" ;; *) printf claude ;; esac; } # key_harness <key>
 
 # --- subscribe / unsubscribe / status --------------------------------------
 
+session_of() { # session_of <harness> <handle or "">: the session's key, from --session or, for Claude, CLAUDE_CODE_SESSION_ID; dies otherwise
+	local h=$1 s=$2
+	[ -n "$s" ] || [ "$h" != claude ] || s=${CLAUDE_CODE_SESSION_ID:-}
+	[ -n "$s" ] || die "no session: pass --session <handle> (a Claude Code session's own id is read from CLAUDE_CODE_SESSION_ID)"
+	session_key "$h" "$s" || exit 1
+}
+
+claude_cfg() { # claude_cfg: CLAUDE_CONFIG_DIR as a record keeps it
+	# Setting CLAUDE_CONFIG_DIR to the default root explicitly isn't the
+	# default root (the spike's Trap 3), so that value is recorded as unset.
+	local cfg=${CLAUDE_CONFIG_DIR:-}
+	cfg=${cfg%/}
+	[ "$cfg" != "$HOME/.claude" ] || cfg=
+	printf '%s' "$cfg"
+}
+
+claude_name() { # claude_name <session id>: its name in claude agents, best-effort (for the log and status only)
+	"$claude_bin" agents --json --all 2>/dev/null </dev/null |
+		jq -r --arg s "$1" '[.[]? | select(.sessionId == $s) | .name // empty] | last // empty' 2>/dev/null
+}
+
 cmd_subscribe() {
-	local ref= sid=${CLAUDE_CODE_SESSION_ID:-} name= have_name= cfg=${CLAUDE_CONFIG_DIR:-}
+	local ref= sid= harness=claude name= have_name= cfg=
 	while [ $# -gt 0 ]; do
 		case $1 in
 		--session) [ $# -ge 2 ] || usage; sid=$2; shift 2 ;;
+		--harness) [ $# -ge 2 ] || usage; harness=$2; shift 2 ;;
 		--name) [ $# -ge 2 ] || usage; name=$2; have_name=1; shift 2 ;;
 		-*) usage ;;
 		*) [ -z "$ref" ] || usage; ref=$1; shift ;;
@@ -288,18 +409,12 @@ cmd_subscribe() {
 	done
 	[ -n "$ref" ] || usage
 	ref=$(parse_ref "$ref") || die "'$ref' isn't <owner>/<repo>#<n>"
-	[ -n "$sid" ] || die "no session id: run this from a Claude Code session (CLAUDE_CODE_SESSION_ID) or pass --session"
-	[[ $sid =~ $session_re ]] || die "'$sid' isn't a full session id"
-	sid=$(lc "$sid")
-	# Setting CLAUDE_CONFIG_DIR to the default root explicitly isn't the
-	# default root (the spike's Trap 3), so that value is recorded as unset.
-	cfg=${cfg%/}
-	[ "$cfg" != "$HOME/.claude" ] || cfg=
-	if [ -z "$have_name" ]; then
-		# Best-effort: the name is for the log and status only.
-		name=$("$claude_bin" agents --json --all 2>/dev/null </dev/null |
-			jq -r --arg s "$sid" '[.[]? | select(.sessionId == $s) | .name // empty] | last // empty' 2>/dev/null)
-	fi
+	sid=$(session_of "$harness" "$sid") || exit 1
+	# The config root, name and PATH are Claude Code's; another harness's
+	# session records none of them, since its own delivery knows its session.
+	[ "$harness" != claude ] || cfg=$(claude_cfg)
+	# Best-effort: the name is for the log and status only.
+	[ -n "$have_name" ] || [ "$harness" != claude ] || name=$(claude_name "$sid")
 	load_settings
 	lock 300 || die "another pr-notifier command has held $lock_dir for five minutes; try again"
 	load_files
@@ -312,20 +427,21 @@ cmd_subscribe() {
 	# from a shell or another session) records no PATH: the caller's isn't the
 	# session's, so the one already recorded stays.
 	local own_path=
-	[ "$sid" != "$(lc "${CLAUDE_CODE_SESSION_ID:-}")" ] || own_path=${PATH:-}
+	[ "$harness" != claude ] || [ "$sid" != "$(lc "${CLAUDE_CODE_SESSION_ID:-}")" ] || own_path=${PATH:-}
 	edit "$work_registry" --arg pr "$ref" --arg sid "$sid" --arg name "$name" --arg cfg "$cfg" \
-		--arg at "$(iso $((now - 120)))" --arg path "$own_path" '
+		--arg at "$(iso $((now - 120)))" --arg path "$own_path" --arg h "$harness" '
 		(.subscriptions | map(select(.pr == $pr and .session_id == $sid)) | first) as $old
-		| (if $path == "" then ([(.subscriptions[], (.usage_watches // [])[]) | select(.session_id == $sid) | .path | strings] | last)
+		| (if $path == "" then ([(.subscriptions[], (.usage_watches // [])[], (.waits // [])[]) | select(.session_id == $sid) | .path | strings] | last)
 		   else $path end) as $p
 		| .subscriptions = [.subscriptions[] | select((.pr == $pr and .session_id == $sid) | not)
 		                    | if .session_id == $sid then .path = $p else . end]
-			+ [{pr: $pr, session_id: $sid, name: $name,
+			+ [{pr: $pr, session_id: $sid, harness: $h, name: $name,
 			    config_dir: (if $cfg == "" then null else $cfg end),
 			    path: $p,
 			    subscribed_at: ($old.subscribed_at // $at)}]
-		| if $path == "" or (has("usage_watches") | not) then .
-		  else .usage_watches |= map(if .session_id == $sid then .path = $path else . end) end' ||
+		| if $path == "" then .
+		  else (if has("usage_watches") then .usage_watches |= map(if .session_id == $sid then .path = $path else . end) else . end)
+		       | (if has("waits") then .waits |= map(if .session_id == $sid then .path = $path else . end) else . end) end' ||
 		die "can't update the registry"
 	save "$work_registry" "$registry"
 	log "subscribe pr=$ref session=$(short "$sid") name=$(jq -rn --arg n "$name" '$n | @json') root=${cfg:-default} path=$(if [ -n "$own_path" ]; then printf '%s' "$own_path" | awk -F: '{ print NF " entries" }' | tr ' ' _; else echo kept; fi)"
@@ -333,10 +449,11 @@ cmd_subscribe() {
 }
 
 cmd_unsubscribe() {
-	local ref= sid=${CLAUDE_CODE_SESSION_ID:-} watch= had=
+	local ref= sid= harness=claude watch= had=
 	while [ $# -gt 0 ]; do
 		case $1 in
 		--session) [ $# -ge 2 ] || usage; sid=$2; shift 2 ;;
+		--harness) [ $# -ge 2 ] || usage; harness=$2; shift 2 ;;
 		# The session's usage watch goes too, under the same lock, once this
 		# was its last subscription: a session done with every PR it watched
 		# is done with its work (ticket-workflow's pr-subscription.sh passes
@@ -349,12 +466,13 @@ cmd_unsubscribe() {
 	done
 	[ -n "$ref" ] || usage
 	ref=$(parse_ref "$ref") || die "'$ref' isn't <owner>/<repo>#<n>"
-	[ -n "$sid" ] || die "no session id: run this from a Claude Code session (CLAUDE_CODE_SESSION_ID) or pass --session"
-	[[ $sid =~ $session_re ]] || die "'$sid' isn't a full session id"
-	sid=$(lc "$sid")
+	sid=$(session_of "$harness" "$sid") || exit 1
+	load_settings
 	lock 300 || die "another pr-notifier command has held $lock_dir for five minutes; try again"
 	load_files
 	unsubscribe "$ref" "$sid" requested
+	# A session done with its PR is done waiting on it too.
+	drop_waits "$sid" "$ref" "" requested
 	if [ -n "$watch" ] && ! jq -e --arg s "$sid" 'any(.subscriptions[]; .session_id == $s)' "$work_registry" >/dev/null &&
 		usage_unwatch "$sid" requested; then
 		had=1
@@ -393,9 +511,10 @@ cmd_usage_watch() { # a standing wish: if a usage limit cuts this session off, w
 	[ "$sid" != "$(lc "${CLAUDE_CODE_SESSION_ID:-}")" ] || own_path=${PATH:-}
 	edit "$work_registry" --arg sid "$sid" --arg name "$name" --arg cfg "$cfg" --arg at "$now_iso" --arg path "$own_path" '
 		((.usage_watches // []) | map(select(.session_id == $sid)) | first) as $old
-		| (if $path == "" then ([(.subscriptions[], (.usage_watches // [])[]) | select(.session_id == $sid) | .path | strings] | last)
+		| (if $path == "" then ([(.subscriptions[], (.usage_watches // [])[], (.waits // [])[]) | select(.session_id == $sid) | .path | strings] | last)
 		   else $path end) as $p
 		| .subscriptions |= map(if .session_id == $sid then .path = $p else . end)
+		| (if has("waits") then .waits |= map(if .session_id == $sid then .path = $p else . end) else . end)
 		| .usage_watches = [(.usage_watches // [])[] | select(.session_id != $sid)]
 			+ [{session_id: $sid, name: $name, config_dir: (if $cfg == "" then null else $cfg end),
 			    path: $p, since: ($old.since // $at)}]' || die "can't update the registry"
@@ -468,6 +587,136 @@ unsubscribe() { # unsubscribe <ref> <session id> <reason>: drops the subscriptio
 	log "unsubscribe pr=$ref session=$(short "$sid") reason=$3"
 }
 
+# --- waits (#358) -------------------------------------------------------------
+
+# A wait is one session's wish to be woken once one state of one PR settles
+# on one head: its CI (ci), the review bot's review (review), or GitHub's
+# mergeability (mergeable), as ticket-workflow's scripts/pr-wait.sh defines
+# each, vendored here. It isn't a subscription: it reads the PR through
+# pr-wait.sh, not the timeline, and its wake carries its own event only. Each
+# check reads each open wait (waits_pass) with pr-wait.sh --once, which keeps
+# the wait's clocks in waits/<id>.json, and a settled read, a deadline that
+# passed, an outage the ladder couldn't outlast, or reads that kept failing
+# end it with one event for its session (wait_end).
+
+new_id() { od -An -N4 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n'; }
+
+cmd_wait() {
+	local ref= kind= head= timeout=1800 bot= sid= harness=claude name= have_name= in_place=false cfg= own_path= id checked replaced old
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--in-place) in_place=true; shift; continue ;;
+		-*) [ $# -ge 2 ] || usage ;;
+		esac
+		case $1 in
+		--for) kind=$2 ;;
+		--head) head=$2 ;;
+		--timeout) timeout=$(dur "$2") || die "--timeout '$2' isn't a duration (seconds, or a number with s, m or h)" ;;
+		--bot) bot=$2 ;;
+		--session) sid=$2 ;;
+		--harness) harness=$2 ;;
+		--name) name=$2; have_name=1 ;;
+		-*) usage ;;
+		*) [ -z "$ref" ] || usage; ref=$1; shift; continue ;;
+		esac
+		shift 2
+	done
+	[ -n "$ref" ] && [ -n "$kind" ] && [ -n "$head" ] || usage
+	ref=$(parse_ref "$ref") || die "'$ref' isn't <owner>/<repo>#<n>"
+	case $kind in ci | review | mergeable) ;; *) die "--for must be ci, review or mergeable" ;; esac
+	[[ $head =~ ^[0-9a-f]{40}$ ]] || die "--head '$head' isn't a full 40-character commit sha"
+	if [ -n "$bot" ]; then
+		[ "$kind" = review ] || die "--bot is for --for review only"
+		[[ $bot =~ ^[a-z0-9-]{1,40}$ ]] || die "--bot '$bot' isn't a bot name"
+	fi
+	[ "$timeout" -ge 60 ] && [ "$timeout" -le 21600 ] || die "--timeout must be from 1m to 6h"
+	sid=$(session_of "$harness" "$sid") || exit 1
+	# --in-place and the config root, name and PATH are Claude Code's, as for
+	# subscribe: another harness's delivery decides how its session is reached.
+	if [ "$harness" = claude ]; then
+		cfg=$(claude_cfg)
+		[ -n "$have_name" ] || name=$(claude_name "$sid")
+		[ "$sid" != "$(lc "${CLAUDE_CODE_SESSION_ID:-}")" ] || own_path=${PATH:-}
+	else
+		in_place=false
+	fi
+	load_settings
+	lock 300 || die "another pr-notifier command has held $lock_dir for five minutes; try again"
+	load_files
+	# The one promise a wait makes is a wake, so a check job that isn't
+	# running refuses it, and the caller waits in-turn instead.
+	checked=$(jq -r '.checked_at // 0 | floor' "$work_state")
+	if [ $((now - checked)) -gt "$wait_liveness" ]; then
+		log "wait-refused pr=$ref session=$(short "$sid") for=$kind reason=check-not-running last-check=$([ "$checked" -gt 0 ] && iso "$checked" || echo never)"
+		die "the notifier's check $([ "$checked" -gt 0 ] && echo "last ran at $(iso "$checked")" || echo "hasn't run yet"), so no wake can be promised; wait in-turn instead"
+	fi
+	id=$(new_id)
+	[[ $id =~ ^[0-9a-f]{8}$ ]] || die "can't make a wait id"
+	# One open wait per session, PR and kind: a new one replaces the old.
+	replaced=$(jq -r --arg s "$sid" --arg pr "$ref" --arg k "$kind" \
+		'[(.waits // [])[] | select(.session_id == $s and .pr == $pr and .for == $k) | .id] | join(" ")' "$work_registry")
+	edit "$work_registry" --arg id "$id" --arg s "$sid" --arg h "$harness" --arg pr "$ref" --arg k "$kind" --arg head "$head" \
+		--arg bot "$bot" --argjson t "$timeout" --argjson now "$now" --arg name "$name" --arg cfg "$cfg" --arg path "$own_path" \
+		--argjson ip "$in_place" '
+		(if $path == "" then ([(.subscriptions[], (.usage_watches // [])[], (.waits // [])[]) | select(.session_id == $s) | .path | strings] | last)
+		 else $path end) as $p
+		| .waits = [(.waits // [])[] | select((.session_id == $s and .pr == $pr and .for == $k) | not)]
+			+ [{id: $id, session_id: $s, harness: $h, name: $name, pr: $pr, for: $k, head: $head,
+			    bot: (if $bot == "" then null else $bot end), timeout: $t, registered_at: $now, deadline: ($now + $t),
+			    in_place: $ip, config_dir: (if $cfg == "" then null else $cfg end), path: $p}]' ||
+		die "can't update the registry"
+	for old in $replaced; do forget_wait "$old"; done
+	save_files
+	log "wait id=$id pr=$ref session=$(short "$sid") harness=$harness for=$kind head=${head:0:12} deadline=$(iso $((now + timeout)))$([ "$in_place" = false ] || echo ' in-place')${replaced:+ replaced=$(printf '%s' "$replaced" | tr ' ' ,)}"
+	echo "pr-notifier: waiting on $kind for $ref at ${head:0:12} for $(short "$sid") until $(iso $((now + timeout))) (wait $id)"
+}
+
+forget_wait() { # forget_wait <id>: drops what a check kept about a wait no longer open
+	[[ $1 =~ ^[0-9a-f]{8}$ ]] || return 0
+	rm -f "$waits_dir/$1.json"
+	edit "$work_state" --arg i "$1" 'if .waits then .waits |= del(.[$i]) else . end'
+}
+
+drop_waits() { # drop_waits <session key> [<ref>] [kind] <reason>: its open waits (on that PR, of that kind) go, unended
+	local key=$1 ref=${2:-} kind=${3:-} why=${4:-requested} ids id
+	ids=$(jq -r --arg s "$key" --arg pr "$ref" --arg k "$kind" \
+		'[(.waits // [])[] | select(.session_id == $s and ($pr == "" or .pr == $pr) and ($k == "" or .for == $k)) | .id] | join(" ")' \
+		"$work_registry")
+	[ -n "$ids" ] || return 1
+	edit "$work_registry" --arg s "$key" --arg pr "$ref" --arg k "$kind" \
+		'.waits = [(.waits // [])[] | select((.session_id == $s and ($pr == "" or .pr == $pr) and ($k == "" or .for == $k)) | not)]'
+	for id in $ids; do
+		forget_wait "$id"
+		log "unwait id=$id session=$(short "$key")${ref:+ pr=$ref} reason=$why"
+	done
+}
+
+cmd_unwait() {
+	local ref= kind= sid= harness=claude
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--for) [ $# -ge 2 ] || usage; kind=$2; shift 2 ;;
+		--session) [ $# -ge 2 ] || usage; sid=$2; shift 2 ;;
+		--harness) [ $# -ge 2 ] || usage; harness=$2; shift 2 ;;
+		-*) usage ;;
+		*) [ -z "$ref" ] || usage; ref=$1; shift ;;
+		esac
+	done
+	[ -n "$ref" ] || usage
+	ref=$(parse_ref "$ref") || die "'$ref' isn't <owner>/<repo>#<n>"
+	case $kind in '' | ci | review | mergeable) ;; *) die "--for must be ci, review or mergeable" ;; esac
+	sid=$(session_of "$harness" "$sid") || exit 1
+	load_settings
+	lock 300 || die "another pr-notifier command has held $lock_dir for five minutes; try again"
+	load_files
+	if drop_waits "$sid" "$ref" "$kind" requested; then
+		save_files
+		echo "pr-notifier: stopped $(short "$sid")'s ${kind:+$kind }wait on $ref"
+	else
+		echo "pr-notifier: $(short "$sid") had no ${kind:+$kind }wait on $ref"
+	fi
+}
+
 cmd_status() {
 	local json=
 	case ${1:-} in --json) json=1 ;; '') ;; *) usage ;; esac
@@ -475,18 +724,39 @@ cmd_status() {
 	[ ! -f "$registry" ] || reg=$(cat "$registry")
 	[ ! -f "$state_file" ] || st=$(cat "$state_file")
 	load_settings
+	# Each open wait with what the checks last read of it, and whether it is
+	# overdue: past its deadline (or, in an outage, past the ladder's next
+	# try), plus one outage window and wait_grace, and still open, which a
+	# running check never lets happen. So it means the job isn't running (or
+	# can't read), and a session parked on it won't be woken: the tier above
+	# reads it (#358's second line of defense). status reads only files, so it
+	# works with the job dead.
+	local views='def short_key: if test(":") then . else .[0:8] end;
+		def waits_view($reg; $st; $now; $grace; $win):
+		  [($reg.waits // [])[] | (($st.waits // {})[.id] // {}) as $w
+		   | . + {last: ($w.last // null), outage: ($w.outage // null),
+		          overdue: ($now > ((if $w.outage then ($w.outage.next_try_at // 0) else .deadline end) + $win + $grace))}];
+		def check_stale($st; $now; $live): $now - ($st.checked_at // 0) > $live; '
 	if [ -n "$json" ]; then
-		jq -n --argjson reg "$reg" --argjson st "$st" \
-			'{subscriptions: $reg.subscriptions, usage_watches: ($reg.usage_watches // []), pending: ($st.pending // {}),
-			  usage: ($st.usage // {}), usage_roots: ($st.usage_roots // {}), feed: ($st.feed // {}), pr_poll: ($st.pr_poll // {})}'
+		jq -n --argjson reg "$reg" --argjson st "$st" --argjson now "$now" --argjson grace "$wait_grace" --argjson win "$outage_window" \
+			--argjson live "$wait_liveness" "$views"'
+			{subscriptions: $reg.subscriptions, usage_watches: ($reg.usage_watches // []), waits: waits_view($reg; $st; $now; $grace; $win),
+			  pending: ($st.pending // {}), usage: ($st.usage // {}), usage_roots: ($st.usage_roots // {}), feed: ($st.feed // {}),
+			  pr_poll: ($st.pr_poll // {}), checked_at: ($st.checked_at // null), check_stale: check_stale($st; $now; $live)}'
 		return
 	fi
 	jq -nr --argjson reg "$reg" --argjson st "$st" --argjson now "$now" --argjson bound "$hold_bound" --arg on "$pr_poll_on" \
-		--arg uon "$usage_on" --argjson slack "$usage_slack" --arg pre "$usage_wait_re" "$usage_defs"'
+		--arg uon "$usage_on" --argjson slack "$usage_slack" --arg pre "$usage_wait_re" --argjson grace "$wait_grace" \
+		--argjson win "$outage_window" --argjson live "$wait_liveness" "$usage_defs$views"'
 		def ago($t): "\((($now - $t) / 60) | floor)m";
 		($st.pending // {}) as $p
-		| "pr-notifier: \($reg.subscriptions | length) subscription(s), \($p | length) session(s) with held events",
-		  ($reg.subscriptions[] | "subscription \(.pr) session=\(.session_id[0:8]) name=\(.name | @json) root=\(.config_dir // "default") since=\(.subscribed_at) path=\(if (.path | type) == "string" then "recorded" else "none" end)"),
+		| "pr-notifier: \($reg.subscriptions | length) subscription(s), \(($reg.waits // []) | length) wait(s), \($p | length) session(s) with held events",
+		  "check last=\(if $st.checked_at then ($st.checked_at | todate) else "never" end)\(if check_stale($st; $now; $live) then " STALE" else "" end)",
+		  ($reg.subscriptions[] | "subscription \(.pr) session=\(.session_id | short_key) name=\(.name | @json) root=\(.config_dir // "default") since=\(.subscribed_at) path=\(if (.path | type) == "string" then "recorded" else "none" end)"),
+		  (waits_view($reg; $st; $now; $grace; $win)[]
+		    | "wait \(.id) \(.pr) for=\(.for) head=\(.head[0:12]) session=\(.session_id | short_key) name=\(.name | @json)\(if (.harness // "claude") != "claude" then " harness=\(.harness)" else "" end)\(if .in_place then " in-place" else "" end) deadline=\(.deadline | todate) last=\(.last // "unread")"
+		      + (if .outage then " outage tries=\(.outage.tries) next-try=\(.outage.next_try_at | todate)" else "" end)
+		      + (if .overdue then " OVERDUE" else "" end)),
 		  (($reg.usage_watches // [])[] | (($st.usage // {})[.session_id] // {}) as $u
 		    | "usage-watch session=\(.session_id[0:8]) name=\(.name | @json) root=\(.config_dir // "default") since=\(.since)\(if .auto == true then " via=hook" else "" end)"
 		      + (if $uon != "true" then " off"
@@ -498,7 +768,7 @@ cmd_status() {
 		      + " read=\(if $u.read_at then ($u.read_at | todate) else "never" end)"),
 		  (($st.usage_roots // {}) | to_entries[] | select((.value.hold_until // 0) > $now)
 		    | "usage-root \(.key) held until=\(.value.hold_until | todate) limit=\(.value.hold_limit // "unknown")"),
-		  ($p | to_entries[] | "held session=\(.key[0:8]) events=\(.value.events | length) for=\(ago(.value.first_at)) last=\(.value.last_hold // "none")\(if $now - .value.first_at >= $bound and ((.value.last_hold // "") | test($pre) | not) then " STALE" else "" end)"),
+		  ($p | to_entries[] | "held session=\(.key | short_key) events=\(.value.events | length)\([.value.events[] | select(.kind == "wait")] | if length > 0 then " waits=\(length)" else "" end) for=\(ago(.value.first_at)) last=\(.value.last_hold // "none")\(if $now - .value.first_at >= $bound and ((.value.last_hold // "") | test($pre) | not) then " STALE" else "" end)"),
 		  (($st.feed // {}) | "feed last=\(.last_poll_iso // "never") status=\(.last_status // "none")"),
 		  (($st.pr_poll // {}) | if $on != "true" then "pr-poll off"
 		    else "pr-poll last=\(.last_iso // "never") status=\(.last_status // "none") mode=\(.mode // "normal") prs=\(.prs // 0) unread=\(.unread // 0) cost=\(.cost // "?") remaining=\(.remaining // "?")/\(.limit // "?") next=\(if (.next_at // 0) > 0 then (.next_at | todate) else "now" end)" end)'
@@ -1078,12 +1348,13 @@ hold() { # hold <session id> <reason>: logged when the reason changes, and every
 	log "hold session=$(short "$1") reason=$2"
 }
 
-drop_session() { # drop_session <session id> <reason>: it can't be woken, so its subscriptions and usage watch go
+drop_session() { # drop_session <session id> <reason>: it can't be woken, so its subscriptions, waits and usage watch go
 	local sid=$1 ref
 	jq -r --arg s "$sid" '.subscriptions[] | select(.session_id == $s) | .pr' "$work_registry" >"$run_tmp/drop"
 	while IFS= read -r ref; do
 		[ -z "$ref" ] || unsubscribe "$ref" "$sid" "$2"
 	done <"$run_tmp/drop"
+	drop_waits "$sid" "" "" "$2"
 	usage_unwatch "$sid" "$2"
 	edit "$work_state" --arg s "$sid" '.pending |= del(.[$s])'
 }
@@ -1126,7 +1397,7 @@ listing_doubt() { # listing_doubt <config dir> <session id>: why that root's lis
 	listing=$(agents "$1") || return 0
 	jq -r --arg c "$1" --arg s "$2" --argjson l "$listing" '
 		if any($l[]; (.sessionId | type) == "string") | not then "the listing shows no session"
-		else [(.subscriptions[], (.usage_watches // [])[]) | select((.config_dir // "") == $c and .session_id != $s) | .session_id] | unique
+		else [(.subscriptions[], (.usage_watches // [])[], (.waits // [])[]) | select((.config_dir // "") == $c and .session_id != $s) | .session_id] | unique
 		  | if length > 0 and (any(.[]; . as $o | any($l[]; .sessionId == $o)) | not)
 		    then "no other session subscribed or watched in its root is listed either" else empty end
 		end' "$work_registry"
@@ -1164,7 +1435,7 @@ resume_path() { # resume_path <session id>: its recorded PATH, then any of wake_
 	# Absolute entries only, each once. Merging means a PATH recorded while
 	# degraded (say, by a session once woken under a bare one) can't persist.
 	local rec
-	rec=$(jq -r --arg s "$1" '[(.subscriptions[], (.usage_watches // [])[]) | select(.session_id == $s) | .path | strings] | last // empty' "$work_registry")
+	rec=$(jq -r --arg s "$1" '[(.subscriptions[], (.usage_watches // [])[], (.waits // [])[]) | select(.session_id == $s) | .path | strings] | last // empty' "$work_registry")
 	jq -rn --arg a "$rec" --arg b "$wake_path" '
 		[($a, $b) | split(":")[] | select(startswith("/"))]
 		| reduce .[] as $e ([]; if any(.[]; . == $e) then . else . + [$e] end) | join(":")'
@@ -1547,7 +1818,55 @@ reconcile_relays() { # reconcile_relays <session id> <config dir>: confirms the 
 	done <<<"$ids"
 }
 
-deliver() { # deliver <session id>: the spike's state table, first match wins
+deliver() { # deliver <session key>: one session's held events, by its harness's own delivery
+	# The one entry point, for check and for anything else that delivers to
+	# one session under the lock (prepare_delivery first). Every Claude-only
+	# decision (claude agents rows, the usage hold, PATHs, kinds, cwds,
+	# stop-then-resume) is deliver_claude's, below this dispatch, so another
+	# harness's session never reaches one.
+	case $1 in
+	*:*) deliver_harness "$1" ;;
+	*) deliver_claude "$1" ;;
+	esac
+}
+
+prepare_delivery() { # sets what delivery reads: the claude binary's path and the delivery budget's start
+	claude_path=$(command -v "$claude_bin" 2>/dev/null) || claude_path=$claude_bin
+	delivery_start=$SECONDS
+}
+
+deliver_harness() { # deliver_harness <key>: another harness's session, through its deliver_<harness> (the contract at session_key)
+	local key=$1 h rc next
+	h=$(key_harness "$key")
+	if ! declare -F "deliver_$h" >/dev/null; then
+		# Registered under a harness this install no longer has (a plugin
+		# downgrade): held, and reported stale like any other hold.
+		hold "$key" "no delivery for harness $h"
+		return
+	fi
+	! over_budget "$key" || return
+	next=$(jq -r --arg s "$key" '.pending[$s].next_wake_at // 0 | floor' "$work_state")
+	if [ "$now" -lt "$next" ]; then
+		hold "$key" "wake-backoff until $(iso "$next")"
+		return
+	fi
+	# The wake text goes as a file, never an argument: it can be long, and
+	# its quoted text is data.
+	wake_prompt "$key" >"$run_tmp/wake.txt"
+	"deliver_$h" "$key" "$run_tmp/wake.txt" </dev/null >"$run_tmp/deliver.out" 2>&1
+	rc=$?
+	case $rc in
+	0) finish_wake "$key" "$h" ;;
+	75) hold "$key" "busy ($h)" ;;
+	*)
+		back_off "$key" wake_failures next_wake_at
+		hold "$key" "wake-failed ($h) rc=$rc"
+		log "wake-failed session=$(short "$key") harness=$h rc=$rc detail=$(head -n 1 "$run_tmp/deliver.out" | head -c 200 | jq -Rrs '@json')"
+		;;
+	esac
+}
+
+deliver_claude() { # deliver_claude <session id>: the spike's state table, first match wins
 	local sid=$1 cfg row id cwd pid status st kind next tries outstanding why inflight updated tempo worker at uhold
 	# A watched session a usage limit cut off, whose reset wake hasn't
 	# landed: a wake now starts a turn the limit rejects, which costs nothing
@@ -1620,6 +1939,15 @@ deliver() { # deliver <session id>: the spike's state table, first match wins
 		IFS=$us read -r id cwd pid status st kind <<<"$row"
 		if [ -z "$row" ] || [ -n "$pid" ]; then
 			hold "$sid" "changed since the listing; next check"
+			return
+		fi
+		# A wait's wake goes to a terminal session only in place (#358): a
+		# resume would bring it back as a background session after its owner
+		# closed it. So it is held until the session is open again (a relay
+		# then delivers it), as is a wait registered in place.
+		if jq -e --arg s "$sid" --arg k "$kind" 'any(.pending[$s].events[]?; .kind == "wait" and ($k != "background" or .in_place == true))' \
+			"$work_state" >/dev/null; then
+			hold "$sid" "closed terminal session; a wait's wake goes only in place, once it is open again"
 			return
 		fi
 		if [ -z "$cwd" ] || [ ! -d "$cwd" ]; then
@@ -1806,7 +2134,7 @@ stop_and_resume() { # stop_and_resume <session id> <config dir> <short id> <cwd>
 # the usual delivery (deliver), a few sessions per root at a time.
 
 session_cfg() { # session_cfg <session id>: the config dir its subscriptions or usage watch recorded, or nothing
-	jq -r --arg s "$1" '[(.subscriptions[], (.usage_watches // [])[]) | select(.session_id == $s)] | last | .config_dir // empty' "$work_registry"
+	jq -r --arg s "$1" '[(.subscriptions[], (.usage_watches // [])[], (.waits // [])[]) | select(.session_id == $s)] | last | .config_dir // empty' "$work_registry"
 }
 
 # Each watched session's record (state.json's usage.<session id>) says, of
@@ -2085,7 +2413,7 @@ usage_signups() { # takes in the sign-ups hooks/usage-signup.sh left, each as an
 			edit "$work_registry" --slurpfile su "$g" --arg s "$sid" '
 				($su[0] + {session_id: $s}) as $u
 				| ((.usage_watches // []) | map(select(.session_id == $s)) | first) as $old
-				| (([(.subscriptions[], (.usage_watches // [])[]) | select(.session_id == $s) | .path | strings] | last) // $u.path) as $p
+				| (([(.subscriptions[], (.usage_watches // [])[], (.waits // [])[]) | select(.session_id == $s) | .path | strings] | last) // $u.path) as $p
 				| .usage_watches = [(.usage_watches // [])[] | select(.session_id != $s)]
 					+ [{session_id: $s, name: ($old.name // ""), config_dir: $u.config_dir, path: $p,
 					    since: ($old.since // ($u.at | todate))}
@@ -2167,6 +2495,146 @@ usage_pass() { # reads each watched session's last turn, once a usage_interval, 
 	usage_queue
 }
 
+# --- check: waits (#358) ----------------------------------------------------------
+
+# What the checks keep about each open wait (state.json's waits.<id>): when
+# to read it next (next_at), the state its last read showed (last), reads in
+# a row that failed outright (errors), since when its reads have looked like
+# an outage (unavailable_since), and the outage ladder once one has started
+# (outage: the tries that failed so far, when the next one starts, and when
+# the one under way started). The clocks pr-wait.sh keeps are in its own
+# file, waits/<id>.json.
+
+wait_errors=3 # reads in a row that fail outright (pr-wait.sh's exit 2) before the wait ends in an error
+
+outage_ladder() { # the ladder's steps in seconds, from pr-wait.sh, the one definition (#358)
+	local l
+	l=$(bash "$pr_wait" outage-ladder 2>/dev/null </dev/null)
+	[[ $l =~ ^[0-9]+( [0-9]+)*$ ]] || l='900 3600 14400'
+	printf '%s' "$l"
+}
+
+wait_end() { # wait_end <id> <outcome> [last state] [tries]: ends the wait, queueing one event for its session
+	local id=$1 outcome=$2 last=${3:-} tries=${4:-} line
+	edit "$work_state" --slurpfile reg "$work_registry" --arg i "$id" --arg o "$outcome" --arg l "$last" --arg t "$tries" \
+		--argjson now "$now" --arg iso "$now_iso" '
+		([($reg[0].waits // [])[] | select(.id == $i)] | first) as $w
+		| if $w == null then . else
+			($w.pr | capture("\\A(?<p>[^#]+)#(?<n>[0-9]+)\\z")) as $r
+			| .pending[$w.session_id] //= {first_at: $now, events: []}
+			| .pending[$w.session_id].events += [{kind: "wait", key: "wait:\($i)", at: $iso, pr: $w.pr,
+				pr_url: "https://github.com/\($r.p)/pull/\($r.n)",
+				pr_state: (if $o == "merged" or $o == "closed" then $o else "open" end),
+				in_place: ($w.in_place == true),
+				details: ({for: $w.for, outcome: $o, head: $w.head,
+				           registered: ($w.registered_at | todate), deadline: ($w.deadline | todate)}
+				          + (if $l == "" then {} else {last: $l} end)
+				          + (if $t == "" then {} else {tries: ($t | tonumber)} end))}]
+			# A new event earns the session fresh relay tries, as examine gives one.
+			| .pending[$w.session_id] |= del(.relay_unconfirmed)
+		  end'
+	line=$(jq -r --arg i "$id" '(.waits // [])[] | select(.id == $i)
+		| "pr=\(.pr) session=\(.session_id | if test(":") then . else .[0:8] end) for=\(.for) head=\(.head[0:12])"' "$work_registry")
+	edit "$work_registry" --arg i "$id" '.waits = [(.waits // [])[] | select(.id != $i)]'
+	forget_wait "$id"
+	log "wait-end id=$id $line outcome=$outcome${last:+ last=$last}${tries:+ tries=$tries}"
+}
+
+wait_read() { # wait_read <id> <session key> <ref> <kind> <head> <bot> <timeout> <deadline>: one read of one wait, if due
+	local id=$1 key=$2 ref=$3 kind=$4 head=$5 bot=$6 timeout=$7 deadline=$8
+	local next tries try_at try_started since errors out code word steps
+	read -r next tries try_at try_started since errors <<<"$(jq -r --arg i "$id" '(.waits // {})[$i] // {}
+		| "\(.next_at // 0 | floor) \(.outage.tries // -1) \(.outage.next_try_at // 0 | floor) \(.outage.try_started // 0 | floor) \(.unavailable_since // 0 | floor) \(.errors // 0)"' "$work_state")"
+	# In an outage, nothing is read until the ladder's next try; otherwise
+	# once a wait_interval, less three seconds of slack, so a pace of 30
+	# reads every other check.
+	if [ "$tries" -ge 0 ] && [ "$now" -lt "$try_at" ]; then return 0; fi
+	[ "$now" -ge "$next" ] || return 0
+	mkdir -p "$waits_dir" || return 0
+	# --timeout is this one read's budget (ONE READ, in pr-wait.sh's header),
+	# so no read holds the lock past it.
+	out=$(PR_WAIT_GH=$gh_bin PR_WAIT_NOW=$now bash "$pr_wait" "$kind" "${ref##*#}" -R "${ref%#*}" --head "$head" \
+		${bot:+--bot "$bot"} --once --state "$waits_dir/$id.json" --timeout 90s </dev/null 2>"$run_tmp/wait.err")
+	code=$?
+	# Its last line: "<kind> #<n> <sha12>: <state>[ <detail>]".
+	out=${out##*$'\n'}
+	word=${out#*: }
+	word=${word%% *}
+	[[ $word =~ ^[a-z]{1,20}$ ]] || word=unknown
+	edit "$work_state" --arg i "$id" --argjson next $((now + wait_interval - 3)) --arg w "$word" \
+		'.waits[$i] = ((.waits[$i] // {}) + {next_at: $next, last: $w})'
+	case $code in
+	0 | 1 | 3 | 5 | 6)
+		wait_end "$id" "$word"
+		;;
+	8)
+		# GitHub answered and nothing has settled: an outage under way is over,
+		# and the wait goes on with a fresh deadline, as an in-turn wait run
+		# again would get a fresh timeout.
+		if [ "$tries" -ge 0 ]; then
+			edit "$work_registry" --arg i "$id" --argjson d $((now + timeout)) \
+				'.waits |= map(if .id == $i then .deadline = $d else . end)'
+			log "wait-outage-over id=$id tries=$tries deadline=$(iso $((now + timeout)))"
+			deadline=$((now + timeout))
+		fi
+		edit "$work_state" --arg i "$id" '.waits[$i] |= del(.outage, .unavailable_since, .errors)'
+		[ "$now" -lt "$deadline" ] || wait_end "$id" timeout "$word"
+		;;
+	7)
+		# What looks like an outage: the deadline waits on it. Once reads have
+		# looked so for outage_window (the in-turn script's own window), the
+		# ladder takes over: a try at each step, each as long as that window,
+		# and the outcome unavailable when the last one fails.
+		edit "$work_state" --arg i "$id" --argjson now "$now" \
+			'.waits[$i] |= (del(.errors) | .unavailable_since //= $now)'
+		[ "$since" -gt 0 ] || since=$now
+		steps=($(outage_ladder))
+		if [ "$tries" -ge 0 ]; then
+			[ "$try_started" -gt 0 ] || {
+				try_started=$now
+				edit "$work_state" --arg i "$id" --argjson now "$now" '.waits[$i].outage.try_started = $now'
+			}
+			[ $((now - try_started)) -ge "$outage_window" ] || return 0
+			tries=$((tries + 1))
+			if [ "$tries" -ge "${#steps[@]}" ]; then
+				wait_end "$id" unavailable unavailable "$tries"
+				return 0
+			fi
+			edit "$work_state" --arg i "$id" --argjson t "$tries" --argjson at $((now + steps[tries])) \
+				'.waits[$i].outage = {tries: $t, next_try_at: $at}'
+			log "wait-outage id=$id tries=$tries next-try=$(iso $((now + steps[tries])))"
+		elif [ $((now - since)) -ge "$outage_window" ]; then
+			edit "$work_state" --arg i "$id" --argjson at $((now + steps[0])) \
+				'.waits[$i].outage = {tries: 0, next_try_at: $at}'
+			log "wait-outage id=$id tries=0 next-try=$(iso $((now + steps[0]))) detail=$(head -n 1 "$run_tmp/wait.err" | head -c 200 | jq -Rrs '@json')"
+		fi
+		;;
+	*)
+		# A read that failed outright (exit 2), or anything else pr-wait.sh
+		# shouldn't print: a few in a row end the wait, as the in-turn
+		# script's retries would.
+		errors=$((errors + 1))
+		edit "$work_state" --arg i "$id" --argjson e "$errors" '.waits[$i].errors = $e'
+		log "wait-error id=$id rc=$code errors=$errors detail=$(head -n 1 "$run_tmp/wait.err" | head -c 200 | jq -Rrs '@json')"
+		if [ "$errors" -ge "$wait_errors" ]; then
+			wait_end "$id" error error
+		elif [ "$since" -eq 0 ] && [ "$tries" -lt 0 ] && [ "$now" -ge "$deadline" ]; then
+			wait_end "$id" timeout error
+		fi
+		;;
+	esac
+}
+
+waits_pass() { # reads each open wait that is due, and ends those that settled
+	local id key ref kind head bot timeout deadline
+	jq -r '(.waits // [])[] | [.id, .session_id, .pr, .for, .head, (.bot // ""), (.timeout | tostring), (.deadline | tostring)]
+		| join("\u001f")' "$work_registry" >"$run_tmp/waits"
+	while IFS=$us read -r id key ref kind head bot timeout deadline; do
+		[[ $id =~ ^[0-9a-f]{8}$ ]] || continue
+		wait_read "$id" "$key" "$ref" "$kind" "$head" "$bot" "$timeout" "$deadline"
+	done <"$run_tmp/waits"
+}
+
 report_stale() {
 	local line
 	# A hold waiting for a usage limit to reset isn't stuck: it ends at the
@@ -2194,7 +2662,11 @@ cmd_check() {
 	fi
 	load_files
 	claude_path=$(command -v "$claude_bin" 2>/dev/null) || claude_path=$claude_bin
-	if jq -e '(.subscriptions | length) == 0 and ((.usage_watches // []) | length) == 0' "$work_registry" >/dev/null &&
+	# When a check last ran, which `wait` reads before it promises a wake
+	# (#358): recorded on every check, the idle ones included.
+	edit "$work_state" --argjson now "$now" '.checked_at = $now'
+	if jq -e '(.subscriptions | length) == 0 and ((.usage_watches // []) | length) == 0 and ((.waits // []) | length) == 0' \
+		"$work_registry" >/dev/null &&
 		jq -e '(.pending // {} | length) == 0' "$work_state" >/dev/null &&
 		! ls "$home/signups/"*.json >/dev/null 2>&1 && ! ls "$home/signups/taken/"*.json >/dev/null 2>&1; then
 		# Logged once an hour, not every 15 seconds: the line shows the job
@@ -2211,6 +2683,7 @@ cmd_check() {
 	poll_prs
 	examine_due
 	usage_pass
+	waits_pass
 	local sid off
 	# Sessions take turns going first: a few slow ones early in a fixed order
 	# could otherwise spend delivery_budget on every check, and the rest
@@ -2219,7 +2692,7 @@ cmd_check() {
 	jq -r --argjson off "$off" '.pending // {} | keys | (length) as $n
 		| if $n == 0 then empty else (.[($off % $n):] + .[:($off % $n)])[] end' "$work_state" >"$run_tmp/sessions"
 	edit "$work_state" --argjson off "$off" '.feed.delivery_turn = $off + 1'
-	delivery_start=$SECONDS # the poll and the PR reads above don't count against delivery_budget
+	prepare_delivery # the poll and the PR reads above don't count against delivery_budget
 	while IFS= read -r sid; do
 		[ -n "$sid" ] || continue
 		deliver "$sid"
@@ -2232,6 +2705,8 @@ cmd_check() {
 case ${1:-} in
 subscribe) shift; cmd_subscribe "$@" ;;
 unsubscribe) shift; cmd_unsubscribe "$@" ;;
+wait) shift; cmd_wait "$@" ;;
+unwait) shift; cmd_unwait "$@" ;;
 usage-watch) shift; cmd_usage_watch "$@" ;;
 usage-unwatch) shift; cmd_usage_unwatch "$@" ;;
 status) shift; cmd_status "$@" ;;
