@@ -2234,6 +2234,24 @@ chmod 000 "$HOME/.claude/projects/p/$SID.jsonl"
 nt $((CUT + 10)) check 2>"$tmp/err5"
 chmod 644 "$HOME/.claude/projects/p/$SID.jsonl"
 record 0 'an unreadable transcript is read as unknown, with no jq error' "$(grep -c 'jq: error\|Invalid' "$tmp/err5")"
+# The final self-review of a79e7af, landed on the spawner's word: a
+# sign-up for a session already watched has its cut-off read in the same
+# check, though its transcript was read under usage_interval ago, so its
+# held PR event waits for the reset rather than being relayed into it.
+reset
+CLAUDE_CODE_SESSION_ID=$SID nt "$T0" usage-watch >/dev/null
+settings '{"relay_wait":0}'
+turn "$SID" "$CUT"
+agents "$(agent busy)"
+timeline 7 "$(comment 7 101 mari User "$T1")"
+nt $((CUT + 5)) check
+record 1 'a watched session, busy: its PR event is held' "$(held)"
+cutoff "$SID" $((CUT + 10)) "$RESET"
+hookrun $((CUT + 10)) "$SID" rate_limit
+agents "$(agent idle-blocked)"
+nt $((CUT + 15)) check
+record '0|1|yes' 'its sign-up has the cut-off read at once: the event is held for the reset, not relayed into the limit' \
+	"$(relays)|$(held)|$(logged "usage-cut session=aaaaaaaa limit=five_hour")"
 # A shell above the check that names bin/pr-notifier (a wrapper, a test
 # runner) is never the one the stub's kill reaches: the check is.
 reset
