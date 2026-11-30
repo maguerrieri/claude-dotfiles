@@ -43,7 +43,13 @@ role and wins over a plain one wherever each sits. Between two lines of the same
 project memory beats this file's, and this file's beats one in the user's own global
 `CLAUDE.md` (in the Claude config directory), which is where a default for every repo goes. With none, launches pass no model
 and Claude Code's default applies; a resumed session keeps the model it was launched with.
-The skill's `launch-model.md` has the rules.
+The skill's `launch-model.md` has the rules. Harness lines sit beside them, one that
+reads `Session harness:` (or with `(implementer)` after `Session harness`) then
+`claude`, `antigravity` or `codex`, and pick the harness an implementer runs on, by
+the same sources and order, through `scripts/launch-harness.sh`. With none, every launch
+is on Claude Code; `codex` is refused until its backend exists. Every source is read
+for a line at a line's start, this file included, so never start a line here with
+either key, even in an example: keep them inside backticks, as above.
 A monorepo can add a `Session projects: <dirs>` line, e.g. `services/* apps/*`,
 so a spawned session's name leads with the issue's project instead of the repo;
 the skill's Step 0 defines it. This repo sets none of these.)
@@ -166,7 +172,13 @@ made the entry points skills, an Antigravity session lists `start-ticket`,
 (which turns each command into a `<plugin>-cmd-<name>` skill, as an install
 of 0.53.0 shows) used to give it `ticket-workflow-cmd-start-ticket` and so
 on. Each still hands off to the `ticket-workflow` skill, whose description
-sends a session on another harness to this one.
+sends a session on another harness to this one. Which harness a launch picks is the harness lines' (above): SPAWN
+Step 3 and EPIC Step 5 launch a foreign child through the pr-notifier's
+Antigravity runner (`pr-notifier antigravity launch`), find a stopped one in
+its launch records rather than `claude agents`, and resume it with
+`pr-notifier antigravity adopt` (so its turns' ends wake the new spawner) and
+then `pr-notifier wake`. The resolver's tests, which also run the docs' lookup over
+the runner's records: `bash plugins/ticket-workflow/tests/test-launch-harness.sh`.
 
 The plugin's folder is itself a native Antigravity plugin (#395).
 `.antigravity-plugin/plugin.json` marks it, and a root `hooks.json` runs the
@@ -633,7 +645,10 @@ very long paragraphs, so its move cut characters, not lines. **The launch-model
 rules are a file of their own as well** (`launch-model.md`, #308): only a session about
 to launch another needs them, and `/spawn-epic`, which doesn't load the skill, reads
 that one file by path instead of the whole SPAWN phase. Keep them there, not in
-`phases/spawn.md`. Don't split
+`phases/spawn.md`. The harness lines (#396) are a section of that file, not a
+sibling: the same three launchers read them at the same moment, from the same
+sources in the same passes, so a file of their own would only add a read to
+each launch, and the file stays small (under 50 lines). Don't split
 another phase preemptively. Split it into a read-on-demand `phases/<phase>.md`
 (the same read-on-demand idiom as `trackers/`, `profiles/`, and `roles/`) when
 one of these fires:
