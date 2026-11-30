@@ -1387,12 +1387,19 @@ session_row() { # session_row <config dir> <session id> [fresh]: "<short> <cwd> 
 		| [.id // "", .cwd // "", (.pid // "" | tostring), .status // "", .state // "", .kind // ""] | join("\u001f")' <<<"$listing"
 }
 
-job_state() { # job_state <config dir> <short id>: "<in flight: none|busy|unknown> <updatedAt epoch or -1> <tempo or unknown>"
+job_state() { # job_state <config dir> <short id>: "<in flight: none|queued|busy|unknown> <updatedAt epoch or -1> <tempo or unknown>"
+	# In flight is busy for a task or a kind of work running, queued for a
+	# queued count and nothing else (settled_state says why that differs),
+	# and unknown for an inFlight it can't read, a count that isn't a number
+	# included.
 	local f=${1:-$HOME/.claude}/jobs/$2/state.json
-	jq -r '[ (if (.inFlight | type) != "object" then "unknown"
-	          elif ((.inFlight.tasks // 0) > 0) or ((.inFlight.queued // 0) > 0)
-	               or ((.inFlight.kinds // []) | length) > 0 then "busy"
-	          else "none" end),
+	jq -r '[ (.inFlight as $f
+	          | if ($f | type) != "object" then "unknown"
+	            elif any($f.tasks, $f.queued; . != null and type != "number")
+	                 or (($f.kinds // []) | type) != "array" then "unknown"
+	            elif ($f.tasks // 0) > 0 or ($f.kinds // [] | length) > 0 then "busy"
+	            elif ($f.queued // 0) > 0 then "queued"
+	            else "none" end),
 	         ((.updatedAt // "") | sub("\\.[0-9]+Z$"; "Z") | (try fromdateiso8601 catch -1) | tostring),
 	         (.tempo | if type == "string" and test("^[a-z]+$") then . else "unknown" end) ] | join(" ")' \
 		"$f" 2>/dev/null || echo 'unknown -1 unknown'
@@ -1409,7 +1416,26 @@ settled_state() { # settled_state <status> <state> <in flight> <updatedAt epoch>
 	# unread or unknown keeps the state working, so the session is held: work
 	# in flight can't be ruled out. Both delivery and the fallback's re-read
 	# decide by this, so they can't disagree about a row.
-	if [ "$1:$2:$3:$5" = idle:working:none:idle ] && [ "$4" -ge 0 ] && [ $((now - $4)) -ge "$working_grace" ]; then
+	#
+	# A queued count with nothing else in flight settles the same way (#429).
+	# Claude Code 2.1.332 leaves inFlight.queued at 1 once a session has taken
+	# a background task's completion notification while idle: its transcript
+	# shows the notification enqueued and dequeued, and the turn ran, but the
+	# count never drops. A real queued input starts a turn at once (that
+	# dequeue came 10 ms after its enqueue), which sets the tempo active and
+	# writes the job state, so a count that has sat with the tempo idle and no
+	# write for working_grace has nothing waiting behind it. Only a relay acts
+	# on that, and a relay stops nothing: the fallback never stops a session
+	# with a queued count (stop_and_resume), so an input really waiting there
+	# can't be lost to a stop.
+	case $3 in
+	none | queued) ;;
+	*)
+		echo "$2"
+		return
+		;;
+	esac
+	if [ "$1:$2:$5" = idle:working:idle ] && [ "$4" -ge 0 ] && [ $((now - $4)) -ge "$working_grace" ]; then
 		echo stale
 	else
 		echo "$2"
@@ -2144,13 +2170,15 @@ deliver_claude() { # deliver_claude <session id>: the spike's state table, first
 		st=$(settled_state "$status" "$st" "$inflight" "$updated" "$tempo")
 		# Logged once a hold, not every check it stays so.
 		if [ "$st" = stale ] && jq -e --arg s "$sid" '.pending[$s].stale_logged != true' "$work_state" >/dev/null; then
-			log "stale-state session=$(short "$sid") status=idle state=working in-flight=none tempo=idle quiet=$((now - updated))s"
+			log "stale-state session=$(short "$sid") status=idle state=working in-flight=$inflight tempo=idle quiet=$((now - updated))s"
 			edit "$work_state" --arg s "$sid" '.pending[$s].stale_logged = true'
 		fi
 	fi
 	case $status:$st in
 	busy:* | waiting:* | *:working)
-		hold "$sid" "busy status=$status state=$st"
+		# With the job state read, the hold says what it held on (#429's two
+		# hours logged no more than status and state).
+		hold "$sid" "busy status=$status state=$st${inflight:+ in-flight=$inflight tempo=$tempo}"
 		return
 		;;
 	idle:done | idle:blocked | idle:stale) ;;
