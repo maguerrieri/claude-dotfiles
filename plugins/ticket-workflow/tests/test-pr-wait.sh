@@ -499,9 +499,12 @@ record "ci #7 aaaaaaaaaaaa: green 1 passed|exit 0" "required: rulesets GitHub wo
 record 1 'required: are left out with a warning' "$(grep -c "can't read the rulesets of main" "$tmp/err")"
 record "ci #7 aaaaaaaaaaaa: green 1 passed|exit 0" "required: or a 403 that isn't a rate limit" \
 	"$(STUB_ERR_KEY=rules_branches_main STUB_ERR='gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)' run ci 7 --head "$A" --interval 0)"
+record "ci #7 aaaaaaaaaaaa: green 1 passed|exit 0" "required: branch protection GitHub won't show (a 403)" \
+	"$(STUB_ERR_KEY=branches_main STUB_ERR='gh: Resource not accessible by integration (HTTP 403)' run ci 7 --head "$A" --interval 0)"
+record 1 'required: leaves out classic protection with a warning' "$(grep -c "can't read the branch protection of main" "$tmp/err")"
 record "ci #7 aaaaaaaaaaaa: green 1 passed|exit 0" "required: a base branch GitHub can't find (a 404)" \
 	"$(STUB_ERR_KEY=branches_main STUB_ERR='gh: Branch not found (HTTP 404)' run ci 7 --head "$A" --interval 0)"
-record 1 'required: leaves out classic protection with a warning' "$(grep -c "can't read the branch protection of main" "$tmp/err")"
+record 1 'required: says the branch is missing, not that its protection is unreadable' "$(grep -c "GitHub has no branch main" "$tmp/err")"
 record "ci #7 aaaaaaaaaaaa: unavailable GitHub looks unavailable (a read failed 3 times in a row: HTTP 502: Bad Gateway); try again later|exit 7" \
 	'required: rulesets it will not show, then a branch read failing like an outage' \
 	"$(PR_WAIT_TRANSIENT_ATTEMPTS=3 STUB_ERR_KEY=rules_branches_main STUB_ERR='gh: Not Found (HTTP 404)' STUB_FAIL_KEY=branches_main run ci 7 --head "$A" --interval 0)"
