@@ -86,6 +86,7 @@ printf 'OpenAI Codex v0.0-stub\n--------\nworkdir: %s\nmodel: %s\nsandbox: %s\n-
 [ -z "${STUB_SLEEP:-}" ] || sleep "$STUB_SLEEP"
 printf '%s' "${STUB_ANSWER-1. [nit] a.sh:1 — a stub finding}"
 echo 'stub log line' >&2
+[ -z "${STUB_LOG:-}" ] || echo "$STUB_LOG" >&2
 exit "${STUB_EXIT:-0}"
 STUB_EOF
 cat >"$stub/agy" <<'STUB_EOF'
@@ -174,9 +175,12 @@ record no "codex: an untouched file isn't copied" "$([ -e "$o/bundle/files/docs/
 record no "codex: no .git in the bundle" "$([ -e "$o/bundle/.git" ] && echo yes || echo no)"
 record "$(cat "$o/prompt.txt")" "codex: the prompt arrives on stdin" "$(cat "$stub/codex.stdin")"
 for a in exec review 'sandbox_mode="read-only"' 'approval_policy="never"' --skip-git-repo-check --ephemeral \
-	'model_reasoning_effort="high"'; do
+	'model_reasoning_effort="high"' 'default_permissions="local_review"' 'permissions.local_review.network.enabled=false' \
+	"permissions.local_review.filesystem={\":minimal\"=\"read\", \"$o/bundle\"=\"read\", \"$stub\"=\"read\", \"$stub\"=\"read\"}"; do
 	record yes "codex: passes $a" "$(has_arg codex "$a")"
 done
+# The profile's reads: the bundle, nothing of the repository's or the home's.
+record 0 "codex: the profile doesn't read the repository" "$(grep -c -- "$repo" "$stub/codex.argv")"
 record - "codex: the prompt is read from stdin (last argument -)" "$(tail -n 1 "$stub/codex.argv")"
 record no "codex: never --trust" "$(has_arg codex --trust)"
 record 0 "codex: no dangerous bypass flag" "$(grep -c -- '--dangerously' "$stub/codex.argv")"
@@ -256,6 +260,27 @@ record 1 "codex: a header sandbox other than read-only fails" "$(STUB_SANDBOX=wo
 record workspace-write "codex: the wrong sandbox is reported" "$(field sandbox)"
 record 0 "codex: the model comes from the header block only" "$(STUB_MODEL='' run codex --base "$base")"
 record default "codex: no model in the header and none asked reads default" "$(field model)"
+
+# A credential-shaped string in the answer or the log is withheld and never
+# printed. The fakes are built here, so no file spells one out.
+fake_token="gh""p_$(printf '%036d' 0)"
+fake_key="-----BEGIN ""OPENSSH PRIVATE KEY-----"
+withheld() { [ -f "$o/$1.withheld" ] && [ ! -e "$o/$1" ] && echo yes || echo no; } # withheld <file>
+shown() { cat "$tmp/stdout" "$tmp/stderr" | grep -cF -- "$1"; }                     # shown <text>
+next_out
+record 1 "a token in the answer fails" "$(STUB_ANSWER="it printed $fake_token" run codex --base "$base" --out "$o")"
+record "local-review: failed" "a token in the answer: last line" "$(last)"
+record yes "a token in the answer: the answer is withheld" "$(withheld review.out)"
+record 0 "a token in the answer: never printed" "$(shown "$fake_token")"
+record 1 "a token in the answer: the message says not to open it" "$(grep -c "Don't open it: tell the owner" "$tmp/stderr")"
+next_out
+record 1 "a private key in the log fails, even after a failed run" \
+	"$(STUB_LOG="$fake_key" STUB_EXIT=3 run codex --base "$base" --out "$o")"
+record yes "a private key in the log: the log is withheld" "$(withheld review.err)"
+record 0 "a private key in the log: its tail isn't printed" "$(shown "$fake_key")"
+record no "a private key in the log: the clean answer is kept" "$(withheld review.out)"
+record 0 "a hyphenated word isn't a key" "$(STUB_ANSWER='the task-local-review-flow-is-long-enough here' run codex --base "$base")"
+record 1 "agy: a token in the answer fails too" "$(STUB_ANSWER="$fake_token" run agy --base "$base")"
 
 # A timeout stops the reviewer and the commands it started.
 next_out
