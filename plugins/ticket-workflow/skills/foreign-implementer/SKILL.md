@@ -105,9 +105,9 @@ run the rest:
   <command>` is the one compound form allowed, and expect it to go to the
   reviewers. Never run one from another directory, where it tests someone
   else's checkout.
-- **Input on stdin**: `branch-name.sh` and `commit-id.sh` take their value
-  through the quoted heredoc START Step 2 shows, which keeps it off the
-  command line. Whether an allow rule matches a call with a heredoc is
+- **Input on stdin**: `trusted-author.sh`, `branch-name.sh` and `commit-id.sh`
+  take their value through the quoted heredoc START Step 2 shows, which keeps
+  it off the command line. Whether an allow rule matches a call with a heredoc is
   untested, so expect those calls to go to the reviewers.
 
 The commands in this skill are already written that way.
@@ -145,8 +145,8 @@ never from the issue body except where START itself reads one there:
 | `EnterWorktree` | Nothing, and no `cd` either: every command names the worktree itself (`git -C <worktree> …`; *One plain command per call*). |
 | `/code-review high` | A manual adversarial read of the whole diff (START Step 7's fallback), recorded as `manual adversarial read` in the PR body's `## Self-review` lines. |
 | The ledger | Skip it. |
-| `pr-subscription.sh` | Waits: `pr-notifier wait` with your handle (*Waits*). Subscribe and unsubscribe: skip them. The notifier doesn't yet wake a session of another harness on its PR's activity (#398), so after your hand-back an owner's comment on the PR reaches you only when your spawner wakes you or the owner types here. Your hand-back says so. |
-| A `CronCreate` or `send_later` wake after `pr-wait.sh` exits 7 | Register the same wait with the notifier, whose outage ladder outlasts the outage, and end the turn parked. When it refuses, or you have no handle, post `blocked: <header> — GitHub unavailable, waiting on <ci or review> for <sha12>` and end the turn: your spawner wakes you once GitHub answers it again, and you run the wait again. |
+| `pr-subscription.sh` | Waits: `pr-notifier wait` with `--harness <harness> --session <handle>`, your own, which the notifier requires inside your turn (*Waits*). Subscribe and unsubscribe: skip them. The notifier doesn't yet wake a session of another harness on its PR's activity (#398), so after your hand-back an owner's comment on the PR reaches you only when your spawner wakes you or the owner types here. Your hand-back says so. |
+| A `CronCreate` or `send_later` wake after `pr-wait.sh` exits 7 | Register the same wait with the notifier (`--harness <harness> --session <handle>`, as *Waits* shows), whose outage ladder outlasts the outage, and end the turn parked. When it refuses, or you have no handle, post `blocked: <header> — GitHub unavailable, waiting on <ci or review> for <sha12>` and end the turn: your spawner wakes you once GitHub answers it again, and you run the wait again. |
 | Helper sessions | None. You launch no session of any harness. Your harness's in-turn tools are yours to use. |
 | The Skill tool and slash commands | Read the file by its path. |
 | Claude Code's session link | None. Your pings carry no link or ID of this conversation. Your spawner adds where the owner can open it. |
@@ -160,11 +160,12 @@ Follow START in `SKILL.md`, with these differences:
   tracker and profile, as written.
 - **Step 1:** `FETCH` the issue as the tracker says. No one-issue guard, no
   self-pin and no notify record. `Budget:` as written.
-- **Step 2:** as written, its *Branch names* and *Commit ids* checks included,
-  with `owner-check.sh`, `branch-name.sh` and `commit-id.sh` run by their
-  paths under `<root>/scripts/`. Those two checks apply wherever START, or a
-  file it points to, takes a branch name or a commit id from text or from
-  GitHub: a value that fails is no directive, and your hand-back says so.
+- **Step 2:** as written, its *Trusted text*, *Branch names* and *Commit ids*
+  checks included, with `trusted-author.sh`, `owner-check.sh`,
+  `branch-name.sh` and `commit-id.sh` run by their paths under
+  `<root>/scripts/`. Those checks apply wherever START, or a file it points
+  to, takes a base, a branch name or a commit id from text or from GitHub: a
+  value that fails is no directive, and your hand-back says so.
 - **Step 3:** path (a) or (b) as written, its commands split as *One plain
   command per call* says (`git -C <checkout> fetch …`, `git -C <checkout>
   worktree add …`), with no `EnterWorktree` or `cd`: every later command names
@@ -185,6 +186,12 @@ Follow START in `SKILL.md`, with these differences:
   *Restack on request*, as written: `git push --force-with-lease` to your own
   branch is the one force push you make. The final self-review is the manual
   read.
+  You run no local reviewer (`REVIEW_BOT`'s *Local reviewer*,
+  `local-review.sh`): its `agy` reviewer refuses to run while any plugin is
+  installed in your Antigravity config, which holds this one. Where a `Local
+  review:` line is in force, take `REVIEW_BOT`'s cloud review step as if the
+  line named no reviewer, and say in your hand-back that the PR has no local
+  review records. Your spawner's own review step is unchanged.
 - **Step 9:** no ledger and no subscribe. Sweep the PR first (`notifier.md`,
   *Handle a wake*, steps 3 and 4), then request the owner's review with
   `owner-review.sh request`, as written. Post `done: <header>` on the PR, then

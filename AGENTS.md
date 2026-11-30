@@ -154,15 +154,13 @@ installed there PR #388's local Antigravity reviewer refuses to run, until its
 check allows this one. The install is a converted snapshot, not a link, so a
 change here reaches Antigravity only once the plugin is installed again
 (`agy plugin uninstall ticket-workflow`, then `agy plugin install
-<checkout>/plugins/ticket-workflow`). Antigravity discloses skills
-progressively: a session sees the skill's name and description, and reads its
-body only when the model chooses to. So a foreign launch's prompt tells the
-child to read the skill's `SKILL.md` whole by its path (`messaging.md`, *A
-child on another harness*). Two headless turns that only named the skill did
-read it (#393), but by the model's choice. The skill's frontmatter sets
-`disable-model-invocation: true`, so a Claude Code session's model never sees
-or loads it. Antigravity still found and read it with the flag set (#393), and
-a launch reads it by path anyway. A test can hold the install, and with it
+<checkout>/plugins/ticket-workflow`). The skill's frontmatter sets
+`disable-model-invocation: true`, which keeps it out of the model's skill
+list in Claude Code and in Antigravity alike: on Antigravity, asking for it by
+name gets "not available" (#395's test), and an agent can still read the file
+by its path. So a foreign launch's prompt tells the child to read the skill's
+`SKILL.md` whole by that path (`messaging.md`, *A child on another harness*).
+A test can hold the install, and with it
 the block on PR #388's reviewer, to seconds: install, copy the
 converted plugin (`~/.gemini/config/plugins/ticket-workflow`) into a scratch
 folder's `.agents/plugins/ticket-workflow/`, uninstall at once (and delete the
