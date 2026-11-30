@@ -4,6 +4,9 @@ on:
   push:
     paths:
       - "plugins/ticket-workflow/hooks/**"
+      - "plugins/ticket-workflow/hooks.json"
+      - "plugins/ticket-workflow/.antigravity-plugin/**"
+      - "plugins/ticket-workflow/.claude-plugin/**"
       - "plugins/ticket-workflow/scripts/**"
       - "plugins/ticket-workflow/tests/**"
       - "plugins/ticket-workflow/skills/**"
@@ -16,6 +19,9 @@ on:
   pull_request:
     paths:
       - "plugins/ticket-workflow/hooks/**"
+      - "plugins/ticket-workflow/hooks.json"
+      - "plugins/ticket-workflow/.antigravity-plugin/**"
+      - "plugins/ticket-workflow/.claude-plugin/**"
       - "plugins/ticket-workflow/scripts/**"
       - "plugins/ticket-workflow/tests/**"
       - "plugins/ticket-workflow/skills/**"
@@ -37,6 +43,8 @@ jobs:
         run: bash plugins/ticket-workflow/tests/test-role-guard.sh
       - name: Session-identity tests
         run: bash plugins/ticket-workflow/tests/test-session-identity.sh
+      - name: Antigravity hook adapter and plugin-form tests
+        run: bash plugins/ticket-workflow/tests/test-antigravity-hooks.sh
       - name: REST list-helper tests
         run: bash plugins/ticket-workflow/tests/test-gh-rest-list.sh
       - name: GitHub-verified check tests

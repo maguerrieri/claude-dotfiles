@@ -13,7 +13,8 @@
 # - in every code block of the ticket-workflow and spawn docs, each claude
 #   launch strips CLAUDE_SESSION_ID, and the marker is reached only through
 #   role-marker.sh: no block names the roles directory or a session-id
-#   variable, and each run of the script is the documented form;
+#   variable (Antigravity's included), and each run of the script is a
+#   documented form (the foreign-implementer skill's names the root <root>);
 # - the FINISH intro's read of the recorded spawner (the marker's notify:
 #   line, which a finish: clearance is checked against) is role-marker.sh
 #   show, as in both charters, and returns what role-marker.sh notify wrote,
@@ -32,8 +33,11 @@ roles_dir=$(mktemp -d)
 trap 'rm -rf "$roles_dir"' EXIT
 . "$here/lib.sh"
 
-# The one form every doc runs the script in.
+# The one form every doc runs the script in, and the foreign-implementer
+# skill's, which names the plugin root <root> since no hook sets the variable
+# on another harness.
 run_prefix='bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/role-marker.sh" '
+foreign_prefix='bash "<root>/scripts/role-marker.sh" '
 
 # --- The self-pin, run as a child session --------------------------------
 
@@ -102,19 +106,25 @@ record "CLAUDE_SESSION_ID CLAUDE_TICKET_WORKFLOW_ROOT " "hook exports the id on 
 # - each command (split on ; && || | ( ) and backticks, with line continuations
 #   joined) that runs claude with --bg, --background, -p or --print is a
 #   launch, and must strip CLAUDE_SESSION_ID;
-# - no line names CLAUDE_SESSION_ID or CLAUDE_CODE_SESSION_ID (but for that
-#   env -u) or the roles directory (session-roles, CLAUDE_SESSION_ROLES_DIR,
-#   roles_dir): role-marker.sh finds both, so a block that names them is
-#   reading or writing the marker by hand;
-# - each line naming role-marker.sh runs it in the documented form, with a
+# - no line names CLAUDE_SESSION_ID, CLAUDE_CODE_SESSION_ID or
+#   ANTIGRAVITY_CONVERSATION_ID (but for that env -u) or the roles directory
+#   (session-roles, CLAUDE_SESSION_ROLES_DIR, roles_dir): role-marker.sh finds
+#   both, so a block that names them is reading or writing the marker by hand;
+# - each line naming role-marker.sh runs it in a documented form, with a
 #   subcommand the script has;
 # - a block must be closed.
 scan_blocks() { # scan_blocks <file> ...
 	# The documented commands, each to the end of its command; notify's quoted
 	# heredoc can't sit inside the single-quoted program, so it comes in here.
-	awk -v prefix="$run_prefix" \
-		-v commands="^(show|unpin|pin <role>|pin <role> --issue <id>|notify <<'NOTIFY_NAME_EOF')[ \t]*(;|&&|[|][|]|\$)" '
-		function check_line(text, at,   segs, k, i, cmd, rest, p, off, line) {
+	awk -v prefix="$run_prefix" -v prefix2="$foreign_prefix" \
+		-v commands="^(show|unpin|pin (<role>|implementer)|pin (<role>|implementer) --issue <id>|notify <<'NOTIFY_NAME_EOF')[ \t]*(;|&&|[|][|]|\$)" '
+		# Does the role-marker.sh at index i of line run as <pre> documents it?
+		function runs_as(line, i, pre,   p, rest) {
+			p = i - (index(pre, "role-marker.sh") - 1)
+			rest = substr(line, p + length(pre))
+			return p >= 1 && substr(line, p, length(pre)) == pre && rest ~ commands
+		}
+		function check_line(text, at,   segs, k, i, cmd, rest, line) {
 			k = split(text, segs, /;|&&|\|\||\||\(|\)|`/)
 			for (i = 1; i <= k; i++) {
 				cmd = " " segs[i] " "
@@ -125,7 +135,7 @@ scan_blocks() { # scan_blocks <file> ...
 			}
 			rest = text
 			gsub(/env -u CLAUDE_SESSION_ID/, "", rest)
-			if (rest ~ /CLAUDE_(CODE_)?SESSION_ID/)
+			if (rest ~ /CLAUDE_(CODE_)?SESSION_ID|ANTIGRAVITY_CONVERSATION_ID/)
 				printf "%s:%d: session id named outside role-marker.sh\n", file, at
 			if (text ~ /session-roles|CLAUDE_SESSION_ROLES_DIR|roles_dir/)
 				printf "%s:%d: roles directory named outside role-marker.sh\n", file, at
@@ -133,13 +143,9 @@ scan_blocks() { # scan_blocks <file> ...
 			# documented prefix and be followed by exactly a documented command:
 			# its arguments, then the end of the line or a separator (notify
 			# with its documented heredoc).
-			off = index(prefix, "role-marker.sh") - 1
 			line = text
 			while ((i = index(line, "role-marker.sh"))) {
-				p = i - off
-				rest = substr(line, p + length(prefix))
-				if (p >= 1 && substr(line, p, length(prefix)) == prefix &&
-					rest ~ commands) marker_runs++
+				if (runs_as(line, i, prefix) || runs_as(line, i, prefix2)) marker_runs++
 				else printf "%s:%d: role-marker.sh not run as documented\n", file, at
 				line = substr(line, i + length("role-marker.sh"))
 			}
@@ -182,6 +188,9 @@ record 0 "scan: a documented notify run passes" \
 record 2 "scan: a hand-written marker read" "$(scan_fixture 'cat "$roles_dir/$CLAUDE_CODE_SESSION_ID"')"
 record 1 "scan: a hand-written marker write" "$(scan_fixture "printf 'planner\\n' >~/.claude/session-roles/x")"
 record 1 "scan: the old session-id lookup" "$(scan_fixture 'sid="${CLAUDE_CODE_SESSION_ID:-${CLAUDE_SESSION_ID:-}}"')"
+record 1 "scan: Antigravity's conversation id named" "$(scan_fixture '[ -n "$ANTIGRAVITY_CONVERSATION_ID" ] && echo pinned')"
+record 0 "scan: the foreign-implementer skill's <root> form passes" "$(scan_fixture "${foreign_prefix}pin implementer --issue <id>")"
+record 1 "scan: <root> with a subcommand the script lacks" "$(scan_fixture "${foreign_prefix}set implementer")"
 record 1 "scan: the roles-dir override" "$(scan_fixture 'echo "$CLAUDE_SESSION_ROLES_DIR"')"
 record 1 "scan: the script run another way" "$(scan_fixture 'bash "$CLAUDE_TICKET_WORKFLOW_ROOT/scripts/role-marker.sh" show')"
 record 1 "scan: a subcommand the script lacks" "$(scan_fixture "${run_prefix}set planner")"

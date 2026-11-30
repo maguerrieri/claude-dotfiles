@@ -1,0 +1,21 @@
+{
+  "ticket-workflow": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "bash ./hooks/antigravity-hook.sh PreInvocation"
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content|notebook_edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash ./hooks/antigravity-hook.sh PreToolUse"
+          }
+        ]
+      }
+    ]
+  }
+}
