@@ -36,15 +36,18 @@
 #      or dismissal, by anyone, since (owner-approval.sh's rule); no single
 #      owner (several admins, or none); the PR isn't open; --owner none
 #   1  a read or the request failed, owner-check.sh is missing or didn't run,
-#      or --owner names a login that isn't the owner by owner-check.sh; the
-#      line says why
+#      request has no gh-rest-list.sh or jq to read every page of the reviews
+#      with, or --owner names a login that isn't the owner by owner-check.sh;
+#      the line says why
 #   2  usage error
 #
 # A request is a convenience the hand-back reports, never something a step
 # waits on, so a caller carries on whatever this exits. Every call is REST
 # (gh api), so a cloud session, whose proxy refuses GraphQL, runs it as is.
-# Needs gh and owner-check.sh. OWNER_CHECK_GH overrides the gh binary for both
-# (tests). Runs under macOS's /bin/bash 3.2.
+# Needs gh and owner-check.sh, and for request also jq and gh-rest-list.sh
+# (beside it), which reads every page of the reviews where gh's own paging
+# can stop at page one (a cloud proxy). OWNER_CHECK_GH overrides the gh binary
+# for all three (tests). Runs under macOS's /bin/bash 3.2.
 set -uo pipefail
 
 me_name=owner-review
@@ -152,6 +155,24 @@ api() { # api <endpoint> [gh api flags...]: one REST call on the PR's host, its 
 	}
 }
 
+list_reviews() { # every page of the PR's reviews, through gh-rest-list.sh: a JSON array in api_out, stderr in api_err
+	local err_file rc
+	api_out= api_err=
+	err_file=$(mktemp "${TMPDIR:-/tmp}/owner-review.XXXXXX") || {
+		api_err="can't make a temp file"
+		return 1
+	}
+	api_out=$(GH_REST_LIST_GH="$gh_bin" bash "$here/gh-rest-list.sh" "repos/$repo/pulls/$number/reviews" \
+		--hostname "$host" </dev/null 2>"$err_file")
+	rc=$?
+	api_err=$(one_line "$(cat "$err_file")")
+	rm -f "$err_file"
+	[ "$rc" -eq 0 ] || {
+		api_out=
+		return 1
+	}
+}
+
 owner_check() { # owner_check <login>: owner-check.sh's verdict on it (0, 1 or 3), its reason in owner_err
 	local rc
 	owner_err=$(bash "$here/owner-check.sh" -R "$host/$repo" "$1" </dev/null 2>&1 >/dev/null)
@@ -234,19 +255,27 @@ if [ "$cmd" = request ]; then
 	# approval stands as owner-approval.sh reads it: no request for changes
 	# or dismissal, by anyone and on any head, as new as it or newer. A
 	# comment on the head still waits on them (a question answered), and so
-	# does a later request for changes (a change declined). Every page, as
-	# owner-approval.sh reads them; where only the first comes back (a cloud
-	# proxy), this errs toward asking.
+	# does a later request for changes (a change declined). It reads every
+	# page, as owner-approval.sh does, through gh-rest-list.sh: gh's own
+	# paging can stop at page one behind a cloud proxy, and a voiding review on
+	# a later page would then be missed and the request skipped.
 	sha_re='^[0-9a-f]{40}$'
 	[[ $head =~ $sha_re ]] || stop 1 "$not: can't read the PR's head"
-	api "repos/$repo/pulls/$number/reviews?per_page=100" --paginate \
-		--jq '.[] | select(.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED") | "\(.submitted_at) \(.state) \(.user.login) \(.commit_id)"' ||
-		stop 1 "$not: can't read the PR's reviews${api_err:+ ($api_err)}"
-	approved_at=$(printf '%s\n' "$api_out" | awk -v t="$(lower "$target")" -v h="$head" \
-		'$2 == "APPROVED" && tolower($3) == t && $4 == h { print $1 }' | sort | tail -n 1)
+	[ -f "$here/gh-rest-list.sh" ] || stop 1 "$not: gh-rest-list.sh isn't beside this script, in $here"
+	command -v jq >/dev/null 2>&1 || stop 1 "$not: jq isn't on PATH, and reading every page of the reviews needs it"
+	list_reviews || stop 1 "$not: can't read the PR's reviews${api_err:+ ($api_err)}"
+	# One line per decisive review: its time ("~" for none, which sorts as
+	# newest), state, lowercased login (a deleted account's by its review id,
+	# as owner-approval.sh keys it), commit and id.
+	decisive=$(printf '%s' "$api_out" | jq -r '.[] | select(.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED")
+		| ((.user.login // "") | ascii_downcase) as $k
+		| "\(.submitted_at // "~") \(.state) \(if $k == "" or $k == "ghost" then "-\(.id // 0)" else $k end) \(.commit_id // "-") \(.id // 0)"') ||
+		stop 1 "$not: can't read the PR's reviews (jq couldn't parse them)"
+	approved_at=$(printf '%s\n' "$decisive" | awk -v t="$(lower "$target")" -v h="$head" \
+		'$2 == "APPROVED" && $3 == t && $4 == h { print $1 }' | sort | tail -n 1)
 	if [ -n "$approved_at" ]; then
 		# ISO-8601 Z times compare as strings; a tie counts as newer, so it asks.
-		voided=$(printf '%s\n' "$api_out" | awk -v a="$approved_at" '($2 == "CHANGES_REQUESTED" || $2 == "DISMISSED") && $1 >= a' | head -n 1)
+		voided=$(printf '%s\n' "$decisive" | awk -v a="$approved_at" '($2 == "CHANGES_REQUESTED" || $2 == "DISMISSED") && $1 >= a' | head -n 1)
 		[ -n "$voided" ] || stop 0 "$not: $target approved its head ${head:0:7}, so nothing on it waits on them"
 	fi
 	api "repos/$repo/pulls/$number/requested_reviewers" -X POST -f "reviewers[]=$target" \

@@ -12,7 +12,9 @@
 #   STUB_PENDING     "login:type ..." the requested reviewers when the run starts;
 #                    a POST adds to them and a DELETE removes, for later reads
 #   STUB_HEAD        the PR's head SHA ($head by default)
-#   STUB_REVIEWS     "login:state:sha ..." the PR's reviews, oldest first
+#   STUB_REVIEWS     "login:state:sha ..." the PR's reviews, oldest first, on page one
+#   STUB_REVIEWS_PAGE2  more reviews, newer, on page two (page one is then
+#                    filled to 100 with COMMENTED ones, so it reads as full)
 #   STUB_FAIL        what fails: user, pr, repo, admins, reviews, post, delete,
 #                    or a login (its permission read)
 #   STUB_NOOP        post or delete: answers success and changes nothing
@@ -39,9 +41,8 @@ command -v jq >/dev/null 2>&1 || {
 cat >"$tmp/gh" <<'STUB_EOF'
 #!/usr/bin/env bash
 [ "${1:-}" = api ] || { echo "unexpected gh $*" >&2; exit 2; }
-endpoint=$2
-shift 2
-method=GET host= filter= fields=
+shift
+endpoint= method=GET host= filter= fields=
 while [ $# -gt 0 ]; do
 	case $1 in
 	--hostname) host=$2; shift 2 ;;
@@ -49,7 +50,8 @@ while [ $# -gt 0 ]; do
 	--paginate) shift ;;
 	-X) method=$2; shift 2 ;;
 	-f) fields="${fields:+$fields }$2"; shift 2 ;;
-	*) echo "unexpected flag $1" >&2; exit 2 ;;
+	-*) echo "unexpected flag $1" >&2; exit 2 ;;
+	*) [ -z "$endpoint" ] || { echo "unexpected argument $1" >&2; exit 2; }; endpoint=$1; shift ;;
 	esac
 done
 printf '%s %s host=%s %s\n' "$method" "$endpoint" "$host" "$fields" >>"$STUB_ARGS"
@@ -99,13 +101,34 @@ POST:repos/*/pulls/*/requested_reviewers | DELETE:repos/*/pulls/*/requested_revi
 	fi
 	json=$(pr_json)
 	;;
-GET:repos/*/pulls/*/reviews\?per_page=100)
+GET:repos/*/pulls/*/reviews)
 	fails reviews && { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
-	out= i=10
-	for r in ${STUB_REVIEWS:-}; do
-		who=${r%%:*} rest=${r#*:} i=$((i + 1))
-		out="${out:+$out,}{\"user\":{\"login\":\"$who\"},\"state\":\"${rest%%:*}\",\"commit_id\":\"${rest#*:}\",\"submitted_at\":\"2026-11-27T10:00:${i}Z\"}"
-	done
+	page=1
+	case " $fields " in *" page="*) page=${fields##*page=} page=${page%% *} ;; esac
+	review_json() { # review_json <login:state:sha> <time> <id>
+		local who=${1%%:*} rest=${1#*:}
+		printf '{"id":%s,"user":{"login":"%s"},"state":"%s","commit_id":"%s","submitted_at":"%s"}' \
+			"$3" "$who" "${rest%%:*}" "${rest#*:}" "$2"
+	}
+	out= i=0
+	if [ "$page" = 1 ]; then
+		for r in ${STUB_REVIEWS:-}; do
+			i=$((i + 1))
+			out="${out:+$out,}$(review_json "$r" "$(printf '2026-11-27T10:%04d:00Z' "$i")" "$i")"
+		done
+		if [ -n "${STUB_REVIEWS_PAGE2:-}" ]; then
+			while [ "$i" -lt 100 ]; do
+				i=$((i + 1))
+				out="${out:+$out,}$(review_json "filler:COMMENTED:$STUB_HEAD" "$(printf '2026-11-27T10:%04d:00Z' "$i")" "$i")"
+			done
+		fi
+	elif [ "$page" = 2 ]; then
+		i=100
+		for r in ${STUB_REVIEWS_PAGE2:-}; do
+			i=$((i + 1))
+			out="${out:+$out,}$(review_json "$r" "$(printf '2026-11-27T11:%04d:00Z' "$i")" "$i")"
+		done
+	fi
 	json="[$out]"
 	;;
 GET:repos/*/pulls/*)
@@ -208,7 +231,14 @@ run "STUB_REVIEWS=alice:CHANGES_REQUESTED:$head alice:DISMISSED:$old_head maguer
 record "0 " "a request for changes or dismissal before the approval leaves it standing" "$rc $writes"
 run "STUB_REVIEWS=maguerrieri:DISMISSED:$head maguerrieri:PENDING:$head alice:APPROVED:$head" -- request $pr_url
 record "0 POST $writes_to reviewers[]=maguerrieri" "a dismissed or pending review, or someone else's approval, doesn't count" "$rc $writes"
-record 1 "the reviews are read once, every page" "$(printf '%s\n' "$calls" | grep -c '^GET repos/maguerrieri/claude-toolbox/pulls/5/reviews?per_page=100 host=github.com $')"
+record 1 "one page of reviews is read once, on the PR's host" "$(printf '%s\n' "$calls" | grep -c '^GET repos/maguerrieri/claude-toolbox/pulls/5/reviews host=github.com per_page=100 page=1$')"
+# Every page, not gh's own paging, which can stop at page one behind a cloud
+# proxy: a review that voids the approval on page two still asks.
+run "STUB_REVIEWS=maguerrieri:APPROVED:$head" "STUB_REVIEWS_PAGE2=alice:CHANGES_REQUESTED:$head" -- request $pr_url
+record "0 POST $writes_to reviewers[]=maguerrieri" "a voiding review on page two asks" "$rc $writes"
+record 2 "both pages are read" "$(printf '%s\n' "$calls" | grep -c '^GET repos/maguerrieri/claude-toolbox/pulls/5/reviews ')"
+run "STUB_REVIEWS=maguerrieri:APPROVED:$head" "STUB_REVIEWS_PAGE2=alice:COMMENTED:$head" -- request $pr_url
+record "0 " "a page two with nothing decisive leaves the approval standing" "$rc $writes"
 
 run -- request maguerrieri/claude-toolbox#5
 record "0 POST $writes_to reviewers[]=maguerrieri" "request by <owner>/<repo>#<n>" "$rc $writes"
@@ -347,6 +377,10 @@ mkdir -p "$tmp/lone" "$tmp/broken"
 cp "$script" "$tmp/lone/owner-review.sh"
 cp "$script" "$tmp/broken/owner-review.sh"
 printf '#!/usr/bin/env bash\nexit 126\n' >"$tmp/broken/owner-check.sh"
+mkdir -p "$tmp/norest"
+cp "$script" "$plugin/scripts/owner-check.sh" "$tmp/norest/"
+script_path=$tmp/norest/owner-review.sh
+check_fail "gh-rest-list.sh missing" "gh-rest-list.sh isn't beside this script, in $tmp/norest" 0 -- request $pr_url
 script_path=$tmp/lone/owner-review.sh
 check_fail "owner-check.sh missing" "owner-check.sh isn't beside this script, in $tmp/lone" 0 -- request $pr_url
 record 0 "owner-check.sh missing: no gh call" "$(lines "$calls")"
