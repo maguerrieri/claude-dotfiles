@@ -53,8 +53,10 @@ jobs:
         run: bash plugins/ticket-workflow/tests/test-pr-subscription.sh
       - name: Owner-review helper tests (request and clear the owner's review at hand-back)
         run: bash plugins/ticket-workflow/tests/test-owner-review.sh
-      - name: Install zsh (the round-count, agents-listing and session-link tests also run their snippets under zsh)
+      - name: Install zsh (the round-count, agents-listing, session-link and trusted-author tests also run their snippets under zsh)
         run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh
+      - name: Trusted-author tests (whose text and which PR author a base may come from)
+        run: bash plugins/ticket-workflow/tests/test-trusted-author.sh
       - name: Review-round count tests
         run: bash plugins/ticket-workflow/tests/test-round-count.sh
       - name: Session-lookup (claude agents listing) tests
