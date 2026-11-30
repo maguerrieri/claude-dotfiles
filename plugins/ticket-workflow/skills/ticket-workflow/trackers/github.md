@@ -6,7 +6,7 @@ Use the `gh` CLI. In a cloud session, use the REST spellings in `github-rest.md`
 - An issue ID is a number, written `42` or `#42`. Strip any leading `#`.
 
 ## BRANCH(id)
-- `issue-<n>` by default, or `<n>-<kebab-slug>` where the slug is derived from the issue title (lowercased; non-alphanumerics → `-`; collapse repeated `-`; strip leading/trailing `-`; ~6 words max). Prefer the slug form when the title is meaningful.
+- `issue-<n>` by default, or `<n>-<kebab-slug>` where the slug is derived from the issue title (lowercased; anything but ASCII letters and digits → `-`; collapse repeated `-`; strip leading/trailing `-`; ~6 words max). Prefer the slug form when the title is meaningful. The title is anyone-with-edit's text, so START Step 3 checks the result with `scripts/branch-name.sh` (START Step 2, *Branch names*) and takes `issue-<n>` when it fails.
 - Example: issue `42` "Fix flaky upload retry" → `42-fix-flaky-upload-retry`.
 
 ## FETCH(id)
@@ -89,7 +89,7 @@ GitHub PRs created by this workflow close their issue from the body, so search f
 ```bash
 gh pr list --state open -L 500 --search "#<n> in:body" --json number,headRefName,body,author,isCrossRepository --jq '.[] | select((.body // "") | test("(?i)(closes|fixes|resolves):?\\s+#<n>\\b")) | {number,headRefName,author: .author.login,isCrossRepository}'
 ```
-Each match carries its author and whether its head is a fork's, since START Step 2 counts only a trusted author's PR from this repository: the stacked child checks the PR's branch out of this repository's `origin` and runs its tests, and anyone can write a closing reference into a PR body.
+Each match carries its author and whether its head is a fork's, since START Step 2 counts only a trusted author's PR from this repository: the stacked child checks the PR's branch out of this repository's `origin` and runs its tests, and anyone can write a closing reference into a PR body. Its `headRefName` is a name the PR's author chose, so START Step 2 checks it with `scripts/branch-name.sh` (*Branch names*) before using it as a base.
 Return the match only when there is **exactly one**; zero or multiple is ambiguous and START falls back rather than guessing.
 
 ## COORD(epic_id)  — coordination channel for EPIC runs (EPIC phase)
