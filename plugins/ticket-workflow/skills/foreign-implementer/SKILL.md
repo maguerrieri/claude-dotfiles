@@ -166,7 +166,7 @@ never from the issue body except where START itself reads one there:
 
 | START names | You do |
 |---|---|
-| The role marker: `role-marker.sh`, the one-issue guard, the self-pin, the `notify:` record | Nothing. There is no marker here. You own the issue your launch prompt names and no other (*Your inputs*, item 4). |
+| The role marker: `role-marker.sh`, the one-issue guard, the self-pin, the `notify:` record | On Antigravity, the self-pin alone (Step 1, below), so the plugin's hooks hold you to your charter (*Your role hooks*). No one-issue guard and no `notify:` record. On any other harness, nothing: its plugin hooks don't run (Codex holds them untrusted), and its shell can carry your spawner's Claude Code session id, so a pin there could land on your spawner's marker. Either way, you own the issue your launch prompt names and no other (*Your inputs*, item 4). |
 | A `pushed:`, `done:` or `blocked:` ping by SendMessage | `pr-notifier ping`, run inside your turn (*Pings*). |
 | `EnterWorktree` | Nothing, and no `cd` either (but for a command that can't name a directory): every command names the worktree itself (`git -C <worktree> …`; *One plain command per call*). |
 | `/code-review high` | A manual adversarial read of the whole diff (START Step 7's fallback), recorded as `manual adversarial read` in the PR body's `## Self-review` lines. |
@@ -177,6 +177,23 @@ never from the issue body except where START itself reads one there:
 | The Skill tool and slash commands | Read the file by its path. |
 | Claude Code's session link | None. Your pings carry no link or ID of this conversation. Your spawner adds where the owner can open it. |
 
+## Your role hooks
+
+On Antigravity, once you have self-pinned (Step 1), this plugin's hooks read
+your marker, as they do for a Claude Code implementer:
+
+- **On the first model call of a turn**, when this conversation holds no
+  recent injected copy of your charter (the turn after your self-pin, and again
+  once the conversation has grown well past the last copy), a system message
+  injects it: the implementer charter
+  (`roles/implementer.md`) and a note pointing back here. It is the same
+  charter this skill sends you to, not a new instruction.
+- **Before a command runs**, a launch whose prompt leads with an
+  issue-spawning command (`/start-ticket`, `/spawn-tickets` and the like) is
+  denied. File the work instead and post `filed:` (*Pings*).
+
+Neither replaces anything in this skill, and neither runs anywhere else.
+
 ## START, step by step
 
 Follow START in `SKILL.md`, with these differences:
@@ -184,8 +201,24 @@ Follow START in `SKILL.md`, with these differences:
 - **Step 0:** skip project memory and Projects mode, neither of which exists
   here. Read the repo's `AGENTS.md` (or the `CLAUDE.md` fallbacks) for the
   tracker and profile, as written.
-- **Step 1:** `FETCH` the issue as the tracker says. No one-issue guard, no
-  self-pin and no notify record. `Budget:` as written.
+- **Step 1:** `FETCH` the issue as the tracker says. On Antigravity, then
+  self-pin as an implementer with that issue, `<id>` being its ID in the
+  tracker's ID format (GitHub: the number, no `#`), and check that `show`
+  prints `implementer` and `issue: <id>`, each as one call:
+
+  ```bash
+  bash "<root>/scripts/role-marker.sh" --antigravity pin implementer --issue <id>
+  bash "<root>/scripts/role-marker.sh" --antigravity show
+  ```
+
+  `--antigravity` keys the marker on this conversation's own id alone. Your
+  shell can also hold your spawner's Claude Code session id, which the script
+  would otherwise use: with the option it ignores that id, and without this
+  conversation's id it writes nothing rather than pin your spawner. Never run
+  the script here without it. If it says it wrote nothing, carry on without
+  the pin and say why in your hand-back. On another harness, skip the
+  self-pin. No one-issue guard and no notify record (your launch prompt has
+  no `Notify:`). `Budget:` as written.
 - **Step 2:** as written, its *Trusted text*, *Branch names* and *Commit ids*
   checks included, with `trusted-author.sh`, `owner-check.sh`,
   `branch-name.sh` and `commit-id.sh` run by their paths under
