@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # pr-subscription.sh — subscribe this session's PR to the pr-notifier, or
-# unsubscribe it, and drop a session's usage watch, through the notifier's
-# stable path. The skill's notifier.md says when START and FINISH run it, and
-# how a woken session handles the wake.
+# unsubscribe it, drop a session's usage watch, or hand the notifier a wait
+# on the PR (#358), through the notifier's stable path. The skill's
+# notifier.md says when START and FINISH run it, and how a woken session
+# handles the wake.
 #
 #   pr-subscription.sh subscribe <pr>
 #   pr-subscription.sh unsubscribe <pr> [--session <session id>]
 #   pr-subscription.sh usage-unwatch [--session <session id>]
+#   pr-subscription.sh wait <pr> --for ci|review --head <sha> [--timeout <dur>]
 #
 # <pr> is the PR's github.com URL (https://github.com/<owner>/<repo>/pull/<n>,
 # as gh pr create prints it) or <owner>/<repo>#<n>. Each acts for this
@@ -34,6 +36,16 @@
 #      couldn't tell whether it runs in the background; the line says why
 #   2  usage error
 #
+# wait is the exception, since a session that parks on it depends on the
+# wake: 0 means the notifier holds the wait (end the turn; it wakes this
+# session with the outcome), and anything else means it doesn't, so wait
+# in-turn with pr-wait.sh instead (START Step 8). 3 is a skip (a cloud
+# session, no notifier here, or one too old to hold waits), 1 a refusal or a
+# failure (the notifier's check job isn't running, say), and 2 a usage
+# error. A wait from a session whose kind isn't background, or whose kind
+# can't be read, is registered --in-place: the notifier then wakes it only
+# by a message while it is open, never by a resume.
+#
 # Only a background session subscribes. The notifier resumes a stopped
 # subscriber with claude --bg --resume, so a terminal session (an interactive
 # claude) would come back as a background one after its owner closed it.
@@ -54,18 +66,30 @@ set -uo pipefail
 
 me=pr-subscription
 usage() {
-	echo "usage: pr-subscription.sh subscribe <pr> | unsubscribe <pr> [--session <session id>] | usage-unwatch [--session <session id>]" >&2
+	echo "usage: pr-subscription.sh subscribe <pr> | unsubscribe <pr> [--session <session id>] | usage-unwatch [--session <session id>] | wait <pr> --for ci|review --head <sha> [--timeout <dur>]" >&2
 	exit 2
 }
 say() { printf '%s: %s\n' "$me" "$*"; }
 
 cmd=${1:-}
-case $cmd in subscribe | unsubscribe | usage-unwatch) ;; *) usage ;; esac
+case $cmd in subscribe | unsubscribe | usage-unwatch | wait) ;; *) usage ;; esac
 shift
 pr=
 other=
+kind=
+head=
+timeout=
 while [ $# -gt 0 ]; do
 	case $1 in
+	--for | --head | --timeout)
+		[ "$cmd" = wait ] && [ $# -ge 2 ] || usage
+		case $1 in
+		--for) kind=$2 ;;
+		--head) head=$2 ;;
+		--timeout) timeout=$2 ;;
+		esac
+		shift 2
+		;;
 	--session)
 		case $cmd in unsubscribe | usage-unwatch) ;; *) usage ;; esac
 		[ $# -ge 2 ] && [ -z "$other" ] || usage
@@ -85,6 +109,11 @@ session_re='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-f
 if [ -n "$other" ] && ! [[ $other =~ $session_re ]]; then
 	echo "$me: '$other' isn't a full session id" >&2
 	usage
+fi
+if [ "$cmd" = wait ]; then
+	case $kind in ci | review | mergeable) ;; *) echo "$me: wait needs --for ci, review or mergeable" >&2 && usage ;; esac
+	[[ $head =~ ^[0-9a-f]{40}$ ]] || { echo "$me: wait needs --head <sha>, the full 40-character commit" >&2 && usage; }
+	[ -z "$timeout" ] || [[ $timeout =~ ^[0-9]+[smh]?$ ]] || { echo "$me: '--timeout $timeout' isn't a duration" >&2 && usage; }
 fi
 
 # The notifier's own ref shape: <owner>/<repo>#<n>. A usage command has none.
@@ -109,18 +138,24 @@ esac
 # that leaves (tail), which only a PR's line has.
 case $cmd in
 usage-unwatch) what="the usage watch" done=dropped only= tail= ;;
+wait) what="the $kind wait on $ref" done=registered only= tail="; nothing wakes this session on it" ;;
 *) what=$ref done=${cmd}d only="only a background session subscribes" tail="; nothing wakes this session on it" ;;
 esac
+# A skip: exit 0, except for wait, where it means "wait in-turn" (3).
+skip=0
+[ "$cmd" != wait ] || skip=3
+inturn=
+[ "$cmd" != wait ] || inturn="; wait in-turn with pr-wait.sh"
 
 if [ "${CLAUDE_CODE_REMOTE:-}" = true ]; then
-	say "cloud session, where the harness's own PR events wake it; not $done"
-	exit 0
+	say "cloud session, where the harness's own PR events wake it; not $done$inturn"
+	exit "$skip"
 fi
 
 cli=${PR_SUBSCRIPTION_CLI:-${HOME:+$HOME/.local/bin/pr-notifier}}
 if [ -z "$cli" ] || [ ! -f "$cli" ] || [ ! -x "$cli" ]; then
-	say "pr-notifier isn't installed here (${cli:-no HOME}), so $what wasn't $done$tail"
-	exit 0
+	say "pr-notifier isn't installed here (${cli:-no HOME}), so $what wasn't $done$tail$inturn"
+	exit "$skip"
 fi
 
 session=()
@@ -133,6 +168,23 @@ fi
 
 args=("$cmd")
 [ -z "$pr" ] || args+=("$ref")
+if [ "$cmd" = wait ]; then
+	args+=(--for "$kind" --head "$head")
+	[ -z "$timeout" ] || args+=(--timeout "$timeout")
+	# This session's kind, as subscribe reads it: a terminal session, or one
+	# whose kind can't be read, is woken only in place (in-place).
+	row=
+	if command -v jq >/dev/null 2>&1; then
+		row=$("${PR_SUBSCRIPTION_CLAUDE:-claude}" agents --json --all 2>/dev/null </dev/null |
+			jq -r --arg s "$CLAUDE_CODE_SESSION_ID" '[.[]? | select(.sessionId == $s)] | last // empty
+			 | "\((.kind // "") | if . == "" then "unknown" else . end) \(.name // "")"' 2>/dev/null) || row=
+	fi
+	kind_row=${row%% *}
+	name=${row#* }
+	[ -n "$row" ] || kind_row=unknown name=
+	[ "$kind_row" = background ] || args+=(--in-place)
+	[ -z "$name" ] || args+=(--name "$name")
+fi
 if [ "$cmd" = subscribe ]; then
 	# This session's row, by its full id (the last one if the listing repeats
 	# it), as "<kind> <name>": an empty kind reads as unknown.
@@ -176,6 +228,10 @@ notifier() { # notifier <args...>: runs it, leaving its exit code in rc and its 
 # unsubscribe does it all there, and a usage command has nothing to do.
 [ "$cmd" != unsubscribe ] || args+=(--with-usage-watch)
 notifier "${args[@]}" ${session[@]+"${session[@]}"}
+if [ "$rc" -eq 2 ] && [ "$cmd" = wait ]; then
+	say "this pr-notifier doesn't hold waits (an install older than 0.8.0), so $what wasn't $done$inturn"
+	exit 3
+fi
 if [ "$rc" -eq 2 ]; then
 	case $cmd in
 	usage-*)
@@ -186,7 +242,7 @@ if [ "$rc" -eq 2 ]; then
 	esac
 fi
 if [ "$rc" -ne 0 ]; then
-	say "pr-notifier $cmd${pr:+ $ref} failed (exit $rc): ${out:-no output}"
+	say "pr-notifier $cmd${pr:+ $ref} failed (exit $rc): ${out:-no output}$inturn"
 	exit 1
 fi
 say "${out:-pr-notifier $cmd${pr:+ $ref}: done}"

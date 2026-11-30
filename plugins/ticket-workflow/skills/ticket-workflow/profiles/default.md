@@ -122,9 +122,13 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
   fallback comment (the *Unable to review* bullet; the gates read that marker) and rely on CI + the user's own review. (CodeRabbit and most CI review bots auto-trigger on push, so
   they need no explicit request.)
 
-- **Waiting for the review: `scripts/pr-wait.sh review`, never a loop you write.** Every wait in
-  this op (for a pending review, after a re-request, after the *Unable to review* retry) is one
-  call, run as START Step 8 runs its `ci` wait (`run_in_background` or the Monitor tool):
+- **Waiting for the review: parked on the pr-notifier, else `scripts/pr-wait.sh review`, never a
+  loop you write.** Every wait in this op (for a pending review, after a re-request, after the
+  *Unable to review* retry) is first handed to the pr-notifier, as START Step 8 hands it the `ci`
+  wait (`pr-subscription.sh wait <pr url> --for review --head <head sha>`; exit 0 parks the turn,
+  and the wake's `outcome=` is the exit code's word below: `clean`, `findings`, `unable`, `idle`,
+  `moved`, `merged`, `closed`, `timeout`, `unavailable` or `error`). Any other exit makes it one
+  call in-turn, run as START Step 8 runs its `ci` wait (`run_in_background` or the Monitor tool):
   ```bash
   bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/pr-wait.sh" review <pr> --head <head sha>
   ```
@@ -850,10 +854,11 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
   periodic PR check-in (no recurring or self-re-arming send_later or Routine that re-checks your own PR): your PR's events wake you
   instead, on cloud the harness's (reviews, review comments, CI failures) and locally the
   pr-notifier's (the owner's and review bots' activity), which START subscribes your PR to at
-  each hand-back where it is installed. Wait on CI in-turn after a push,
-  and keep waiting in-turn while a review bot's requested review is still pending on your head
-  (never the owner's review request, which your hand-back makes so the PR waits on them, not on
-  you); once you have handed back at the reviewed stopping point, stop — the coordinator or a human wakes you if
+  each hand-back where it is installed. After a push, wait on CI and on a review bot's
+  requested review of your head (never the owner's review request, which your hand-back makes
+  so the PR waits on them, not on you), parked on the pr-notifier where it holds the wait,
+  else in-turn, as START Step 8 says; a parked turn is no hand-back. Once you have
+  handed back at the reviewed stopping point, stop — the coordinator or a human wakes you if
   needed. When woken after handing back at your review-round cap, re-read the Review rounds line
   in your PR body: a cap there above your round count is a raise, whoever wrote it, so resume the
   review loop. Act too on a cap call your spawner sends about your own PR (a rewrite, a split or a
@@ -905,8 +910,9 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
   the PR at the hand-back. Where the notifier isn't installed, nothing wakes a handed-back local child but a
   message or a human. The harness applies those rules unless the user says otherwise, and a spawned
   child's briefing is its user turn, so the cap is where the override has to live. It forbids
-  only a *periodic* re-check of the child's own PR: waiting in-turn for CI or for a pending
-  Copilot review (`scripts/pr-wait.sh`, START Step 8 and `REVIEW_BOT`) is not a check-in, and one-shot notification Routines a briefing
+  only a *periodic* re-check of the child's own PR: waiting for CI or for a pending Copilot
+  review, parked on the pr-notifier or in-turn (`scripts/pr-subscription.sh wait` and
+  `scripts/pr-wait.sh`, START Step 8 and `REVIEW_BOT`), is not a check-in, and one-shot notification Routines a briefing
   asks for (a spawner's own wake-up channel) are not either, and nor are the at most three
   one-shot wakes START Step 8 has a session set to re-run a wait that GitHub was unavailable for
   (`pr-wait.sh`'s exit 7), which stop as soon as the wait runs. A repo-level
