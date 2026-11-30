@@ -346,7 +346,7 @@ done
 # feeds stdin, never a command substitution. Every heredoc the skills show
 # either uses that suffix form or is one of the one-line values, whose fixed
 # word nothing can follow on one line.
-one_line='BRANCH_NAME_EOF|COMMIT_ID_EOF|TEXT_VALUE_EOF|NOTIFY_NAME_EOF|TITLE_EOF|LAUNCH_NAME_EOF|MARKER_EOF'
+one_line='BRANCH_NAME_EOF|COMMIT_ID_EOF|TEXT_VALUE_EOF|TRUSTED_AUTHOR_EOF|NOTIFY_NAME_EOF|TITLE_EOF|LAUNCH_NAME_EOF|MARKER_EOF'
 bad=$(grep -rnoE "<<-?'[^']+'" --include='*.md' "$skill" "$plugin/skills/spawn-epic" "$spawn_skill" |
 	grep -vE "<<-?'(${one_line})'\$" | grep -vE "_<suffix>'\$" || true)
 record '' 'every multi-line heredoc in the skills takes a picked suffix' "$bad"
