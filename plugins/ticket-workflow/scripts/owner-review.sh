@@ -33,9 +33,10 @@
 #      (owner-check.sh's exit 3: the owner's own account, whom GitHub won't
 #      let review their own PR, or a login that leaves no other trusted); the
 #      owner opened the PR, or approved its head with no request for changes
-#      or dismissal, by anyone, since, and no reviewer's request for changes
-#      still standing from before (owner-approval.sh's rules); no single
-#      owner (several admins, or none); the PR isn't open; --owner none
+#      or dismissal, by anyone, since, no reviewer's request for changes
+#      still standing from before (owner-approval.sh's rules), and no review
+#      of their own on the head since; no single owner (several admins, or
+#      none); the PR isn't open; --owner none
 #   1  a read or the request failed, owner-check.sh is missing or didn't run,
 #      request has no gh-rest-list.sh or jq to read every page of the reviews
 #      with, or --owner names a login that isn't the owner by owner-check.sh;
@@ -258,7 +259,9 @@ if [ "$cmd" = request ]; then
 	# reviewer whose latest decisive review is a request for changes, from
 	# before it too, since owner-approval.sh blocks the merge on that. A
 	# comment on the head still waits on them (a question answered), and so
-	# does a later request for changes (a change declined). It reads every
+	# does a later request for changes (a change declined), or a review of
+	# the owner's own on the head since the approval (a comment review asking
+	# a question or to hold, which FINISH reads as a hold). It reads every
 	# page, as owner-approval.sh does, through gh-rest-list.sh: gh's own
 	# paging can stop at page one behind a cloud proxy, and a voiding review on
 	# a later page would then be missed and the request skipped.
@@ -282,7 +285,14 @@ if [ "$cmd" = request ]; then
 		# Each reviewer's latest decisive review, oldest first by time, then id.
 		standing=$(printf '%s\n' "$decisive" | LC_ALL=C sort -k1,1 -k5,5n |
 			awk 'NF { last[$3] = $2 } END { for (k in last) if (last[k] == "CHANGES_REQUESTED") { print k; exit } }')
-		[ -n "$voided" ] || [ -n "$standing" ] || stop 0 "$not: $target approved its head ${head:0:7}, so nothing on it waits on them"
+		# The owner's own reviews of the head since the approval, any state; jq
+		# compares strings by code point, so "~" (no time) counts as newer.
+		since=$(printf '%s' "$api_out" | jq -r --arg t "$(lower "$target")" --arg h "$head" --arg a "$approved_at" \
+			'[.[] | select(((.user.login // "") | ascii_downcase) == $t and .commit_id == $h)
+				| (.submitted_at // "~") as $at | select($at > $a or ($at == $a and .state != "APPROVED"))] | length') ||
+			stop 1 "$not: can't read the PR's reviews (jq couldn't parse them)"
+		[ -n "$voided" ] || [ -n "$standing" ] || [ "$since" != 0 ] ||
+			stop 0 "$not: $target approved its head ${head:0:7}, so nothing on it waits on them"
 	fi
 	api "repos/$repo/pulls/$number/requested_reviewers" -X POST -f "reviewers[]=$target" \
 		--jq '[.requested_reviewers[]? | .login] | join(" ")' ||
