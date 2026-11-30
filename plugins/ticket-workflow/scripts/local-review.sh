@@ -134,6 +134,9 @@
 # the tests. LOCAL_REVIEW_KEEP_ENV names more variables to pass the reviewer:
 # one a reviewer logs in from (an API key variable), or the tests' stubs'.
 set -uo pipefail
+# A CDPATH would make `cd` on a relative path print the directory it found, or
+# go to another one, and every $(cd … && pwd) below relies on neither.
+unset CDPATH
 
 here=$(cd "$(dirname "$0")" && pwd)
 charter="$here/../skills/ticket-workflow/roles/reviewer.md"
@@ -438,10 +441,26 @@ GATE_EOF
 		>"$bundle/.agents/hooks.json" || die "can't write the agy tool gate"
 fi
 
+bpath() { # bpath <path>: where a repository path sits under files/
+	# Antigravity reads its own config (hooks, plugins, settings) from a
+	# workspace's .agents and .gemini directories, and a hook runs outside its
+	# sandbox. Whether it reads them below the workspace's root is untested, so
+	# for agy a PR's directory of either name is copied as `<name>.pr`, which
+	# the prompt explains.
+	if [ "$reviewer" = agy ]; then
+		printf '%s\n' "$1" | LC_ALL=C sed -E -e 's#(^|/)\.(agents|gemini)(/|$)#\1.\2.pr\3#g' \
+			-e 's#(^|/)\.(agents|gemini)(/|$)#\1.\2.pr\3#g'
+	else
+		printf '%s\n' "$1"
+	fi
+}
+renamed=''
 copy() { # copy <path>: the file at the head, into the bundle at its path
-	local dir
-	dir=$(dirname "$1")
-	mkdir -p "$bundle/files/$dir" && g cat-file blob "$head_sha:$1" >"$bundle/files/$1"
+	local dir b
+	b=$(bpath "$1") || return 1
+	[ "$b" = "$1" ] || renamed=yes
+	dir=$(dirname "$b")
+	mkdir -p "$bundle/files/$dir" && g cat-file blob "$head_sha:$1" >"$bundle/files/$b"
 }
 nfiles=0
 listed='' # the files under review, one "- `path`" line each, for the prompt
@@ -494,6 +513,9 @@ scope_files=''
 	if [ "$reviewer" = agy ]; then
 		printf -- '- `.agents/`: this harness'\''s guard on your tools, which lets you use the terminal only. Not part of the change.\n'
 	fi
+	if [ -n "$renamed" ]; then
+		printf -- '- A directory of the change named `.agents` or `.gemini` is under `files/` as `.agents.pr` or `.gemini.pr`, so this harness never reads it as its own config. Cite its repository path.\n'
+	fi
 	printf '\n'
 	if [ "$nfiles" -gt 0 ]; then
 		printf 'Files under review:\n\n%s\n' "$listed"
@@ -517,7 +539,11 @@ EOF
 		printf 'Focus: none given, so correctness first, as the rules say.\n\n'
 	fi
 	printf 'Report at most %s findings.\n' "$max"
-} >"$out/prompt.txt" || die "can't write $out/prompt.txt"
+	# The prompt carries text from the PR (file names, a focus quoting it), and
+	# a harness can attach the file an at sign at a line's start or after
+	# whitespace names, as Claude Code does (AGENTS.md). Such an at sign goes
+	# fullwidth (U+FF20); one inside a word or a path (`@types`) stays.
+} | LC_ALL=C sed -E 's/(^|[[:space:]])@/\1＠/g' >"$out/prompt.txt" || die "can't write $out/prompt.txt"
 
 # --- the run -------------------------------------------------------------------
 
@@ -613,7 +639,9 @@ if [ -z "$status" ]; then
 	status=$?
 	# Whatever the reviewer left running in its group goes too, so nothing
 	# can change its output after the check below has passed it.
-	stop KILL
+	# The group only: the reviewer itself is reaped, and its pid may already
+	# belong to another process.
+	kill -KILL -- "-$pid" 2>/dev/null || true
 fi
 pid=''
 

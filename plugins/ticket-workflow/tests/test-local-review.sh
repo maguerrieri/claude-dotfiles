@@ -295,6 +295,22 @@ record 1 "the prompt carries the focus from stdin, as written" "$(grep -cxF 'Loo
 record 1 "the prompt carries the focus's second line" "$(grep -cx 'A second line.' "$o/prompt.txt")"
 record no "nothing in the focus ran" "$([ -e "$repo/pwned" ] && echo yes || echo no)"
 
+# An at sign that could attach a file (a line's start, after whitespace) goes
+# fullwidth in the prompt; one inside a word or a path stays.
+printf '%s\n' 'see @~/x.txt, mail a@b.c, and `files/@types/y`' '@start' >"$tmp/focus"
+next_out
+record 0 "codex: a focus with at signs" "$(run codex --base "$base" --focus - --out "$o" <"$tmp/focus")"
+record 1 "an at sign after whitespace goes fullwidth" "$(grep -cF 'see ＠~/x.txt, mail a@b.c, and `files/@types/y`' "$o/prompt.txt")"
+record 1 "an at sign at a line's start goes fullwidth" "$(grep -cx '＠start' "$o/prompt.txt")"
+record 0 "no attachable at sign is left" "$(grep -cE '(^|[[:space:]])@' "$o/prompt.txt")"
+
+# A CDPATH can't send a relative --out elsewhere.
+mkdir -p "$priv/cdp/rel-out" "$priv/work"
+(cd "$priv/work" && CDPATH="$priv/cdp" bash "$script" codex -C "$repo" --base "$base" --out rel-out >"$tmp/stdout" 2>"$tmp/stderr")
+record 0 "a relative --out under a CDPATH" "$?"
+record "$(cd "$priv/work/rel-out" && pwd -P)/review.out" "the relative --out is the one meant" "$(field output)"
+record "" "the CDPATH's namesake is untouched" "$(ls -A "$priv/cdp/rel-out")"
+
 # The record line is parsed back, so a model name from the log that isn't one
 # reads unknown.
 record 0 "codex: a header model with a parenthesis" "$(STUB_MODEL='gpt (x) on 0000' run codex --base "$base")"
@@ -439,6 +455,27 @@ rm -f "$repo/relcodex"
 # A rejected --out that the script made is removed again.
 record 2 "--out inside the repository is refused" "$(run codex --base "$base" --out "$repo/review-out")"
 record no "the refused --out is removed" "$([ -e "$repo/review-out" ] && echo yes || echo no)"
+
+# A PR's .agents or .gemini directory goes into agy's bundle renamed, so the
+# harness never reads it as its own config; Codex's bundle keeps the names.
+g switch -q -c agentcfg
+w .agents/hooks.json '{"x": 1}\n'
+w docs/.gemini/settings.json '{"y": 2}\n'
+g commit -q -m agentcfg
+agentcfg=$(g rev-parse HEAD)
+g switch -q main
+printf 'echo uncommitted\n' >"$repo/a.sh"
+next_aout
+record 0 "agy: a PR's agent config" "$(run agy --base "$head" --head "$agentcfg" --out "$o")"
+record '{"x": 1}' "agy: .agents is copied as .agents.pr" "$(cat "$o/bundle/files/.agents.pr/hooks.json")"
+record '{"y": 2}' "agy: a nested .gemini is copied as .gemini.pr" "$(cat "$o/bundle/files/docs/.gemini.pr/settings.json")"
+record no "agy: no .agents under files/" "$([ -e "$o/bundle/files/.agents" ] && echo yes || echo no)"
+record 1 "agy: the prompt explains the rename" "$(grep -c 'as `.agents.pr` or `.gemini.pr`' "$o/prompt.txt")"
+record 1 "agy: the listing keeps the repository path" "$(grep -cxF -- '- `.agents/hooks.json`' "$o/prompt.txt")"
+next_out
+record 0 "codex: a PR's agent config" "$(run codex --base "$head" --head "$agentcfg" --out "$o")"
+record '{"x": 1}' "codex: .agents keeps its name" "$(cat "$o/bundle/files/.agents/hooks.json")"
+record 0 "codex: no rename note" "$(grep -c '.agents.pr' "$o/prompt.txt")"
 
 # A file named in UTF-8 is copied like any other; one with a control
 # character in its name, which git prints quoted, is listed as not copied.
