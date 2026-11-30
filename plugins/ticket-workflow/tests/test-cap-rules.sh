@@ -181,6 +181,12 @@ record 1 "FINISH item 2 names the decisions the child records" \
 	"$(grep '^  2\. \*\*What a decision is\.\*\*' "$finish_md" | grep -cF 'except that the child records two:')"
 record 1 "messaging.md's raise: entry names the one round a rewrite or split takes" \
 	"$(joined "$skill/messaging.md" | grep -cF 'converging (or by the one round a rewrite or split takes) and no higher')"
+record 1 "a hand-back carries open held findings forward even after a clean round" \
+	"$(joined "$profile" | grep -cF 'Until then, a hand-back posts this comment with the carried lines even after a clean round, so `<m>` still counts them')"
+record 1 "START Step 8 keeps <m> above 0 while an earlier held finding is open" \
+	"$(has "$skill/SKILL.md" 'and never 0 while an earlier held finding is still open, even after a clean round: *At the cap*')"
+record 1 "FINISH item 2 scopes the in-place rewrite to records the child doesn't make" \
+	"$(grep '^  2\. \*\*What a decision is\.\*\*' "$finish_md" | grep -cF "each where those rules put it. Anyone else's record rewrites the finding's held line")"
 record 1 "only declines and deferrals keep the owner's approval standing" \
 	"$(grep '^4\. \*\*START is complete\.\*\*' "$finish_md" | grep -cF 'Only declines and deferrals keep the approval standing')"
 
