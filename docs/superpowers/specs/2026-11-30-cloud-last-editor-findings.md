@@ -36,9 +36,9 @@ are an issue comment, a review body, a review (line) comment, and, for #416, an 
 |---|---|---|
 | 1 | Which GitHub MCP server a cloud session gets | Claude Code's docs say only "built-in GitHub tools", with no implementation, version, tool list or location (read). The tool names and output fields this repo recorded from cloud sessions match GitHub's open-source `github/github-mcp-server`, v0.33.0 or later, with its `pull_requests_granular` feature on (read, and tested against v2.3.0). |
 | 2 | Last editor and edit time per item | **No tool returns an editor's login or any edit history, for any of the four items, in any version of the server.** The only time fields are `created_at`/`updated_at` on comments and line comments (one-second resolution), `submitted_at` alone on reviews, and an issue's `created_at`, `updated_at` and `closed_at` (read and tested). |
-| 3 | Detecting an edit at all | Comments and line comments: `updated_at` later than `created_at` shows an edit, except one made within the comment's first second (tested). Review bodies: no edit is visible at all (tested). Issue bodies: `updated_at` moves on any activity, so a body edit can't be told apart from anything else (tested). |
+| 3 | Detecting an edit at all | Comments: `updated_at` later than `created_at` shows an edit, by the author or another login, except one that lands in the same wall-clock second as the comment's creation (tested). Line comments: the same gap, and their `updated_at` also moves with no edit, so most read as edited (tested). Review bodies: no edit is visible at all (tested). Issue bodies: `updated_at` moves on any activity, so a body edit can't be told apart from anything else (tested). |
 | 4 | Live check | Ran the server's release image (v2.3.0) locally over stdio against throwaway edited items (tested). No cloud session was started (below). |
-| 5 | Recommendation | Nothing can be wired in from the MCP tools. Ask Anthropic for a read of the last editor (the ask is below). Until then, keep review bodies and issue bodies failing closed in cloud. Whether to take never-edited comments is the owner's call, with the weakness stated in section 5. |
+| 5 | Recommendation | Nothing can be wired in from the MCP tools. Ask Anthropic for a read of the last editor (the ask is below). Until then, keep review bodies, line comments and issue bodies failing closed in cloud. Whether to take never-edited issue and PR comments is the owner's call, with the weakness stated in section 5. |
 
 ## 1. Which server a cloud session gets
 
@@ -84,7 +84,7 @@ that flag on, `update_pull_request` is replaced by `update_pull_request_body`, `
 and `_draft_state` (tested on v2.3.0). Three places in ticket-workflow still name
 `update_pull_request`: `SKILL.md`'s Projects-mode list of MCP tools, `github-rest.md`'s *No `gh` at
 all* list, and the profile's *Raising the cap*. A cloud session or Projects thread that has only
-the MCP tools should check which name it has.
+the MCP tools should check which name it has. #426 tracks that check.
 
 **Its GraphQL isn't refused (read, with a caveat).** `get_review_comments` is GraphQL-backed
 (thread node ids exist only in GraphQL), and it worked in a cloud session on the day another cloud
@@ -134,6 +134,13 @@ Nothing can be bolted on from the caller's side either (read):
 - The server's own lockdown mode, which hides content from authors without push access, checks
   the author's login (`authorLockdownResult`), never an editor.
 
+**The proxy's own `ccr/` routes don't carry it either (read).** They are the only REST surface
+unique to cloud sessions. The proxy's 403 message (quoted in #134) and `github-rest.md` list them:
+`GET …/pulls/<pr>/ccr/review_threads`, which returns `{resolved, outdated, path, line,
+comment_ids}` per thread, and the writes `ccr/comments/<id>/resolve` and `/unresolve`,
+`ccr/auto_merge`, `ccr/ready_for_review` and `ccr/convert_to_draft`. None returns an editor or an
+edit time.
+
 **The same items over GraphQL, for contrast (tested).** On the throwaway items, GraphQL returned
 `lastEditedAt` and `editor.login` for the edited comment, review body and line comment, and
 `lastEditedAt: null` for the unedited ones.
@@ -143,10 +150,11 @@ Nothing can be bolted on from the caller's side either (read):
 All tested on the scratch repo, read back both by REST (`gh api`) and through the MCP server
 v2.3.0, which returned the same timestamps:
 
-- **Nine tries at an edit inside a comment's first second,** each posting a new comment and
-  editing it at once:
-  - six through `gh`, about 0.7 seconds of startup per call: none landed in the first second, and
-    each showed `updated_at` one second after `created_at`;
+- **Nine tries at an edit landing in the same wall-clock second as the comment's creation,** each
+  posting a new comment and editing it at once. Timestamps are whole seconds, so the window is
+  what's left of the creation second, half a second on average:
+  - six through `gh`, about 0.7 seconds of startup per call: none landed in the creation second,
+    and each showed `updated_at` one second after `created_at`;
   - three from one client over one keep-alive connection, each edit request taking 0.6 to 1.1
     seconds: the third landed in the second its comment was posted in (`created_at` and
     `updated_at` both `…:38:33Z`).
@@ -157,7 +165,7 @@ v2.3.0, which returned the same timestamps:
 - **A reaction** added four seconds after posting left `updated_at` equal to `created_at`, and
   GraphQL's `lastEditedAt` null. A reaction doesn't make a comment look edited.
 - **A line comment** edited six seconds after posting showed the later `updated_at` through
-  `get_review_comments`. It has the same one-second fields, so the first-second gap applies to it
+  `get_review_comments`. It has the same one-second fields, so the same-second gap applies to it
   too (reasoned; not forced separately).
 - **A review body** edited five seconds after submitting: the REST review object has no
   `updated_at` (its keys: `_links`, `author_association`, `body`, `commit_id`,
@@ -174,6 +182,19 @@ On this repo, read-only (tested):
   `updated_at == created_at`.
 - The edited one has an `updated_at` one second after its `lastEditedAt`. So REST and GraphQL
   edit times can't be matched exactly.
+- Over the repo's whole history, 68 issue comments have REST `updated_at` later than
+  `created_at`, and GraphQL shows every one edited by its author.
+- **Line comments are different.** 875 line comments have `updated_at` later than `created_at`,
+  and GraphQL shows 874 of them never edited. Their `updated_at` moves for something other than
+  an edit (what, wasn't checked), so a never-edited test would read nearly every line comment as
+  edited.
+- No comment in the repo was edited by a login other than its author, so that case was checked
+  elsewhere: the newest 100 issues of seven busy public repos (golang/go, llvm/llvm-project,
+  python/cpython, rust-lang/rust, kubernetes/kubernetes, home-assistant/core, rust-lang/rfcs),
+  over GraphQL. (GraphQL's `updatedAt` matched REST's `updated_at` on all 55 of this repo's
+  comments compared above.) They held 16 comments last edited by another login. All 16 have `updatedAt` later than
+  `createdAt`, 14 of them in the edit's own second. So another login's edit moves `updated_at`
+  as the author's does (observed, not forced).
 - The REST timeline and events of an issue with an edited comment and of one with an edited body
   list no edit event at all (only `commented`, `labeled`, `referenced`, `cross-referenced` and
   `sub_issue_added`).
@@ -189,14 +210,18 @@ The rule would be: take an item as the owner's only when the author passes `owne
 the item was never edited (`updated_at == created_at`). Anyone with write access can edit any
 comment, review body or issue body in the repo.
 
-- **Comments and line comments:** they can replace the words of the owner's comment and have them
-  read as the owner's, if the edit lands in the same wall-clock second the comment was created in
+- **Issue and PR comments:** they can replace the words of the owner's comment and have them read
+  as the owner's, if the edit lands in the same wall-clock second the comment was created in
   (tested above). That is a race against a window averaging half a second. The attacker has to
   learn of the comment inside it, which polling REST rarely manages but a client on GitHub's
   live-updating PR page might (reasoned). If it wins, a child lands the attacker's words as an
   owner request: changes within its issue's scope, which the owner still reviews before merging
-  (reasoned from *The owner's comments*). The rule also costs the owner something: any edit of
-  their own, a typo fix included, makes their comment fail closed, since no editor can be read.
+  (reasoned from *The owner's comments*). An edit outside that second moves `updated_at`, whoever
+  makes it (observed above for 16 edits by another login). The rule also costs the owner
+  something: any edit of their own, a typo fix included, makes their comment fail closed, since no
+  editor can be read.
+- **Line comments:** the same race applies, but the rule barely works for them anyway: their
+  `updated_at` moves with no edit (874 of 875 above), so nearly every one would fail closed.
 - **Review bodies (approvals):** no edit is visible at all, so a REST-only rule can't trust a
   review body. Approvals stay failing closed in cloud (tested above).
 - **Issue bodies (#416):** `updated_at == created_at` holds only for an issue with no activity at
@@ -231,8 +256,10 @@ Section 3's results came from this run and from REST.
 **Not tested:**
 
 - the cloud instance itself;
-- an edit by a different login than the author (every probe edit was the author's own, which
-  doesn't matter here, since no tool returns any editor);
+- an edit by a different login than the author on the probe items (every probe edit was the
+  author's own). For the MCP tools that doesn't matter, since none returns any editor. For the
+  never-edited rule it does, and section 3 covers it by observing 16 such edits in public repos
+  rather than by making one;
 - GitHub Enterprise hosts;
 - the hosted server at GitHub's MCP endpoint (the same source).
 
@@ -250,8 +277,9 @@ the caller's side (sections 2 and 4). Close that option on #419.
 > put in them. The text and its last editor have to come from one read, or an edit between two
 > reads goes unseen. Any one of these would do, in order of preference:
 >
-> 1. A `ccr/` REST route per item, keyed by the repo-scoped REST id as the existing `ccr/` routes
->    are, so an item from another repository can't be named: for example
+> 1. A `ccr/` REST route per item, scoped under the repo path as the existing `ccr/` routes are,
+>    and keyed by the item's repo-scoped REST id, so an item from another repository can't be
+>    named: for example
 >    `GET /repos/{owner}/{repo}/issues/comments/{id}/ccr/last_edit`, and the same under
 >    `pulls/comments/{id}`, `pulls/{n}/reviews/{id}` and `issues/{n}`. It would return, from one
 >    read, `{body, created_at, last_edited_at, editor: {login, type}, newest_edit: {edited_at,
@@ -282,29 +310,38 @@ Option 3 needs the same change in `github/github-mcp-server` (GitHub's repo) bef
 ship it. Without the newest edit entry, it would drop that cross-check and be weaker than the local
 rule, which is why the ask includes it.
 
-**Until then, keep failing closed** for review bodies and issue bodies. REST can't express either.
-For #416, a better path than any REST rule (reasoned): SPAWN resolves a cloud child's base in the
-spawner's session, which is often local, where GraphQL works. A local spawner can run the trust
-check and pass the result as a briefing `Base branch:` directive, which START already ranks above
-the issue body.
+**Until then, keep failing closed** for review bodies, line comments and issue bodies. REST can't
+express the first and last, and line comments' `updated_at` moves without an edit. For #416 there
+is no workaround inside the workflow either: only a cloud session can launch a cloud child
+(`create_session` isn't available locally, the spawn skill says), so the session that resolves a
+cloud child's base sits behind the same proxy. What's left is a person, or a local session the
+owner asks, checking the issue's `Base branch:` line and writing the base into the cloud child's
+briefing by hand. START already ranks a briefing `Base branch:` above the issue body's (reasoned).
 
-**Never-edited comments are the owner's call.** Taking them closes part of the cloud gap for
-comments and line comments only. Its exact weakness: an edit that lands in the same wall-clock
-second as the comment's creation leaves `created_at == updated_at` (reproduced, section 3). So a
-login with write access that sees the owner's comment within that second can replace its words
-and have them read as the owner's. It also drops any comment the owner edits themself. The cost
-of staying closed is small: the owner says it in the child's session or through its spawner, as
-today. So the lean here is to wait for Anthropic's answer.
+**Never-edited issue and PR comments are the owner's call.** Taking them closes part of the cloud
+gap for those comments only. Its exact weakness: an edit that lands in the same wall-clock second
+as the comment's creation leaves `created_at == updated_at` (reproduced, section 3). So a login
+with write access that sees the owner's comment within that second can replace its words and have
+them read as the owner's. It rests on an edit outside that second always moving `updated_at`,
+whoever makes it: seen for every edit checked here, another login's included, but observed rather
+than guaranteed. It also drops any comment the owner edits themself. The cost of staying closed
+is small: the owner says it in the child's session or through its spawner, as today. So the lean
+here is to wait for Anthropic's answer.
+
+**Filed now:** #426, to check which PR-edit MCP tool a cloud session has (section 1's side
+observation) and fix the three places that name `update_pull_request` if it's missing.
 
 **Follow-ups, depending on the owner's pick (not filed):**
 
 - *If never-edited comments are taken:* "ticket-workflow: take a never-edited comment as the
   owner's in cloud sessions". It would change `owner-comment.sh`'s GraphQL-refused branch: for an
-  `issuecomment-` or `discussion_r` URL, keep the author's verdict when REST
-  `created_at == updated_at`, with a stderr line naming the rule. Its one REST read would select
+  `issuecomment-` URL, keep the author's verdict when REST `created_at == updated_at`, with a
+  stderr line naming the rule. Line comments stay at exit 1, since their `updated_at` moves
+  without an edit. Its one REST read would select
   `created_at`, `updated_at` and `body` beside what it reads today, and the text it prints would
   come from that same read: a second read would open the gap between reads. Every other case,
-  review bodies included, keeps exit 1. It would add tests for the proxy's 403 with equal and unequal times, say
+  review bodies included, keeps exit 1. It would add tests for the proxy's 403 with equal and
+  unequal times, say
   what a cloud session now accepts in the profile's *The owner's comments*, `messaging.md` and
   `notifier.md`, and take a minor version bump.
 - *If Anthropic ships a route or a field:* "ticket-workflow: read the last editor through
