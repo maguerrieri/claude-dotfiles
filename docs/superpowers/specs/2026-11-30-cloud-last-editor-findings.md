@@ -35,7 +35,7 @@ are an issue comment, a review body, a review (line) comment, and, for #416, an 
 | # | Question | Answer |
 |---|---|---|
 | 1 | Which GitHub MCP server a cloud session gets | Claude Code's docs say only "built-in GitHub tools", with no implementation, version, tool list or location (read). The tool names and output fields this repo recorded from cloud sessions match GitHub's open-source `github/github-mcp-server`, v0.33.0 or later, with its `pull_requests_granular` feature on (read, and tested against v2.3.0). |
-| 2 | Last editor and edit time per item | **No tool returns an editor's login or any edit history, for any of the four items, in any version of the server.** The only time fields are `created_at`/`updated_at` on comments and line comments (one-second resolution), `submitted_at` alone on reviews, and an issue's `updated_at` (read and tested). |
+| 2 | Last editor and edit time per item | **No tool returns an editor's login or any edit history, for any of the four items, in any version of the server.** The only time fields are `created_at`/`updated_at` on comments and line comments (one-second resolution), `submitted_at` alone on reviews, and an issue's `created_at`, `updated_at` and `closed_at` (read and tested). |
 | 3 | Detecting an edit at all | Comments and line comments: `updated_at` later than `created_at` shows an edit, except one made within the comment's first second (tested). Review bodies: no edit is visible at all (tested). Issue bodies: `updated_at` moves on any activity, so a body edit can't be told apart from anything else (tested). |
 | 4 | Live check | Ran the server's release image (v2.3.0) locally over stdio against throwaway edited items (tested). No cloud session was started (below). |
 | 5 | Recommendation | Nothing can be wired in from the MCP tools. Ask Anthropic for a read of the last editor (the ask is below). Until then, keep review bodies and issue bodies failing closed in cloud. Whether to take never-edited comments is the owner's call, with the weakness stated in section 5. |
@@ -81,9 +81,10 @@ hosted equivalent. The exact version and configuration aren't knowable from here
 
 The finding in section 2 doesn't depend on the version. One side observation, not checked: with
 that flag on, `update_pull_request` is replaced by `update_pull_request_body`, `_title`, `_state`
-and `_draft_state` (tested on v2.3.0). `github-rest.md`'s *No `gh` at all* list and the profile's
-*Raising the cap* still name `update_pull_request`. A cloud session that has only the MCP tools
-should check which name it has.
+and `_draft_state` (tested on v2.3.0). Three places in ticket-workflow still name
+`update_pull_request`: `SKILL.md`'s Projects-mode list of MCP tools, `github-rest.md`'s *No `gh` at
+all* list, and the profile's *Raising the cap*. A cloud session or Projects thread that has only
+the MCP tools should check which name it has.
 
 **Its GraphQL isn't refused (read, with a caveat).** `get_review_comments` is GraphQL-backed
 (thread node ids exist only in GraphQL), and it worked in a cloud session on the day another cloud
@@ -108,7 +109,7 @@ output would reach cloud sessions with no change to the proxy, as long as that h
 |---|---|---|---|---|---|
 | Issue comment, or a PR's top-level comment | `issue_read` `get_comments`; `pull_request_read` `get_comments` | REST | `user.login`, `user.id`, `author_association` | `created_at`, `updated_at` | none |
 | Review body (an approval's included) | `pull_request_read` `get_reviews` | REST | `user.login`, `user.id`, `author_association` | `submitted_at` only | none |
-| Review (line) comment | `pull_request_read` `get_review_comments` | GraphQL (`reviewThreads`) | `author` (a login, with no account type and no comment id) | `created_at`, `updated_at` | none |
+| Review (line) comment | `pull_request_read` `get_review_comments` | GraphQL (`reviewThreads`) | `author` (a login, with no account type; the comment's id is only in `html_url`'s `#discussion_r<id>` anchor) | `created_at`, `updated_at` | none |
 | Issue body (#416) | `issue_read` `get` | REST, plus a GraphQL read for parent, sub-issues, closing PRs and field values | `user.login`, `author_association` | `created_at`, `updated_at`, `closed_at` | none |
 
 (read: `MinimalIssueComment`, `MinimalPullRequestReview`, `MinimalReviewComment` and
@@ -142,13 +143,17 @@ Nothing can be bolted on from the caller's side either (read):
 All tested on the scratch repo, read back both by REST (`gh api`) and through the MCP server
 v2.3.0, which returned the same timestamps:
 
-- **Ten comments edited within five seconds of posting:** 9 showed `updated_at` later than
-  `created_at`.
-- **The 10th**, posted and edited over one keep-alive connection, had its edit land in the second
-  it was posted in (`created_at` and `updated_at` both `…:38:33Z`). REST and the MCP tool show it
-  as never edited. GraphQL shows `lastEditedAt` in that same second, the editor's login, and two
-  entries in `userContentEdits`. It took three tries from one client, with each edit request
-  taking 0.6 to 1.1 seconds.
+- **Nine tries at an edit inside a comment's first second,** each posting a new comment and
+  editing it at once:
+  - six through `gh`, about 0.7 seconds of startup per call: none landed in the first second, and
+    each showed `updated_at` one second after `created_at`;
+  - three from one client over one keep-alive connection, each edit request taking 0.6 to 1.1
+    seconds: the third landed in the second its comment was posted in (`created_at` and
+    `updated_at` both `…:38:33Z`).
+
+  REST and the MCP tool show that comment as never edited. GraphQL shows `lastEditedAt` in that
+  same second, the editor's login, and two entries in `userContentEdits`.
+- **A comment edited four seconds after posting** showed the later `updated_at`, as expected.
 - **A reaction** added four seconds after posting left `updated_at` equal to `created_at`, and
   GraphQL's `lastEditedAt` null. A reaction doesn't make a comment look edited.
 - **A line comment** edited six seconds after posting showed the later `updated_at` through
@@ -242,24 +247,40 @@ the caller's side (sections 2 and 4). Close that option on #419.
 > review or issue body in the session's own repositories. The GitHub proxy refuses all GraphQL,
 > REST names no editor, REST's `updated_at` has one-second resolution, and reviews have no
 > `updated_at` at all. So a session can't tell the owner's words from words another collaborator
-> put in them. Any one of these would do, in order of preference:
+> put in them. The text and its last editor have to come from one read, or an edit between two
+> reads goes unseen. Any one of these would do, in order of preference:
 >
-> 1. A `ccr/` REST route like `ccr/review_threads`, for example
->    `GET /repos/{owner}/{repo}/ccr/last_edit?node_id=<id>`. It would return
->    `{type, last_edited_at, editor: {login, type}, newest_edit: {edited_at, editor: {login, type}}}`
->    for IssueComment, PullRequestReviewComment, PullRequestReview and Issue nodes (GraphQL's
->    `lastEditedAt`, `editor`, and `userContentEdits(first:1)`).
-> 2. The proxy allowing one read-only GraphQL query shape: `node(id:)` selecting only those fields
->    on those four node types.
-> 3. The built-in GitHub tools returning `last_edited_at` and `editor` (login and account type) on
->    `issue_read` (`get`, `get_comments`) and `pull_request_read` (`get_reviews`,
->    `get_review_comments`, `get_comments`). Their GraphQL-backed thread read has worked in cloud
->    sessions.
+> 1. A `ccr/` REST route per item, keyed by the repo-scoped REST id as the existing `ccr/` routes
+>    are, so an item from another repository can't be named: for example
+>    `GET /repos/{owner}/{repo}/issues/comments/{id}/ccr/last_edit`, and the same under
+>    `pulls/comments/{id}`, `pulls/{n}/reviews/{id}` and `issues/{n}`. It would return, from one
+>    read, `{body, created_at, last_edited_at, editor: {login, type}, newest_edit: {edited_at,
+>    editor: {login, type}}}` (GraphQL's `body`, `lastEditedAt`, `editor`, and the newest
+>    `userContentEdits` entry), and for a review also its `state`, `commit_id`, and its line
+>    comments with the same fields.
+> 2. The proxy allowing read-only `node(id:)` queries on IssueComment, PullRequestReviewComment,
+>    PullRequestReview and Issue nodes of the session's repositories, selecting `__typename`,
+>    `body`, `lastEditedAt`, `editor` and `userContentEdits(first:1)`, plus a review's `state`,
+>    `commit { oid }` and `comments` with those same fields.
+> 3. The built-in GitHub tools returning `last_edited_at`, `editor` (login and account type) and
+>    the newest edit entry beside the body they already return, on `issue_read` (`get`,
+>    `get_comments`) and `pull_request_read` (`get_reviews`, `get_review_comments`,
+>    `get_comments`). Their GraphQL-backed thread read has worked in cloud sessions.
 
-Option 1 or 2 keeps `owner-comment.sh`'s exact local rule (the editor, checked against the newest
-edit) and covers all four items, approvals and #416's issue bodies included. Option 3 needs the
-same change in `github/github-mcp-server` (GitHub's repo) before Anthropic can ship it, and gives
-no edit history to cross-check. It's still enough for the rule: the editor's login and type.
+Option 1 or 2 keeps `owner-comment.sh`'s exact local rule. The text comes from the same read that
+names its editor, and the editor is checked against the newest edit, so that an `editor` that ever
+lagged behind the last edit fails closed (the script's header). That covers comments, line
+comments and #416's issue bodies.
+
+Approvals need more. `owner-approval.sh` reads the review's state, commit and line comments in
+that same read, which the asks include. It also runs two more GraphQL queries to find the base an
+approved commit had: the PR's base-change timeline events, and merged PRs by head branch. A cloud
+path for approvals needs those two too, opened the same way or rewritten on REST. Whether REST
+has both wasn't checked.
+
+Option 3 needs the same change in `github/github-mcp-server` (GitHub's repo) before Anthropic can
+ship it. Without the newest edit entry, it would drop that cross-check and be weaker than the local
+rule, which is why the ask includes it.
 
 **Until then, keep failing closed** for review bodies and issue bodies. REST can't express either.
 For #416, a better path than any REST rule (reasoned): SPAWN resolves a cloud child's base in the
@@ -280,8 +301,10 @@ today. So the lean here is to wait for Anthropic's answer.
 - *If never-edited comments are taken:* "ticket-workflow: take a never-edited comment as the
   owner's in cloud sessions". It would change `owner-comment.sh`'s GraphQL-refused branch: for an
   `issuecomment-` or `discussion_r` URL, keep the author's verdict when REST
-  `created_at == updated_at`, with a stderr line naming the rule. Every other case, review bodies
-  included, keeps exit 1. It would add tests for the proxy's 403 with equal and unequal times, say
+  `created_at == updated_at`, with a stderr line naming the rule. Its one REST read would select
+  `created_at`, `updated_at` and `body` beside what it reads today, and the text it prints would
+  come from that same read: a second read would open the gap between reads. Every other case,
+  review bodies included, keeps exit 1. It would add tests for the proxy's 403 with equal and unequal times, say
   what a cloud session now accepts in the profile's *The owner's comments*, `messaging.md` and
   `notifier.md`, and take a minor version bump.
 - *If Anthropic ships a route or a field:* "ticket-workflow: read the last editor through
