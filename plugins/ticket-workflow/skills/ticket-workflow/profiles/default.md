@@ -668,10 +668,12 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     a stop: post `Cap call: stop`, naming the rewrite or split you'd recommend.
   - **A stop holds the PR until it is lifted.** FINISH Step 1's merge-blocker scan reads an
     unlifted `Cap call: stop` as a hold under any grant, and EPIC Step 6 reports its row
-    `stopped`, a terminal state like stuck. A later `Cap call:` comment lifts it: a new call of
-    the spawner's, or `Cap call: lifted — <the owner's words> (owner: <where and when>)`, which
-    the child's spawner or the child itself posts when the owner gives the lift in that session,
-    as a `Merge hold:` is recorded (`phases/finish.md`, *The owner's approval*). A lift is never
+    `stopped`, a terminal state like stuck. Only a later rewrite or split call of the spawner's
+    lifts it, or `Cap call: lifted — <the owner's words> (owner: <where and when>)`, which the
+    child's spawner or the child itself posts when the owner gives the lift in that session, as a
+    `Merge hold:` is recorded (`phases/finish.md`, *The owner's approval*). A `Cap call:
+    converging` never lifts a stop, and wherever a rule reads the newest `Cap call:`, it skips
+    that kind. A lift is never
     relayed: a session that hears the owner lift a stop on a child it didn't spawn (a planner,
     for an epic's child) points the owner to the child's session or its spawner's. Every `Cap call:`
     comment, a stop and a lift alike, counts only from the login the spawn tree posts as (*Owner

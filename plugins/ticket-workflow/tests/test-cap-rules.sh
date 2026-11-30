@@ -171,6 +171,16 @@ record 1 "a lift returns a stopped row's blocked-by rows to Step 5's gate" \
 record 1 "on cloud a late lift needs a new EPIC run" "$(has "$epic_md" 'needs a new EPIC run')"
 record 1 "a split defers the findings that moved out" \
 	"$(joined "$profile" | grep -cF '`<anchor> — not changing — on #<follow-up>, by <spawner>: split`')"
+record 1 "a converging call never lifts a stop, and is skipped when reading the newest call" \
+	"$(joined "$profile" | grep -cF 'A `Cap call: converging` never lifts a stop, and wherever a rule reads the newest `Cap call:`, it skips that kind')"
+record 1 "the implementer charter skips converging calls when reading for a stop" \
+	"$(joined "$skill/roles/implementer.md" | grep -cF 'skipping `converging` ones, is a stop')"
+record 1 "FINISH's merge-blocker scan says a converging call never lifts a stop" \
+	"$(has "$finish_md" 'has lifted (a `converging` one never does:')"
+record 1 "FINISH item 2 names the decisions the child records" \
+	"$(grep '^  2\. \*\*What a decision is\.\*\*' "$finish_md" | grep -cF 'except that the child records two:')"
+record 1 "messaging.md's raise: entry names the one round a rewrite or split takes" \
+	"$(joined "$skill/messaging.md" | grep -cF 'converging (or by the one round a rewrite or split takes) and no higher')"
 record 1 "only declines and deferrals keep the owner's approval standing" \
 	"$(grep '^4\. \*\*START is complete\.\*\*' "$finish_md" | grep -cF 'Only declines and deferrals keep the approval standing')"
 
