@@ -892,6 +892,30 @@ record 'exit 2+msg' "once: a state file that isn't one is an error" "$(usage ci 
 printf '{"start":"soon"}' >"$st"
 record 'exit 2+msg' 'once: so is one with a bad clock' "$(usage ci 7 --head "$A" --once --state "$st")"
 
+# One read needs --head: nothing else pins the head across reads.
+record 'exit 2+msg' 'once: mergeable needs --head too' "$(usage mergeable 7 --once --state "$st")"
+
+# The PR's age is judged against the run's own clock (PR_WAIT_NOW), not the
+# wall clock: a push 100s before the read is no proof the checks had time.
+reset
+rm -f "$st"
+fx pulls_7 "$(pr "$A" '' '' '' '' '' 1970-01-01T00:16:40Z)"
+fx "commits_${A}_check-runs" "$(runs)"
+fx "commits_${A}_status" "$(statuses)"
+record "ci #7 aaaaaaaaaaaa: registering no checks reported yet|exit 8" "once: the PR's age is against PR_WAIT_NOW" \
+	"$(once 1100 ci 7 --head "$A")"
+# Past --settle plus 15 minutes by that clock, it vouches for the push.
+rm -f "$st"
+record "ci #7 aaaaaaaaaaaa: none no check registered within 5m of the push|exit 5" 'once: an old enough push still settles at once' \
+	"$(once 2200 ci 7 --head "$A")"
+# --no-age leaves it out: only this wait's own sighting counts, as for a
+# wait whose clocks a caller started afresh after an outage.
+rm -f "$st"
+record "ci #7 aaaaaaaaaaaa: registering no checks reported yet|exit 8" "once: --no-age doesn't take the PR's age for --settle" \
+	"$(once 2200 ci 7 --head "$A" --no-age)"
+record "ci #7 aaaaaaaaaaaa: none no check registered within 5m of the push|exit 5" "once: --no-age settles on its own clock" \
+	"$(once 2500 ci 7 --head "$A" --no-age)"
+
 # The -R cases below read a mergeable PR and stop at once.
 reset
 fx pulls_7 "$(pr "$A" '' true clean)"

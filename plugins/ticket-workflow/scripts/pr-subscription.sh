@@ -8,7 +8,7 @@
 #   pr-subscription.sh subscribe <pr>
 #   pr-subscription.sh unsubscribe <pr> [--session <session id>]
 #   pr-subscription.sh usage-unwatch [--session <session id>]
-#   pr-subscription.sh wait <pr> --for ci|review|mergeable --head <sha> [--timeout <dur>]
+#   pr-subscription.sh wait <pr> --for ci|review|mergeable --head <sha> [--timeout <dur>] [--bot <bot>]
 #
 # <pr> is the PR's github.com URL (https://github.com/<owner>/<repo>/pull/<n>,
 # as gh pr create prints it) or <owner>/<repo>#<n>. Each acts for this
@@ -69,7 +69,7 @@ set -uo pipefail
 
 me=pr-subscription
 usage() {
-	echo "usage: pr-subscription.sh subscribe <pr> | unsubscribe <pr> [--session <session id>] | usage-unwatch [--session <session id>] | wait <pr> --for ci|review|mergeable --head <sha> [--timeout <dur>]" >&2
+	echo "usage: pr-subscription.sh subscribe <pr> | unsubscribe <pr> [--session <session id>] | usage-unwatch [--session <session id>] | wait <pr> --for ci|review|mergeable --head <sha> [--timeout <dur>] [--bot <bot>]" >&2
 	exit 2
 }
 say() { printf '%s: %s\n' "$me" "$*"; }
@@ -82,14 +82,16 @@ other=
 kind=
 head=
 timeout=
+bot=
 while [ $# -gt 0 ]; do
 	case $1 in
-	--for | --head | --timeout)
+	--for | --head | --timeout | --bot)
 		[ "$cmd" = wait ] && [ $# -ge 2 ] || usage
 		case $1 in
 		--for) kind=$2 ;;
 		--head) head=$2 ;;
 		--timeout) timeout=$2 ;;
+		--bot) bot=$2 ;;
 		esac
 		shift 2
 		;;
@@ -117,6 +119,13 @@ if [ "$cmd" = wait ]; then
 	case $kind in ci | review | mergeable) ;; *) echo "$me: wait needs --for ci, review or mergeable" >&2 && usage ;; esac
 	[[ $head =~ ^[0-9a-f]{40}$ ]] || { echo "$me: wait needs --head <sha>, the full 40-character commit" >&2 && usage; }
 	[ -z "$timeout" ] || [[ $timeout =~ ^[0-9]+[smh]?$ ]] || { echo "$me: '--timeout $timeout' isn't a duration" >&2 && usage; }
+	# The engaged review bot, as REVIEW_BOT names it: the notifier holds a
+	# review wait only for a bot pr-wait.sh can read, and refuses any other,
+	# so the caller waits in-turn. Omitted, it's Copilot.
+	if [ -n "$bot" ]; then
+		[ "$kind" = review ] || { echo "$me: --bot is for --for review only" >&2 && usage; }
+		[[ $bot =~ ^[a-z0-9-]{1,40}$ ]] || { echo "$me: '--bot $bot' isn't a bot name" >&2 && usage; }
+	fi
 fi
 
 # The notifier's own ref shape: <owner>/<repo>#<n>. A usage command has none.
@@ -174,6 +183,7 @@ args=("$cmd")
 if [ "$cmd" = wait ]; then
 	args+=(--for "$kind" --head "$head")
 	[ -z "$timeout" ] || args+=(--timeout "$timeout")
+	[ -z "$bot" ] || args+=(--bot "$bot")
 	# This session's kind, as subscribe reads it: a terminal session is woken
 	# only in place (--in-place). An unread kind passes nothing, and the
 	# notifier decides by the row's kind at delivery (the header).

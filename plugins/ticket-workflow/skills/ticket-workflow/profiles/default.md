@@ -125,7 +125,9 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
 - **Waiting for the review: parked on the pr-notifier, else `scripts/pr-wait.sh review`, never a
   loop you write.** Every wait in this op (for a pending review, after a re-request, after the
   *Unable to review* retry) is first handed to the pr-notifier, as START Step 8 hands it the `ci`
-  wait (`pr-subscription.sh wait <pr url> --for review --head <head sha>`; exit 0 parks the turn,
+  wait (`pr-subscription.sh wait <pr url> --for review --head <head sha> --bot <bot>`, the engaged
+  bot, `copilot` by default, which a bot `pr-wait.sh` can't read yet, Codex's included, gets refused
+  for, so it is waited in-turn; exit 0 parks the turn,
   and the wake's `outcome=` is the exit code's word below: `clean`, `findings`, `unable`, `idle`,
   `moved`, `merged`, `closed`, `timeout`, `unavailable` or `error`). Any other exit makes it one
   call in-turn, run as START Step 8 runs its `ci` wait (`run_in_background` or the Monitor tool):
