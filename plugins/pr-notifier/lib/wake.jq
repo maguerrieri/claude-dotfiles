@@ -131,9 +131,10 @@ def wait_line($d):
                                        "timeout", "unavailable", "error"])),
     tok("last"; $d.last; in_set(["pending", "registering", "syncing", "quiet", "computing", "unavailable", "error", "unknown"])),
     tok("tries"; $d.tries; count_ok),
-    # Why a timeout came early or late: outages kept moving its deadline
-    # until its hard end, or the REST budget held its reads past it.
-    tok("cause"; $d.cause; in_set(["outages", "budget"])),
+    # Why a timeout ended it: its deadline passed (deadline), outages kept
+    # moving its deadline until its hard end (outages), or the REST budget
+    # held its reads past the deadline (budget).
+    tok("cause"; $d.cause; in_set(["deadline", "outages", "budget"])),
     tok("head"; $d.head; sha_ok),
     tok("registered"; $d.registered; time_ok), tok("deadline"; $d.deadline; time_ok) ] | join(" ");
 

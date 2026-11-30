@@ -266,6 +266,8 @@ record 3 "wait: no notifier installed is exit 3" "$rc"
 mv "$tmp/stub.away" "$stub"
 run -- wait o/r#7 --for ci --head "$A"
 record "1 0" "wait: no session id is exit 1" "$rc $(lines "$calls")"
+case $out in *"wait in-turn with pr-wait.sh") said=yes ;; *) said=no ;; esac
+record yes "wait: and its line says to wait in-turn" "$said"
 for bad in "--for lint --head $A" "--head $A" "--for ci" "--for ci --head aaaa" "--for ci --head $A --timeout soon" "--for ci --head $A --session $sid"; do
 	# shellcheck disable=SC2086
 	run CLAUDE_CODE_SESSION_ID=$sid -- wait o/r#7 $bad
