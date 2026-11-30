@@ -84,6 +84,7 @@ if [ -n "${STUB_CHILD:-}" ]; then
 fi
 printf 'OpenAI Codex v0.0-stub\n--------\nworkdir: %s\nmodel: %s\nsandbox: %s\n--------\nuser\nmodel: not-from-the-header\n' \
 	"$(pwd)" "${STUB_MODEL-gpt-stub}" "${STUB_SANDBOX-read-only}" >&2
+[ -z "${STUB_PLANT:-}" ] || printf '%s\n' "$STUB_PLANT" >planted.txt
 [ -z "${STUB_SLEEP:-}" ] || sleep "$STUB_SLEEP"
 printf '%s' "${STUB_ANSWER-1. [nit] a.sh:1 — a stub finding}"
 echo 'stub log line' >&2
@@ -116,7 +117,7 @@ STUB_EOF
 chmod +x "$stub/codex" "$stub/agy"
 export LOCAL_REVIEW_CODEX="$stub/codex" LOCAL_REVIEW_AGY="$stub/agy" LOCAL_REVIEW_GRACE=1
 # The script runs the reviewer under env -i, so the stubs' own settings pass by name.
-export LOCAL_REVIEW_KEEP_ENV="STUB_DIR STUB_ANSWER STUB_EXIT STUB_SLEEP STUB_CHILD STUB_MODEL STUB_SANDBOX STUB_LOG STUB_MCP STUB_PLUGINS"
+export LOCAL_REVIEW_KEEP_ENV="STUB_DIR STUB_ANSWER STUB_EXIT STUB_SLEEP STUB_CHILD STUB_MODEL STUB_SANDBOX STUB_LOG STUB_MCP STUB_PLUGINS STUB_PLANT"
 
 run() { # run <args...>: runs the script from the repo; prints its exit code
 	rm -f "$stub"/*.argv "$stub"/*.cwd "$stub"/*.stdin "$stub"/*.prompt
@@ -325,6 +326,8 @@ record 0 "a token the PR carries isn't withheld" \
 record no "a token the PR carries: the answer is kept" "$(withheld review.out)"
 record 3 "a private key header is withheld even when the PR carries it" \
 	"$(STUB_ANSWER="fixture.txt:2 holds $fake_key" run codex --base "$head" --head "$fixture")"
+record 3 "a token the reviewer plants in its workspace is still withheld" \
+	"$(STUB_PLANT="$fake_token" STUB_ANSWER="planted.txt holds $fake_token" run codex --base "$base")"
 
 # Codex's sandbox failing to run Codex itself is a setup error, not a failed
 # review to retry.
