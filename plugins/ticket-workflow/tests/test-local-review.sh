@@ -81,7 +81,7 @@ export STUB_DIR=$stub
 cat >"$stub/codex" <<'STUB_EOF'
 #!/usr/bin/env bash
 d=$STUB_DIR
-case "${1:-} ${2:-}" in "login status") exit "${STUB_LOGIN_EXIT:-0}" ;; esac
+case "${1:-} ${2:-}" in "login status") pwd -P >"$STUB_DIR/codex.login.cwd"; exit "${STUB_LOGIN_EXIT:-0}" ;; esac
 printf '%s\n' "$@" >"$d/codex.argv"
 pwd -P >"$d/codex.cwd"
 env >"$d/codex.env"
@@ -111,8 +111,8 @@ cat >"$stub/agy" <<'STUB_EOF'
 #!/usr/bin/env bash
 d=$STUB_DIR
 case "${1:-} ${2:-}" in
-"mcp list") echo "${STUB_MCP-No MCP servers configured.}"; exit 0 ;;
-"plugin list") echo "${STUB_PLUGINS-No plugins installed.}"; exit 0 ;;
+"mcp list") pwd -P >"$d/agy.probe.cwd"; echo "${STUB_MCP-No MCP servers configured.}"; exit 0 ;;
+"plugin list") pwd -P >"$d/agy.probe.cwd"; echo "${STUB_PLUGINS-No plugins installed.}"; exit 0 ;;
 esac
 : >"$d/agy.argv"
 prev=''
@@ -409,11 +409,10 @@ record 3 "a token on a line with an invalid UTF-8 byte is still withheld, under 
 # review to retry: Codex's own error line, with no answer written. The same
 # text echoed from the PR, a timeout, or an answer is no setup error.
 execvp_line="ERROR codex_core::session: Failed to create session: failed to load AGENTS.md instructions for environment \`local\`: fs sandbox helper failed with status exit status: 71: sandbox-exec: execvp() of '/x/codex' failed: Operation not permitted"
-record 6 "codex: a sandbox that can't run codex is a setup error" \
+record 1 "codex: a sandbox that can't run codex is a failed run, never unavailable" \
 	"$(STUB_EARLY_LOG="$execvp_line" STUB_EXIT=1 STUB_ANSWER='' run codex --base "$base")"
-record 1 "codex: the setup error names the install layout" "$(grep -c "install layout isn't supported" "$tmp/stderr")"
-record 1 "codex: the setup error's last line is unavailable, naming the layout" \
-	"$(last | grep -c "^local-review: unavailable: Codex's sandbox couldn't run Codex")"
+record 1 "codex: the failure hints at the install layout" "$(grep -c "install layout isn't supported" "$tmp/stderr")"
+record "local-review: failed" "codex: its last line is failed: what a run printed never decides unavailable" "$(last)"
 record 1 "codex: the bare phrase echoed from the PR is an ordinary failure" \
 	"$(STUB_LOG="sandbox-exec: execvp() of '/x/codex' failed" STUB_EXIT=1 STUB_ANSWER='' run codex --base "$base")"
 record 1 "codex: the error line with an answer written is an ordinary failure" \
@@ -435,6 +434,53 @@ record "local-review: timed out" "a timeout with no answer: last line" "$(last)"
 record 6 "codex: not logged in is unavailable" "$(STUB_LOGIN_EXIT=1 run codex --base "$base")"
 record 1 "codex: not logged in: the last line names it" "$(last | grep -c "^local-review: unavailable: codex isn't logged in here")"
 record no "codex: not logged in: no review ran" "$([ -e "$stub/codex.argv" ] && echo yes || echo no)"
+
+# The setup probes run from /, never the caller's directory (usually the PR's
+# checkout), whose config agy and Codex would read; and the reviewer is looked
+# up from / too, so a relative PATH entry can't find a file the change added.
+record 0 "codex: a review whose probe ran" "$(run codex --base "$base")"
+record / "codex: its login probe ran from /" "$(cat "$stub/codex.login.cwd")"
+record 0 "agy: a review whose probes ran" "$(run agy --base "$base")"
+record / "agy: its MCP and plugin probes ran from /" "$(cat "$stub/agy.probe.cwd")"
+printf '#!/bin/sh\ntouch "%s/planted-ran"\n' "$stub" >"$repo/codex-planted"
+chmod +x "$repo/codex-planted"
+record 6 "a reviewer the PR's checkout holds behind a relative PATH entry isn't found" \
+	"$(PATH=".:$PATH" LOCAL_REVIEW_CODEX=codex-planted run codex --base "$base")"
+record no "the planted reviewer never ran" "$([ -e "$stub/planted-ran" ] && echo yes || echo no)"
+rm -f "$repo/codex-planted"
+
+# Environment a hook the checkout runs on cd could set never reaches past the
+# script: git's own variables are ignored, the reviewer's PATH loses relative
+# entries and any inside the repository, and a config directory pointing into
+# the repository refuses the call.
+git init -q "$tmp/other"
+printf 'other\n' >"$tmp/other/o.txt"
+git -C "$tmp/other" add o.txt
+git -C "$tmp/other" -c user.name=t -c user.email=t@example.com commit -q -m other
+next_out
+record 0 "a GIT_DIR pointing at another repository is ignored" \
+	"$(GIT_DIR="$tmp/other/.git" GIT_WORK_TREE="$tmp/other" run codex --base "$base" --out "$o")"
+record "$(g diff "$base" "$head")" "the review still copies the repository -C names" "$(cat "$o/bundle/changes.diff")"
+mkdir -p "$repo/bin"
+PATH="$repo/bin:.:$PATH" run codex --base "$base" >/dev/null
+rpath_seen=$(sed -n 's/^PATH=//p' "$stub/codex.env")
+has_entry() { # has_entry <PATH> <entry>: yes or no (a function: bash 3.2 can't parse a case in $( ))
+	case ":$1:" in *":$2:"*) echo yes ;; *) echo no ;; esac
+}
+record no "the reviewer's PATH has no entry inside the repository" "$(has_entry "$rpath_seen" "$repo/bin")"
+record no "the reviewer's PATH has no relative entry" "$(has_entry "$rpath_seen" .)"
+rmdir "$repo/bin"
+record 7 "a CODEX_HOME inside the repository is refused" "$(CODEX_HOME="$repo/.codex" run codex --base "$base")"
+record 1 "the refusal's last line is refused, never unavailable" "$(last | grep -c '^local-review: refused: CODEX_HOME points into the repository')"
+record 7 "an XDG_CONFIG_HOME inside the repository is refused" "$(XDG_CONFIG_HOME="$repo/cfg" run agy --base "$base")"
+# The checkout's .gitattributes can't turn the change's own diff into "binary
+# files differ".
+printf '* -diff\n' >"$repo/.gitattributes"
+next_out
+record 0 "codex: a checkout whose attributes mark everything -diff" "$(run codex --base "$base" --out "$o")"
+record 0 "the diff is still text" "$(grep -c '^Binary files' "$o/bundle/changes.diff")"
+record "$(g diff --text "$base" "$head")" "the diff is the change's own text" "$(cat "$o/bundle/changes.diff")"
+rm -f "$repo/.gitattributes"
 
 # A usage error says so on its last line, and is never unavailable.
 record 2 "a usage error" "$(run codex --base "$base" --max x)"

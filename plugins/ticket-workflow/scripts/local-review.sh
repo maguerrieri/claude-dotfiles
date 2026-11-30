@@ -115,8 +115,10 @@
 # Exit codes. Only 6 may be recorded as the review being unavailable, which
 # passes the review gate, so it is only ever a cause of the reviewer's own
 # setup this script names on purpose, never one the change under review
-# could bring about. Every other ending, and any this list doesn't name,
-# keeps the gate shut.
+# could bring about. Nothing a run PRINTED ever decides it: 6 comes
+# only from checks made BEFORE the review, from /, a directory the change
+# can't influence, with no environment that points into the repository.
+# Every other ending, and any this list doesn't name, keeps the gate shut.
 #   0  done: the reviewer exited 0 and wrote an answer, in <out>/review.out
 #   1  the reviewer failed: it exited non-zero, wrote nothing, or (Codex) its
 #      header doesn't show the read-only sandbox; the end of its log is on
@@ -132,7 +134,8 @@
 #   6  unavailable: the reviewer's own setup can't run a review here (it isn't
 #      installed, or isn't logged in (Codex), its install is where its sandbox
 #      can't run it, agy has MCP servers or plugins or no usable jq for its
-#      gate), named on the last line
+#      gate), named on the last line. Decided only by checks run before the
+#      review, from /, never from what a run printed
 #   7  refused: the change's files can't make the reviewer's copy (two paths
 #      landing on one file), or something failed that this script can't
 #      attribute. Tell the owner
@@ -147,6 +150,15 @@ set -uo pipefail
 # A CDPATH would make `cd` on a relative path print the directory it found, or
 # go to another one, and every $(cd … && pwd) below relies on neither.
 unset CDPATH
+# git reads these before anything on its command line, and a hook the checkout
+# runs on cd (direnv, mise) can set them: they could point this script's reads
+# at another repository or another config, and the review would copy other
+# files than the change's. Its git reads only the repository -C names, with
+# this user's own config.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES \
+	GIT_COMMON_DIR GIT_NAMESPACE GIT_REPLACE_REF_BASE GIT_CEILING_DIRECTORIES \
+	GIT_DISCOVERY_ACROSS_FILESYSTEM GIT_CONFIG GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM \
+	GIT_CONFIG_NOSYSTEM GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
 
 here=$(cd "$(dirname "$0")" && pwd)
 charter="$here/../skills/ticket-workflow/roles/reviewer.md"
@@ -251,13 +263,59 @@ for r in "$head" "$base"; do
 	case $r in -*) die "a rev can't start with '-' ('$r')" ;; esac
 done
 
+# The repository under review, found first: nothing the reviewer runs with may
+# come from inside it (below).
+top=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null) || die "'$repo' is not in a git work tree"
+top_real=$(cd "$top" && pwd -P) || die "can't enter '$top'"
+# Unquoted path names (core.quotePath=false), so a file named in UTF-8 is
+# copied like any other; git still quotes a name with a control character,
+# which the bundle then lists as not copied. No replace refs, so every object
+# read is the one its id names.
+g() { git -c core.quotePath=false --no-replace-objects --literal-pathspecs -C "$top" "$@"; }
+in_repo() { # in_repo <path>: succeeds when <path> is the repository under review or inside it
+	local d
+	d=$(cd "$1" 2>/dev/null && pwd -P) || d=$(cd "$(dirname "$1")" 2>/dev/null && pwd -P) || d=$1
+	case $d/ in "$top_real"/* | "$top"/*) return 0 ;; esac
+	case $1/ in "$top_real"/* | "$top"/*) return 0 ;; esac
+	return 1
+}
+# The PATH the reviewer, its probes and the lookup below use: this one less
+# any entry that is relative (it would resolve against a directory the change
+# can fill) or inside the repository, so no file the change holds runs as a
+# command the reviewer or a probe calls.
+rpath=''
+old_ifs=$IFS
+IFS=:
+set -f
+for e in $PATH; do
+	case $e in /*) ;; *) continue ;; esac
+	! in_repo "$e" || continue
+	rpath="${rpath:+$rpath:}$e"
+done
+set +f
+IFS=$old_ifs
+
 case $reviewer in
 codex) bin=${LOCAL_REVIEW_CODEX:-codex} ;;
 agy) bin=${LOCAL_REVIEW_AGY:-agy} ;;
 esac
-found=$(command -v "$bin" 2>/dev/null) || unavailable "$reviewer isn't installed here ('$bin' not found)"
+# Every lookup and probe of the reviewer's own setup runs from /, never from
+# the caller's directory, which is usually the PR's own checkout: a relative
+# PATH entry would find a file the change added, and agy and Codex read a
+# workspace's config from their working directory. So nothing the change holds
+# can make a probe fail, and the `unavailable` its failure leads to is the
+# machine's doing alone.
+case $bin in
+*/*) # a path the caller gave on purpose (LOCAL_REVIEW_CODEX, LOCAL_REVIEW_AGY): theirs to resolve
+	found=$bin
+	case $found in /*) ;; *) found="$PWD/$found" ;; esac # it runs from the bundle
+	;;
+*) # a bare name: looked up on PATH from /
+	found=$(cd / && PATH=$rpath command -v "$bin" 2>/dev/null) || unavailable "$reviewer isn't installed here ('$bin' not found)"
+	case $found in /*) ;; *) found="/$found" ;; esac
+	;;
+esac
 [ -f "$found" ] || unavailable "$reviewer is not a file here ('$found')"
-case $found in /*) ;; *) found="$PWD/$found" ;; esac # it runs from the bundle
 # Canonical paths (no ., .. or symlinked directory), so the guard below
 # compares like with like.
 bindir=$(cd "$(dirname "$found")" && pwd -P) || unavailable "can't resolve the directory of '$found'"
@@ -281,7 +339,7 @@ fi
 # so no token in this session's environment reaches it. LOCAL_REVIEW_KEEP_ENV
 # names more variables to pass: a reviewer that logs in from one (an API key
 # variable), or the tests' stubs.
-envs=("PATH=$PATH") # never empty, which bash 3.2 needs under set -u
+envs=("PATH=$rpath") # never empty, which bash 3.2 needs under set -u
 for v in HOME USER LOGNAME SHELL TMPDIR LANG LC_ALL LC_CTYPE TERM CODEX_HOME \
 	XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME \
 	HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY http_proxy https_proxy no_proxy all_proxy \
@@ -292,6 +350,13 @@ for v in HOME USER LOGNAME SHELL TMPDIR LANG LC_ALL LC_CTYPE TERM CODEX_HOME \
 	# A proxy URL with a login in it would reach the reviewer's own commands,
 	# whose environment the CLI passes on, so it stays behind: any `@`, with a
 	# scheme or without one (user:pw@host:8080).
+	# A directory the reviewer finds its login or config in, or writes to, that
+	# points into the repository would hand the change that config: a hook the
+	# checkout runs on cd can set one.
+	case $v in HOME | TMPDIR | CODEX_HOME | XDG_*_HOME | SSL_CERT_FILE | SSL_CERT_DIR)
+		! in_repo "$value" || refuse "$v points into the repository under review ('$value'), so the change would supply the reviewer's config"
+		;;
+	esac
 	case $v in *_PROXY | *_proxy)
 		case $value in *@*)
 			echo "local-review.sh: leaving $v out: it holds a login, which the reviewer's commands would see" >&2
@@ -308,7 +373,7 @@ done
 # setup, so it's named here rather than read from a failed run. Its output can
 # name the account, so it isn't shown.
 if [ "$reviewer" = codex ]; then
-	env -i "${envs[@]}" "$found" login status >/dev/null 2>&1 ||
+	(cd / && env -i "${envs[@]}" "$found" login status) >/dev/null 2>&1 ||
 		unavailable "codex isn't logged in here ('codex login status' failed)"
 fi
 
@@ -316,24 +381,19 @@ fi
 # run, and their tools run outside its terminal sandbox, with this user's
 # access. So it runs only while it has none. Its tool gate (below) needs jq.
 if [ "$reviewer" = agy ]; then
-	env -i "${envs[@]}" sh -c 'command -v jq' >/dev/null 2>&1 ||
+	(cd / && env -i "${envs[@]}" sh -c 'command -v jq') >/dev/null 2>&1 ||
 		unavailable "agy's tool gate needs jq, which isn't on PATH"
 	# Their output isn't shown: a server's listing can hold its credentials.
-	tools=$(env -i "${envs[@]}" "$found" mcp list 2>&1)
+	tools=$(cd / && env -i "${envs[@]}" "$found" mcp list 2>&1)
 	[ "$tools" = "No MCP servers configured." ] ||
 		unavailable "agy has MCP servers configured (or 'agy mcp list' failed), whose tools would run outside its sandbox; it reviews only with none"
-	tools=$(env -i "${envs[@]}" "$found" plugin list 2>&1)
+	tools=$(cd / && env -i "${envs[@]}" "$found" plugin list 2>&1)
 	[ "$tools" = "No plugins installed." ] ||
 		unavailable "agy has plugins installed (or 'agy plugin list' failed), whose tools would run outside its sandbox; it reviews only with none"
 fi
 
 # --- the repository and the scope --------------------------------------------
 
-top=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null) || die "'$repo' is not in a git work tree"
-# Unquoted path names (core.quotePath=false), so a file named in UTF-8 is
-# copied like any other; git still quotes a name with a control character,
-# which the bundle then lists as not copied.
-g() { git -c core.quotePath=false --literal-pathspecs -C "$top" "$@"; }
 head_sha=$(g rev-parse --verify --quiet "$head^{commit}") || die "--head '$head' is not a commit"
 from=''
 if [ -n "$base" ]; then
@@ -449,7 +509,7 @@ if [ "$reviewer" = agy ]; then
 	# The gate runs jq by its absolute path, under a fixed PATH: found
 	# through PATH, a jq the reviewer planted in a directory it can write
 	# (its workspace, /tmp, a relative PATH entry) could answer for it.
-	jq_bin=$(env -i "${envs[@]}" sh -c 'command -v jq') && jq_bin=$(readlink -f "$jq_bin" 2>/dev/null || echo "$jq_bin")
+	jq_bin=$(cd / && env -i "${envs[@]}" sh -c 'command -v jq') && jq_bin=$(readlink -f "$jq_bin" 2>/dev/null || echo "$jq_bin")
 	case $jq_bin in /?*) ;; *) unavailable "agy's tool gate needs jq at an absolute path, not '$jq_bin'" ;; esac
 	case $jq_bin in *'"'* | *\'* | *'\'* | *[[:cntrl:]]* | *' '*) unavailable "can't put jq's path '$jq_bin' in agy's tool gate" ;; esac
 	! shared_tmp "$jq_bin" || unavailable "won't let agy's tool gate run '$jq_bin', in a directory its sandbox can write"
@@ -535,7 +595,7 @@ done <<EOF
 $contexts
 EOF
 if [ -n "$from" ]; then
-	g diff --no-color --no-ext-diff --no-textconv "$from" "$head_sha" -- "$@" >"$bundle/changes.diff" ||
+	g diff --no-color --no-ext-diff --no-textconv --text "$from" "$head_sha" -- "$@" >"$bundle/changes.diff" ||
 		refuse "git diff failed for $from..$head_sha"
 	deleted=$(g diff --name-only --diff-filter=D --no-ext-diff "$from" "$head_sha" -- "$@")
 fi
@@ -799,19 +859,13 @@ if [ "$status" = timeout ]; then
 	exit 4
 fi
 # Codex's sandbox helper re-runs the binary, which fails this way when the
-# profile can't reach where Codex is installed: a layout to support, not a
-# failed review to retry. It fails while Codex creates its session, before its
-# first turn (a `user` line in its log), and the log echoes the PR's text only
-# from that turn on, so only an error line before it counts, with no answer
-# written: a PR that plants the line and then makes the run fail can't end
-# this way.
-if [ "$reviewer" = codex ] && [ "$status" -ne 0 ] && [ -z "$(tr -d '[:space:]' <"$out/review.out")" ] &&
-	awk '$0 == "user" { exit }
-		/fs sandbox helper failed with status .*sandbox-exec: execvp\(\) of .* failed/ { found = 1 }
-		END { exit !found }' "$out/review.err" 2>/dev/null; then
-	echo "local-review.sh: the end of Codex's log ($out/review.err):" >&2
-	tail -n 5 "$out/review.err" >&2
-	unavailable "Codex's sandbox couldn't run Codex from $bindir or $realdir: this install layout isn't supported yet (tested: Homebrew's codex cask)"
+# profile can't reach where Codex is installed. But its log also echoes text
+# the run read, the PR's included, so the line never decides that the
+# reviewer's setup is at fault: the run counts as failed, and the line only
+# adds a hint for whoever reads the failure.
+if [ "$reviewer" = codex ] && [ "$status" -ne 0 ] &&
+	grep -qE "sandbox-exec: execvp\(\) of '[^']*' failed" "$out/review.err" 2>/dev/null; then
+	echo "local-review.sh: Codex's log says its sandbox couldn't run Codex (from $bindir or $realdir?). If every run fails this way, this install layout isn't supported yet (tested: Homebrew's codex cask)." >&2
 fi
 failed=''
 if [ "$status" -ne 0 ]; then
