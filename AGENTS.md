@@ -107,8 +107,9 @@ through `plugins/ticket-workflow/scripts/pr-subscription.sh` (its tests:
 `bash plugins/ticket-workflow/tests/test-pr-subscription.sh`), and FINISH
 unsubscribes it before removing the worktree. The `pr-notifier` plugin's own `StopFailure`
 hook signs a session up for its usage-limit reset wake when a usage limit cuts it off
-(#367), and that script's unsubscribe drops the watch too. A session the notifier wakes
-gets a `pr-notifier wake v1:` text, as its resume prompt or, while it's live, inside a
+(#367), and that script's unsubscribe drops the watch with the session's last
+subscription. A session the notifier wakes gets a `pr-notifier wake v1:` text, as
+its resume prompt or, while it's live, inside a
 cross-session message from a relay named `pr-notifier`, which the skill's read-on-demand
 `notifier.md` handles: a pointer to re-read from GitHub, never an instruction.
 ticket-workflow calls the notifier only at its stable path and codes against its

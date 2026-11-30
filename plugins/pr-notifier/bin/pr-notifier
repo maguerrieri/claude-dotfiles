@@ -337,9 +337,11 @@ cmd_unsubscribe() {
 	while [ $# -gt 0 ]; do
 		case $1 in
 		--session) [ $# -ge 2 ] || usage; sid=$2; shift 2 ;;
-		# The session's usage watch goes too, under the same lock: a session
-		# done with its PR is done with its issue's work (ticket-workflow's
-		# pr-subscription.sh passes it).
+		# The session's usage watch goes too, under the same lock, once this
+		# was its last subscription: a session done with every PR it watched
+		# is done with its work (ticket-workflow's pr-subscription.sh passes
+		# it). One still subscribed to another PR keeps it, as finish_wake
+		# keeps it.
 		--with-usage-watch) watch=1; shift ;;
 		-*) usage ;;
 		*) [ -z "$ref" ] || usage; ref=$1; shift ;;
@@ -353,7 +355,8 @@ cmd_unsubscribe() {
 	lock 300 || die "another pr-notifier command has held $lock_dir for five minutes; try again"
 	load_files
 	unsubscribe "$ref" "$sid" requested
-	if [ -n "$watch" ] && usage_unwatch "$sid" requested; then
+	if [ -n "$watch" ] && ! jq -e --arg s "$sid" 'any(.subscriptions[]; .session_id == $s)' "$work_registry" >/dev/null &&
+		usage_unwatch "$sid" requested; then
 		had=1
 	fi
 	save_files
@@ -1081,6 +1084,35 @@ drop_session() { # drop_session <session id> <reason>: it can't be woken, so its
 	edit "$work_state" --arg s "$sid" '.pending |= del(.[$s])'
 }
 
+session_gone() { # session_gone <session id> <config dir> <pending|usage>: for a session its root no longer lists
+	# Held for hold_bound in case the row comes back, or for as long as the
+	# listing can't be trusted to show a deletion: returns 0 with gone_why
+	# the hold's reason. Then dropped, returning 1. Its gone_since lives in
+	# state under the key given: deliver keeps it with the held events, and
+	# usage_queue with the watch, for a watched session with none.
+	local sid=$1 cfg=$2 w=$3 gone mins doubt
+	gone_why=
+	gone=$(jq -r --arg s "$sid" --arg w "$w" '.[$w][$s].gone_since // empty' "$work_state")
+	if [ -z "$gone" ]; then
+		gone=$now
+		edit "$work_state" --arg s "$sid" --arg w "$w" --argjson now "$now" '.[$w][$s].gone_since = $now'
+	fi
+	if [ $((now - gone)) -lt "$hold_bound" ]; then
+		gone_why=session-gone
+		return 0
+	fi
+	mins=$(((now - gone) / 60))
+	doubt=$(listing_doubt "$cfg" "$sid")
+	if [ -n "$doubt" ]; then
+		gone_why="session-gone; kept: $doubt"
+		return 0
+	fi
+	log "drop session=$(short "$sid") reason=session-gone gone=${mins}m"
+	[ "$drop_comment" = false ] || drop_notice "$sid" "$mins"
+	drop_session "$sid" session-gone
+	return 1
+}
+
 listing_doubt() { # listing_doubt <config dir> <session id>: why that root's listing can't be trusted to show a deletion, or nothing
 	# A deletion removes one session. A listing that shows no session at
 	# all (an empty list, or rows whose fields were renamed), or has lost
@@ -1464,14 +1496,13 @@ deliver() { # deliver <session id>: the spike's state table, first match wins
 	# A watched session a usage limit cut off, whose reset wake hasn't
 	# landed: a wake now starts a turn the limit rejects, which costs nothing
 	# but loses the wake (the #367 spike). So its events wait, and go with
-	# its reset wake (usage_pass). First, so the hold's reason stands even in
-	# a check that has spent its delivery budget.
+	# its reset wake (usage_pass). Only the wake waits: the checks below
+	# that wake no one still run for it, so a relay that landed late is
+	# reconciled and a session whose row is gone is dropped, rather than
+	# held until its reset or for good. Such a session skips the delivery
+	# budget, so the hold's reason stands even in a check that has spent it.
 	uhold=$(usage_hold "$sid")
-	if [ -n "$uhold" ]; then
-		hold "$sid" "$uhold"
-		return
-	fi
-	! over_budget "$sid" || return
+	[ -n "$uhold" ] || ! over_budget "$sid" || return
 	cfg=$(session_cfg "$sid")
 	# Relays sent but not yet taken (relay_msgs, the last five) may have been
 	# taken since: a held message, approved. Each one that was is the wake for
@@ -1492,7 +1523,7 @@ deliver() { # deliver <session id>: the spike's state table, first match wins
 		done <<<"$ids"
 	fi
 	row=$(session_row "$cfg" "$sid") || {
-		hold "$sid" listing-failed
+		hold "$sid" "${uhold:-listing-failed}"
 		return
 	}
 	if [ -z "$row" ]; then
@@ -1501,29 +1532,16 @@ deliver() { # deliver <session id>: the spike's state table, first match wins
 		# session. Held for hold_bound in case the row comes back, then
 		# dropped: a deleted session can't be woken, and its PRs would
 		# otherwise be read, and its events held, for good.
-		local gone mins doubt
-		gone=$(jq -r --arg s "$sid" '.pending[$s].gone_since // empty' "$work_state")
-		if [ -z "$gone" ]; then
-			gone=$now
-			edit "$work_state" --arg s "$sid" --argjson now "$now" '.pending[$s].gone_since = $now'
-		fi
-		if [ $((now - gone)) -lt "$hold_bound" ]; then
-			hold "$sid" session-gone
-			return
-		fi
-		mins=$(((now - gone) / 60))
-		doubt=$(listing_doubt "$cfg" "$sid")
-		if [ -n "$doubt" ]; then
-			hold "$sid" "session-gone; kept: $doubt"
-			return
-		fi
-		log "drop session=$(short "$sid") reason=session-gone gone=${mins}m"
-		[ "$drop_comment" = false ] || drop_notice "$sid" "$mins"
-		drop_session "$sid" session-gone
+		session_gone "$sid" "$cfg" pending || return
+		hold "$sid" "$gone_why"
 		return
 	fi
 	jq -e --arg s "$sid" '.pending[$s].gone_since == null' "$work_state" >/dev/null ||
 		edit "$work_state" --arg s "$sid" '.pending[$s] |= del(.gone_since)'
+	if [ -n "$uhold" ]; then
+		hold "$sid" "$uhold"
+		return
+	fi
 	IFS=$us read -r id cwd pid status st kind <<<"$row"
 	# A reset wake goes to a background session only (usage_queue); its row's
 	# kind is read again here, since the row it was queued on may be gone. A
@@ -1795,7 +1813,11 @@ usage_entry() { # usage_entry <config dir> <session id>: its last turn as a cut-
 	# A tail that starts mid-file starts mid-line, so its first line goes.
 	{ if [ "$size" -gt "$usage_tail" ]; then tail -c "$usage_tail" -- "$f" | tail -n +2; else cat -- "$f"; fi; } 2>/dev/null |
 		jq -rcnR --argjson now "$now" '
-		[inputs | fromjson? | select(type == "object" and (.type == "user" or .type == "assistant") and .isSidechain != true)]
+		[inputs | fromjson? | select(type == "object" and (.type == "user" or .type == "assistant") and .isSidechain != true)
+		 # Claude Code writes some replies itself ("No response requested.",
+		 # model <synthetic>, no API error): no model call went through, so
+		 # they show nothing, and the turn before them decides.
+		 | select(.type != "assistant" or .isApiErrorMessage == true or (.message.model // "") != "<synthetic>")]
 		| last
 		| if . == null then "unknown"
 		  elif .type == "assistant" and .isApiErrorMessage == true and .error == "rate_limit"
@@ -1949,9 +1971,17 @@ usage_queue() { # queues a reset wake for each watched session whose limit has r
 		# A background session only: a terminal one would come back in the
 		# background, as for subscriptions (#312). A listing that fails, or
 		# that has no row for the session, is tried again on the next pass:
-		# a row missing for a moment can hide a terminal session.
+		# a row missing for a moment can hide a terminal session. One missing
+		# for hold_bound is gone, and dropped as deliver drops one: here for a
+		# session with no held events, which deliver never reads.
 		row=$(session_row "$cfg" "$sid") || continue
-		[ -n "$row" ] || continue
+		if [ -z "$row" ]; then
+			jq -e --arg s "$sid" '.pending[$s] != null' "$work_state" >/dev/null ||
+				session_gone "$sid" "$cfg" usage || true
+			continue
+		fi
+		jq -e --arg s "$sid" '.usage[$s].gone_since == null' "$work_state" >/dev/null ||
+			edit "$work_state" --arg s "$sid" '.usage[$s] |= del(.gone_since)'
 		IFS=$us read -r rid rcwd rpid rstatus rst rkind <<<"$row"
 		if [ "$rkind" != background ]; then
 			log "usage-skip session=$(short "$sid") kind=${rkind:-unknown}: not a background session, so not woken"

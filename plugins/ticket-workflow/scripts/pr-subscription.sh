@@ -18,7 +18,8 @@
 # A usage watch (#367) wakes a session once the usage limit that cut it off
 # resets. The pr-notifier plugin's StopFailure hook signs a session up at the
 # cut-off, so nothing here does. unsubscribe drops the same session's watch
-# too, since a session done with its PR is done with its issue's work;
+# too, with its last subscription, since a session done with every PR it
+# watched is done with its issue's work;
 # usage-unwatch drops the watch alone, for a session that has no PR (a
 # takeover's old session).
 #
@@ -104,10 +105,11 @@ usage-*) ;;
 	case ${ref%#*} in */. | */..) echo "$me: '$pr' names no repo" >&2 && usage ;; esac
 	;;
 esac
-# How each line names what didn't happen: "<what> wasn't <done>".
+# How each line names what didn't happen: "<what> wasn't <done>", and what
+# that leaves (tail), which only a PR's line has.
 case $cmd in
-usage-unwatch) what="the usage watch" done=dropped only= ;;
-*) what=$ref done=${cmd}d only="only a background session subscribes" ;;
+usage-unwatch) what="the usage watch" done=dropped only= tail= ;;
+*) what=$ref done=${cmd}d only="only a background session subscribes" tail="; nothing wakes this session on it" ;;
 esac
 
 if [ "${CLAUDE_CODE_REMOTE:-}" = true ]; then
@@ -117,7 +119,7 @@ fi
 
 cli=${PR_SUBSCRIPTION_CLI:-${HOME:+$HOME/.local/bin/pr-notifier}}
 if [ -z "$cli" ] || [ ! -f "$cli" ] || [ ! -x "$cli" ]; then
-	say "pr-notifier isn't installed here (${cli:-no HOME}), so $what wasn't $done; nothing wakes this session on it"
+	say "pr-notifier isn't installed here (${cli:-no HOME}), so $what wasn't $done$tail"
 	exit 0
 fi
 
@@ -168,10 +170,10 @@ notifier() { # notifier <args...>: runs it, leaving its exit code in rc and its 
 	out=${out% }
 }
 
-# unsubscribe drops the same session's usage watch under the same lock, in
-# one call. A usage error (exit 2) means a notifier older than 0.7.0, which
-# has no usage watches: a plain unsubscribe does it all there, and a usage
-# command has nothing to do.
+# unsubscribe drops the same session's usage watch, with its last
+# subscription, under the same lock, in one call. A usage error (exit 2)
+# means a notifier older than 0.7.0, which has no usage watches: a plain
+# unsubscribe does it all there, and a usage command has nothing to do.
 [ "$cmd" != unsubscribe ] || args+=(--with-usage-watch)
 notifier "${args[@]}" ${session[@]+"${session[@]}"}
 if [ "$rc" -eq 2 ]; then
