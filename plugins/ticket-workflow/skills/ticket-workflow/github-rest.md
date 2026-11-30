@@ -285,7 +285,9 @@ It also holds for the status checks the PR's base branch requires, read once per
 `branches/<base>` (its `protection` field, readable without admin): until a check run of each
 required name (from the rule's app, when it names one) or a status of that context reports on the
 head, it stays pending, naming the check as not reported yet, and a workflow GitHub never created
-ends at its timeout rather than at green (#377). Its exit 5 is the "no check runs and no statuses
+ends at its timeout rather than at green (#377). Ruleset rules for required workflows or code
+scanning name no check, so it only warns about them, once per base: read the PR's merge state
+(`pr-wait.sh mergeable`) before taking its green as mergeable there. Its exit 5 is the "no check runs and no statuses
 at all" case after five minutes, on a base that requires none (or whose requirements GitHub won't
 show, which it warns about on stderr). It reads the
 head's check suites as well (`commits/<sha>/check-suites`), and counts a GitHub Actions suite

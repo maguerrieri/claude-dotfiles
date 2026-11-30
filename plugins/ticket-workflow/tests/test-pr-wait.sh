@@ -468,6 +468,55 @@ fx branches_main "$(classic everyone check:15368)"
 fx rules_branches_main "$(rules check:15368)"
 record "ci #7 aaaaaaaaaaaa: timeout after 1s; last: pending required check(s) not reported yet: check (1 passed so far)|exit 4" \
 	'required: a check both sources require is named once' "$(run ci 7 --head "$A" --interval 1s --timeout 1s)"
+fx rules_branches_main '[]'
+# GitHub sends checks and contexts in sync; a context in contexts alone
+# still holds, since jq's // doesn't fall through on an empty list.
+fx branches_main '{"protection":{"enabled":true,"required_status_checks":{"enforcement_level":"everyone","contexts":["lint","check"],"checks":[{"context":"check","app_id":15368}]}}}'
+record "ci #7 aaaaaaaaaaaa: timeout after 1s; last: pending required check(s) not reported yet: check, lint (1 passed so far)|exit 4" \
+	'required: a context classic protection lists in contexts alone' "$(run ci 7 --head "$A" --interval 1s --timeout 1s)"
+fx branches_main '{"protection":{"enabled":true,"required_status_checks":{"enforcement_level":"everyone","contexts":["lint"],"checks":[]}}}'
+record "ci #7 aaaaaaaaaaaa: timeout after 1s; last: pending required check(s) not reported yet: lint (1 passed so far)|exit 4" \
+	'required: even with checks an empty list' "$(run ci 7 --head "$A" --interval 1s --timeout 1s)"
+fx branches_main "$(classic off)"
+fx rules_branches_main '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"a"}]}},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"b","integration_id":15368}]}}]'
+record "ci #7 aaaaaaaaaaaa: timeout after 1s; last: pending required check(s) not reported yet: a, b (1 passed so far)|exit 4" \
+	'required: two required_status_checks rules both count' "$(run ci 7 --head "$A" --interval 1s --timeout 1s)"
+
+# A bot's own run that the base requires is CI like any other, since
+# GitHub's merge gate waits for it; one it doesn't require is still left to
+# review.
+reset
+fx pulls_7 "$(pr "$A")"
+fx "commits_${A}_status" "$(statuses)"
+fx actions_runs.s9 '{"total_count":1,"workflow_runs":[{"event":"dynamic","path":"dynamic/agents/copilot-pull-request-reviewer"}]}'
+fx actions_runs.s1 '{"total_count":1,"workflow_runs":[{"event":"pull_request","path":".github/workflows/ci.yml"}]}'
+fx rules_branches_main "$(rules copilot-pull-request-reviewer:15368)"
+fx "commits_${A}_check-suites.1" "$(suites github-actions:1:completed github-actions:9:in_progress)"
+fx "commits_${A}_check-suites" "$(suites github-actions:1:completed github-actions:9:completed)"
+fx "commits_${A}_check-runs.1" "$(runs hooks:completed:success:1 copilot-pull-request-reviewer:in_progress::9)"
+fx "commits_${A}_check-runs" "$(runs hooks:completed:success:1 copilot-pull-request-reviewer:completed:failure:9)"
+record "ci #7 aaaaaaaaaaaa: failed copilot-pull-request-reviewer (failure)|exit 1" \
+	"required: a bot's run the base requires fails ci when it fails" "$(run ci 7 --head "$A" --interval 0)"
+record "ci #7 aaaaaaaaaaaa: pending 1 of 2 running: copilot-pull-request-reviewer" \
+	'required: and is pending while it runs' "$(head -n 1 "$tmp/out")"
+fx "commits_${A}_check-runs" "$(runs hooks:completed:success:1 copilot-pull-request-reviewer:completed:success:9)"
+record "ci #7 aaaaaaaaaaaa: green 2 passed|exit 0" 'required: and passes when it passes' "$(run ci 7 --head "$A" --interval 0)"
+fx rules_branches_main "$(rules hooks:15368)"
+fx "commits_${A}_check-runs" "$(runs hooks:completed:success:1 copilot-pull-request-reviewer:completed:failure:9)"
+record "ci #7 aaaaaaaaaaaa: green 1 passed|exit 0" "required: a bot's run the base doesn't require is still left out" \
+	"$(run ci 7 --head "$A" --interval 0)"
+
+# Rules that gate a merge on workflows name no check to wait for: a
+# warning, once per base, and the wait goes on as before.
+reset
+fx pulls_7 "$(pr "$A")"
+fx "commits_${A}_status" "$(statuses)"
+fx rules_branches_main '[{"type":"workflows","parameters":{"workflows":[{"repository_id":1,"path":".github/workflows/req.yml","ref":"refs/heads/main"}]}},{"type":"code_scanning","parameters":{"code_scanning_tools":[]}},{"type":"workflows","parameters":{"workflows":[]}}]'
+fx "commits_${A}_check-runs.1" "$(runs hooks:in_progress:)"
+fx "commits_${A}_check-runs" "$(runs hooks:completed:success)"
+record "ci #7 aaaaaaaaaaaa: green 1 passed|exit 0" 'required: workflows and code scanning rules hold nothing' "$(run ci 7 --head "$A" --interval 0)"
+record 1 'required: but warn, once per base, naming them' \
+	"$(grep -c "main also has code_scanning and workflows rules, which name no check ci can wait for" "$tmp/err")"
 
 # The base is the PR's own, read again when the PR is retargeted, and
 # encoded for the path.
@@ -502,6 +551,9 @@ record "ci #7 aaaaaaaaaaaa: green 1 passed|exit 0" "required: or a 403 that isn'
 record "ci #7 aaaaaaaaaaaa: green 1 passed|exit 0" "required: branch protection GitHub won't show (a 403)" \
 	"$(STUB_ERR_KEY=branches_main STUB_ERR='gh: Resource not accessible by integration (HTTP 403)' run ci 7 --head "$A" --interval 0)"
 record 1 'required: leaves out classic protection with a warning' "$(grep -c "can't read the branch protection of main" "$tmp/err")"
+record "ci #7 aaaaaaaaaaaa: green 1 passed|exit 0" "required: branch protection behind a plain 404" \
+	"$(STUB_ERR_KEY=branches_main STUB_ERR='gh: Not Found (HTTP 404)' run ci 7 --head "$A" --interval 0)"
+record 1 'required: is left out with the same warning' "$(grep -c "can't read the branch protection of main" "$tmp/err")"
 record "ci #7 aaaaaaaaaaaa: green 1 passed|exit 0" "required: a base branch GitHub can't find (a 404)" \
 	"$(STUB_ERR_KEY=branches_main STUB_ERR='gh: Branch not found (HTTP 404)' run ci 7 --head "$A" --interval 0)"
 record 1 'required: says the branch is missing, not that its protection is unreadable' "$(grep -c "GitHub has no branch main" "$tmp/err")"
@@ -513,6 +565,10 @@ record "1 1" 'required: reads the rulesets, and warns, once across the retries' 
 record "ci #7 aaaaaaaaaaaa: unavailable GitHub looks unavailable (a read failed 2 times in a row: You have exceeded a secondary rate limit (HTTP 403)); try again later|exit 7" \
 	'required: a rate-limited rules read is an outage, not a missing ruleset' \
 	"$(PR_WAIT_TRANSIENT_ATTEMPTS=2 STUB_ERR_KEY=rules_branches_main STUB_ERR='You have exceeded a secondary rate limit (HTTP 403)' run ci 7 --head "$A" --interval 0)"
+abuse='gh: You have triggered an abuse detection mechanism. Please wait a few minutes before you try again. (HTTP 403)'
+record "ci #7 aaaaaaaaaaaa: unavailable GitHub looks unavailable (a read failed 2 times in a row: $abuse); try again later|exit 7" \
+	"required: so is one in the older wording, never a missing ruleset" \
+	"$(PR_WAIT_TRANSIENT_ATTEMPTS=2 STUB_ERR_KEY=rules_branches_main STUB_ERR="$abuse" run ci 7 --head "$A" --interval 0)"
 record "ci #7 aaaaaaaaaaaa: error a read failed 3 times in a row: boom|exit 2" \
 	'required: any other failed rules read is an error' \
 	"$(STUB_ERR_KEY=rules_branches_main STUB_ERR=boom run ci 7 --head "$A" --interval 0)"
@@ -547,6 +603,7 @@ record 8 'errors: eight tries' "$(calls)"
 record 1 'errors: and says so' "$(grep -c 'read failed (try 1 of 8)' "$tmp/err")"
 record 1 'errors: the outage line goes to stderr too' "$(grep -c 'unavailable GitHub looks unavailable' "$tmp/err")"
 for msg in 'HTTP 429: Too Many Requests' 'You have exceeded a secondary rate limit (HTTP 403)' \
+	'You have triggered an abuse detection mechanism. Please wait a few minutes before you try again. (HTTP 403)' \
 	$'error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com' 'read: connection reset by peer'; do
 	got=$(PR_WAIT_TRANSIENT_ATTEMPTS=3 PR_WAIT_ATTEMPTS=1 STUB_FAIL="$msg" run ci 7 --head "$A" --interval 0)
 	record "3 tries, exit 7" "errors: transient: $msg" "$(calls) tries, ${got##*|}"

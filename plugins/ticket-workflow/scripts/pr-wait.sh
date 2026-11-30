@@ -70,7 +70,12 @@
 # line naming the check as "not reported yet", so a workflow GitHub never
 # created ends at the timeout (4), never at green or none. On #354 and #368
 # the push-triggered runs passed while the pull_request-triggered ones, main's
-# required check among them, were never created (#377).
+# required check among them, were never created (#377). Ruleset rules that
+# gate a merge on required workflows or code scanning name no check to wait
+# for, so ci can't vouch for them: it warns once per base that has one, and a
+# session then reads the PR's merge state (pr-wait.sh mergeable, whose second
+# field reads BLOCKED while a gate still holds the PR) before taking green as
+# mergeable.
 #
 # Output: one stdout line per state change, "<subcommand> #<pr> <sha12>:
 # <state>[ <detail>]", ending with the final state, so the same call works as
@@ -298,7 +303,11 @@ transient() { # did the last failed read look like GitHub being briefly unavaila
 	# gh's own words for a network it can't reach are "error connecting to
 	# api.github.com" and "check your internet connection"; the Go errors
 	# behind them show only with its debug output on.
-	grep -qiE 'HTTP (5[0-9][0-9]|429)|rate limit|timed? ?out|connection (reset|refused)|error connecting to|check your internet connection|unexpected EOF|no such host|TLS handshake|dial tcp|network is unreachable|got no answer' \
+	# A secondary rate limit is a 403, worded "You have exceeded a secondary
+	# rate limit" now and "You have triggered an abuse detection mechanism"
+	# before; without the second phrase, that 403 read as a plain one, which
+	# the required-checks reads leave out (unreadable, below).
+	grep -qiE 'HTTP (5[0-9][0-9]|429)|rate limit|abuse detection|timed? ?out|connection (reset|refused)|error connecting to|check your internet connection|unexpected EOF|no such host|TLS handshake|dial tcp|network is unreachable|got no answer' \
 		"$tmp/last-err" 2>/dev/null
 }
 
@@ -425,8 +434,9 @@ verified_bot_suites() {
 # The status checks the PR's base branch requires, as [{context, app}] in
 # $tmp/required.json: its rulesets' required_status_checks rules and its
 # classic branch protection's required checks, read once per base (a
-# retarget reads again). Other rules that gate a merge on workflows
-# (required workflows, code scanning) aren't read. Both reads need only read
+# retarget reads again). Rules that gate a merge on workflows (required
+# workflows, code scanning) name no check to wait for, so they only draw a
+# warning, once per base. Both reads need only read
 # access: classic protection's own endpoint needs admin, but the branch
 # itself carries the required checks. A source GitHub won't show (a 404, or
 # a 403 that isn't a rate limit) is left out with a warning, once per base,
@@ -439,7 +449,7 @@ unreadable() { # was the last failed read a plain 403 or 404?
 	! transient && grep -qE 'HTTP 40[34]' "$tmp/last-err" && rm -f "$tmp/last-err"
 }
 required_checks() { # required_checks <base branch>
-	local base=$1 branch_path rules branch
+	local base=$1 branch_path rules branch ungated
 	[ "$base" != "$required_base" ] || return 0
 	# Each segment encoded on its own, so the slashes stay path separators
 	# and nothing in a name (#, %, gh's {branch}) reads as anything else.
@@ -452,6 +462,10 @@ required_checks() { # required_checks <base branch>
 				| .parameters.required_status_checks[]?
 				| {context, app: (.integration_id | if type == "number" and . > 0 then . else null end)}]' \
 				>"$tmp/required-rules.json" || return 1
+			ungated=$(printf '%s' "$rules" | j -r '[.[] | .type | select(. == "workflows" or . == "code_scanning")] | unique | join(" and ")') ||
+				return 1
+			[ -z "$ungated" ] ||
+				echo "pr-wait.sh: $base also has $ungated rules, which name no check ci can wait for, so ci can't vouch for them: read the PR's merge state (pr-wait.sh mergeable) before taking green as mergeable" >&2
 		elif unreadable; then
 			echo "pr-wait.sh: can't read the rulesets of $base, so ci doesn't wait for the checks they require" >&2
 			echo '[]' >"$tmp/required-rules.json"
@@ -460,11 +474,17 @@ required_checks() { # required_checks <base branch>
 		fi
 		rules_base=$base
 	fi
+	# Classic protection lists its checks twice: checks, with their app ids,
+	# and contexts, the names alone (older GitHub Enterprise sends contexts
+	# alone). GitHub sends the two in sync today, so taking every context
+	# either one lists covers no case seen live; it only keeps a reply that
+	# lists one in contexts alone from losing it.
 	if branch=$(api "repos/$repo/branches/$branch_path"); then
 		branch=$(printf '%s' "$branch" | j -c '.protection // {}
 			| if .enabled == true and ((.required_status_checks.enforcement_level // "off") != "off")
-			  then .required_status_checks | (.checks // ((.contexts // []) | map({context: .})))
-			       | map({context, app: (.app_id | if type == "number" and . > 0 then . else null end)})
+			  then .required_status_checks
+			       | [(.checks // [])[] | {context, app: (.app_id | if type == "number" and . > 0 then . else null end)}] as $checks
+			       | $checks + [(.contexts // [])[] | select(. as $x | any($checks[]; .context == $x) | not) | {context: ., app: null}]
 			  else [] end') || return 1
 	elif grep -q 'Branch not found' "$tmp/last-err" 2>/dev/null && unreadable; then
 		echo "pr-wait.sh: GitHub has no branch $base, so ci reads no branch protection for it" >&2
@@ -511,14 +531,16 @@ poll_ci() {
 	# read as green or as none: the wait ends at its timeout instead, naming
 	# it. A check run reports one by its name and, where the rule names an
 	# app, that app; a commit status by its context alone, since REST doesn't
-	# say which app posted a status.
+	# say which app posted a status. A bot's own run that the base requires
+	# is CI like any other, since GitHub's merge gate waits for it.
 	fresh=true
 	! settled || fresh=false
 	summary=$(j -rn --slurpfile R "$tmp/runs.json" --slurpfile S "$tmp/suites.json" --slurpfile T "$tmp/statuses.json" \
 		--slurpfile V "$tmp/botsuites.json" --slurpfile U "$tmp/unsure.json" --slurpfile Q "$tmp/required.json" \
 		--argjson bots "$bot_runs" --argjson fresh "$fresh" '
 		def failed: test("^(failure|cancelled|timed_out|action_required|startup_failure)$");
-		def isbot: . as $r | any($bots[]; . == $r.name) and any($V[0][]; . == $r.suite);
+		def required: . as $r | any($Q[0][]; .context == $r.name and (.app == null or .app == $r.app));
+		def isbot: . as $r | any($bots[]; . == $r.name) and any($V[0][]; . == $r.suite) and (required | not);
 		def unsure: . as $r | $fresh and any($bots[]; . == $r.name) and any($U[0][]; . == $r.suite);
 		$R[0] as $runs | $S[0] as $suites | $T[0] as $st
 		| ([$Q[0][] | . as $q
