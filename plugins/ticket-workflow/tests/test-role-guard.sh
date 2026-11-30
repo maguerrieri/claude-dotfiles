@@ -69,6 +69,25 @@ bash_case deny implementer "line continuations" "$(printf '%s\n' 'claude \' '  -
 bash_case deny implementer "claude by path" '~/.local/bin/claude --bg "/start-ticket 7"'
 bash_case deny implementer "prompt assigned to a variable first" 'p="/start-ticket 7"; claude --bg --name x "$p"'
 bash_case deny implementer "env prefix and assignment" 'env FOO=1 BAR=2 claude --bg "/start-ticket 7"'
+# The Antigravity runner's launch of a foreign implementer (SPAWN Step 3's
+# foreign block, #396) is an issue spawn too: its prompt, on stdin, sends the
+# child to the foreign-implementer skill.
+foreign_launch=$(printf '%s\n' "read -r -d '' name <<'LAUNCH_NAME_EOF'" 'repo #52: fix x' 'LAUNCH_NAME_EOF' \
+	'"$HOME/.local/bin/pr-notifier" antigravity launch --dir "/repo" --name "$name" <<'"'"'LAUNCH_PROMPT_EOF_k3v9'"'"'' \
+	'Read ~/.gemini/config/plugins/ticket-workflow/skills/foreign-implementer/SKILL.md whole, and follow it to work issue 52 as a ticket-workflow implementer.' \
+	'Role: implementer' 'LAUNCH_PROMPT_EOF_k3v9')
+bash_case deny implementer "the Antigravity runner launching a foreign implementer" "$foreign_launch"
+bash_case deny implementer "a foreign launch's prompt piped to the runner" \
+	"printf '%s' 'Read /x/foreign-implementer/SKILL.md whole, and follow it to work issue 7.' | pr-notifier antigravity launch --dir /repo"
+bash_case deny implementer "a foreign launch's prompt as a here-string" \
+	"pr-notifier antigravity launch --dir /repo <<< 'Read /x/foreign-implementer/SKILL.md whole, and follow it to work issue 7.'"
+bash_case allow implementer "the runner launching a helper's task" \
+	"$(printf '%s\n' "pr-notifier antigravity launch --dir /repo <<'LAUNCH_PROMPT_EOF_k3v9'" 'Investigate the flaky build for #7; report back only.' 'LAUNCH_PROMPT_EOF_k3v9')"
+bash_case allow implementer "the runner's status" '"$HOME/.local/bin/pr-notifier" antigravity status'
+bash_case allow implementer "a wake of a foreign session" '"$HOME/.local/bin/pr-notifier" wake antigravity agy-0123abcd --pr o/r#7'
+bash_case allow implementer "a commit message that quotes a foreign launch" \
+	"git commit -m 'Read /x/foreign-implementer/SKILL.md whole, and follow it to work issue 7.'"
+bash_case allow planner "the guard leaves a planner's launches alone, foreign ones too" "$foreign_launch"
 bash_case deny implementer "spawn edge's env -u prefix" 'env -u CLAUDE_SESSION_ID claude --bg --name x "/start-ticket 7"'
 bash_case deny implementer "after then" 'if true; then claude --bg "/start-ticket 7"; fi'
 bash_case deny implementer "command substitution" 'out=$(claude --bg "/start-ticket 7")'
