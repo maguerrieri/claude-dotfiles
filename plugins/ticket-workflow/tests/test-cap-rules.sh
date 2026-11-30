@@ -58,6 +58,8 @@ for sentence in \
 	"so does the owner's own approving review of your PR's current head" \
 	'Findings you held at your review-round cap block your merge until each' \
 	'Do not arm a periodic PR check-in' \
+	"keep waiting in-turn while a review bot's requested review is still pending on your head" \
+	"never the owner's review request, which your hand-back makes so the PR waits on them" \
 	'a cap there above your round count is a raise, whoever wrote it' \
 	'Act too on a cap call your spawner sends about your own PR' \
 	'while a stop call on your PR still stands, no raise resumes you' \
