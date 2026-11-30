@@ -280,6 +280,80 @@ session sees the new directory only if its own recorded `PATH` has it (one subsc
 a session started after the change does), and `pni status` doesn't flag the difference. A
 session woken earlier keeps the `PATH` it was resumed with until its process restarts.
 
+## Antigravity children (epic #374)
+
+A Claude Code spawner can launch a ticket-workflow implementer on Antigravity (`agy`)
+through this notifier's runner (the [README](README.md)'s *Antigravity*). None of this is
+needed until a repo sets `Session harness (implementer): antigravity` (ticket-workflow's
+`launch-model.md`). The steps are grouped by where each one belongs, and ordered within
+each group. #397's live run is what they rest on: its record,
+[`2026-11-30-antigravity-live-run.md`](../../docs/superpowers/specs/2026-11-30-antigravity-live-run.md),
+says what was tested and what wasn't.
+
+**This plugin, in bot's Claude config roots:**
+
+1. Update the plugin to a version with the runner, `wake` and the waits (#392, #358), as
+   *After a plugin update* says, then check from a bot shell:
+   `~/.local/bin/pr-notifier antigravity status` prints a JSON array (`[]` before any
+   launch). A notifier from before #392 prints its usage and exits 2, and the spawner's
+   launch check then refuses to launch.
+2. Keep the launchd job running. A foreign child's waits and the wakes held for it are
+   delivered only by `check`, so a child that parks on a wait while the job is down is
+   never woken. `pr-notifier wait` refuses to register when no check has run for five
+   minutes, and the child then waits in its own turn.
+
+**bot's Antigravity config** (`~/.gemini/config`, as bot):
+
+3. **Install ticket-workflow after #400 lands, where you can.** Until it does, PR #388's
+   local reviewer refuses to run `agy` while any plugin is installed, so a global install
+   turns the Antigravity local reviewer off on that machine (Codex's keeps running). #400
+   lets it run when the installed copy is byte for byte the form this repo ships.
+4. Install it from a checkout of `main` that has #395, which made the plugin folder a native
+   Antigravity plugin:
+
+   ```zsh
+   agy plugin install ~/Developer/claude-toolbox/plugins/ticket-workflow
+   ```
+
+   SPAWN's foreign launch prompt names the installed copy's
+   `~/.gemini/config/plugins/ticket-workflow/skills/foreign-implementer/SKILL.md`, so a
+   launch without the install points the child at a file that isn't there. The hooks do
+   nothing in a conversation with no role marker, so other `agy` runs as bot can't tell
+   they are installed.
+5. **Again after every ticket-workflow update on `main`:** the install is a copy, not a
+   link. Run `agy plugin uninstall ticket-workflow`, then step 4. Each turn the runner
+   compares the installed copy with the current one: `pr-notifier antigravity status
+   <handle>` shows `plugin.state`, `match`, `mismatch` (a stale install, running old skill
+   text), `not-installed` or `unknown`.
+6. **The alternative, which #397's run used:** a copy of `plugins/ticket-workflow/` in the
+   launch directory's `.agents/plugins/ticket-workflow/`. `agy` loads a workspace's plugins
+   (skills and hooks) with no install, and `agy plugin list` there still says `No plugins
+   installed`, so the reviewer stays on. It needs the launch prompt to name that copy's
+   `SKILL.md`, and the runner's plugin check reads `not-installed`, since it checks only the
+   global install. The owner chose the global install for normal use; this is noted, not
+   reopened.
+
+**maguerrieri/config:**
+
+7. A system job that runs `agy remote-control serve` as bot, modeled on this plugin's
+   LaunchDaemon. It is needed only for the owner to look in on a child: without it the
+   children still run and wake their spawner, and each hand-back names the machine, the
+   conversation ID and `agy --conversation <id>` in place of a link. `agy remote-control
+   start` can't stand in, since it writes a LaunchAgent and bot has no GUI login session
+   to load it into. Check it as the spawn skill's Antigravity backend does: a process of
+   bot's whose command line ends `remote-control serve`, with a local port answering
+   `/healthz` with `"status": "ok"`. `agy remote-control status` is no check: it looks only
+   for a serve it launched itself.
+
+**maguerrieri/claude-config:**
+
+8. Nothing. The auto-mode classifier refused nothing a spawner needed in #397's run (the
+   launch, the wakes, a wait, a raise on the child's PR), nor in #383's spike. One refusal
+   comes from Claude Code itself, not from the config: a spawner in a worktree-isolated
+   background session runs under its isolation guard, which refuses any multi-statement
+   command whose text contains `GitHub`, and every foreign launch prompt carries the spawn
+   cap's "GitHub". Keep the launch a single statement, with the prompt on stdin.
+
 ## Uninstall
 
 The LaunchDaemon first, in your own shell, so launchd isn't left running a job that's

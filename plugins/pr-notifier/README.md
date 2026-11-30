@@ -1052,6 +1052,8 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   anything but `match` goes ahead and says so on stderr: `agy` still loads that install's
   skills and hooks into every turn, which the runner can't choose, so the child follows the
   install's skill text, and that text's script calls get reviewed rather than run.
+  A plugin loaded from the launch directory's `.agents/plugins/` instead reads
+  `not-installed`, since only the global install is checked (#397's live run).
   The same check decides `gh api` (the owner's decision on #408; the guard is #447's):
   a turn gets `command(gh api)` only when the install reads `match`, there is a current
   copy to compare it with, neither that copy nor the install is one the child can write (at
@@ -1125,6 +1127,50 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   `launch` and `adopt`, and so does a session with a turn running (#449): its files could
   change under that turn between the review and the record, so trust them once it has
   ended.
+
+### What an Antigravity launch needs, and how to tell it works
+
+#397 ran one issue end to end this way (its record:
+`docs/superpowers/specs/2026-11-30-antigravity-live-run.md`). A launch needs:
+
+- **This notifier**, a version with the runner and `wake` (#392) and the waits (#358), and
+  **its launchd job running**: a child's waits and the wakes held for a busy session are
+  delivered only by `check`. [INSTALL.md](INSTALL.md)'s *Antigravity children* has the
+  steps.
+- **`agy` on `PATH`**, signed in as the user the notifier runs as.
+- **ticket-workflow where the launch prompt points**: the global `agy plugin install`, or a
+  copy in the launch directory's `.agents/plugins/ticket-workflow/`. `agy`'s own log says
+  `loaded 1 named hooks from 1 hooks.json file(s)` when it found the plugin's hooks.
+
+What shows it working, all on this machine:
+
+- **The launch prints the handle** within seconds (`agy` showed its `init` three seconds
+  after launch in #397's run), and `pr-notifier antigravity status <handle>` then shows the
+  conversation ID, `running: true` and `turns` counting up.
+- **`runner.log`** has one `turn-start n=<n>` and one `turn-end n=<n> rc=<rc>
+  result=<ok|timeout|failed> pending=<yes|no> spawner-wake=<delivered|queued|failed>` per
+  turn.
+- **`notifier.log`** shows the spawner's wake: `wake-queued session=<spawner> kind=turn-ended
+  turn-of=antigravity:<handle>`, a `hold … reason=busy` every five minutes while the
+  spawner is busy, and `wake session=<spawner> how=relay` once it goes idle. A wake down
+  the edge shows as `wake-queued session=antigravity:<handle> kind=mailbox` and `wake
+  session=antigravity:<handle> how=antigravity`.
+- **The spawner** gets `pr-notifier wake v1: a session you spawned ended a turn.` with a
+  `turn-ended session=antigravity:<handle> result=<…>` line, and the child's pings appear
+  on its PR as comments from the tree's login.
+
+Two things read wrong unless you know them:
+
+- **`result=ok` means `agy` exited 0, not that the turn finished its work.** In print mode
+  `agy` refuses a tool call its own reviewers flag (a call the allow list didn't match) by
+  cancelling the whole turn, and still exits 0 (`Print mode: soft-denying tool
+  confirmation` in its `cli.log`, #397). A turn that ended `ok` with no new ping, no open
+  wait of its session in `pr-notifier status` and no hand-back was cut off: wake it.
+- **A spawner with a background task running reads busy**, so its turn-end wakes wait in
+  `notifier.log`'s `hold … reason=busy` until the task ends. That includes a test loop
+  running `check` as one of its own background tasks, which kept a turn-end wake held for
+  25 minutes in #397's run. An in-turn `pr-wait.sh` run with `run_in_background` holds
+  them the same way.
 
 ## The usage-limit reset wake (#367)
 
