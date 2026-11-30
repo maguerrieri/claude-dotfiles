@@ -177,14 +177,14 @@ Then print the **stack** — a table plus a tree that shows independents vs chai
 
 The first three columns are what the owner opens: the issue, the PR as a link to its URL (the child's `done:` header carries it, as does the poll's `url`), and the child's session as a link wherever *Link the sessions you report* (Step 5) found one, its plain name where it didn't. Every other report you make about a child's PR, here and in Step 7, leads its item with the same three (`roles/epic-coordinator.md`).
 
-Request no reviews yourself. Each child asks for the owner's review on its own PR at its own hand-back where it can (START Step 9; its hand-back line says when it couldn't, such as an organization's repo with several admins and no `Owner review:` line), and only the PR's own session knows when it goes back to work and must clear its request.
-
 ```
 main
  ├─ #101  TICKET-1   (independent)
  ├─ #102  TICKET-2   (independent)
  │   └─ #103  TICKET-3  (stacked on #102)   [stack #12]   ← registered chains carry their stack number
 ```
+
+Request no reviews yourself. Each child asks for the owner's review on its own PR at its own hand-back where it can (START Step 9; its hand-back line says when it couldn't, such as an organization's repo with several admins and no `Owner review:` line), and only the PR's own session knows when it goes back to work and must clear its request.
 
 **In a repo whose `Merge:` method isn't `rebase`** (`SKILL.md` Step 0) **register nothing**: a registered stack rebases the layers above a merged one on GitHub's side, which a merge-commit repo doesn't need and which strips the signatures a signed repo relies on. Note in the table that every chain takes Step 7's unregistered path. Elsewhere, **register each dependency component that is a simple path** as a native GitHub stack (public preview, 2026-07-30) **during the poll above**, as soon as every PR in the path is **open** — every node must have at most one intra-epic parent **and** at most one direct child. A fan-out or diamond makes the whole connected component non-linear, so leave that component unregistered and use Step 7's manual fallback; a PR cannot safely belong to two overlapping native stacks. A child's `pushed:` ping is the hint to re-poll, but the trigger is the poll's `gh pr list` showing each PR open (draft or not) (`pushed:` fires at branch push, before the PR exists); don't wait for START-complete, and don't treat this as a milestone only the orchestrator can hit (an epic evolves: children get added late, the orchestrator may be gone by the end — Step 7 links just-in-time if nobody did it here). Use `gh stack link` (from the `github/gh-stack` extension), which registers **already-open PRs** without local stack tracking — exactly EPIC's shape, since each child's PR was opened by its own START session, not by `gh stack submit`:
 
