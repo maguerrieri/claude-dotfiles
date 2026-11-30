@@ -33,7 +33,7 @@
 #      waiting for a maintainer's approval, not a fault in the code); review,
 #      the review lists findings; mergeable, CONFLICTING
 #   2  error: a usage error, or a read that still fails after its retries
-#      (gh's error is on stderr); never "not yet"
+#      (gh's error is on stderr), something to fix; never "not yet"
 #   3  head moved: the PR's head moved off <sha>, has moved past it (a later
 #      commit), or never showed it within --settle
 #   4  timed out, with the last state seen
@@ -41,6 +41,11 @@
 #      of its push; review, the bot couldn't review <sha> ("unable"), or
 #      showed no sign of reviewing it for --idle ("idle")
 #   6  the PR merged or closed while it waited (the last line says which)
+#   7  GitHub looks unavailable: a read kept failing with HTTP 5xx or 429, a
+#      rate limit or a network error, through its retries or up to the
+#      deadline. Nothing to fix here: the caller tries the same wait again
+#      later, from a one-shot wake of its own (START Step 8 says how), rather
+#      than a longer wait in this one
 #
 # ci reads the head's check runs and commit statuses as github-rest.md's CI
 # read classifies them, and counts a GitHub Actions check suite that hasn't
@@ -69,7 +74,8 @@
 # 3, PR_WAIT_RETRY_DELAY seconds apart, default 5, doubling), then ends the
 # wait with exit 2. A failure that reads as GitHub being briefly unavailable
 # (HTTP 5xx or 429, a rate limit, a network error) gets PR_WAIT_TRANSIENT_ATTEMPTS
-# tries instead (default 8, the delay capped at a minute: about four minutes).
+# tries instead (default 8, the delay capped at a minute: about four minutes),
+# then ends with exit 7, so a longer outage is the caller's to wait out.
 #
 # Every read is REST (gh api, and scripts/gh-rest-list.sh for lists), never
 # GraphQL, and every comparison is standalone jq with --arg, never
@@ -546,6 +552,13 @@ timed_out() { # timed_out <what was last seen>: exit 4
 	exit 4
 }
 
+unavailable() { # unavailable <what failed>: exit 7, GitHub looks unavailable
+	state=unavailable detail="GitHub looks unavailable ($1); try again later"
+	emit
+	emit >&2
+	exit 7
+}
+
 # The wait keeps to its own deadline, retries included, so a caller's outer
 # limit set a little past --timeout (Monitor's, say) always sees its last line.
 last=
@@ -555,14 +568,23 @@ while :; do
 	rm -f "$tmp/last-err"
 	until poll; do
 		budget=$attempts
-		transient && budget=$transient_attempts
+		outage=
+		if transient; then
+			budget=$transient_attempts
+			outage=1
+		fi
+		err=$(head -n 1 "$tmp/last-err" 2>/dev/null)
 		if [ "$attempt" -ge "$budget" ]; then
-			state=error detail="a read failed $attempt times in a row: $(head -n 1 "$tmp/last-err" 2>/dev/null)"
+			[ -z "$outage" ] || unavailable "a read failed $attempt times in a row: $err"
+			state=error detail="a read failed $attempt times in a row: $err"
 			emit
 			emit >&2
 			exit 2
 		fi
-		[ "$(remaining)" -gt "$delay" ] || timed_out "a read failing: $(head -n 1 "$tmp/last-err" 2>/dev/null)"
+		if [ "$(remaining)" -le "$delay" ]; then
+			[ -z "$outage" ] || unavailable "a read still failing at the $(fmt "$timeout") deadline: $err"
+			timed_out "a read failing: $err"
+		fi
 		echo "pr-wait.sh: read failed (try $attempt of $budget); retrying in ${delay}s" >&2
 		sleep "$delay"
 		attempt=$((attempt + 1))
