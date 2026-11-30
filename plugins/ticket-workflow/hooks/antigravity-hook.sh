@@ -145,7 +145,9 @@ PreInvocation)
 		transcript=$(printf '%s' "$input" | jq -r '.transcriptPath // empty' 2>/dev/null)
 		since=$recharter_bytes
 		if [ -n "$transcript" ] && [ -f "$transcript" ]; then
-			last=$(grep -bF -- "$opening" "$transcript" 2>/dev/null | tail -n 1)
+			# -o: the match's own offset (without it GNU grep gives the line's);
+			# -a: a transcript grep would call binary still prints offsets.
+			last=$(grep -aboF -- "$opening" "$transcript" 2>/dev/null | tail -n 1)
 			size=$(wc -c <"$transcript" 2>/dev/null | tr -d ' ')
 			case "${last%%:*}:$size" in
 			[0-9]*:[0-9]*) since=$((size - ${last%%:*})) ;;
