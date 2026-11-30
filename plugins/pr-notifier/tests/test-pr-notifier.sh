@@ -259,13 +259,19 @@ stop)
 	printf '%s' "$p" >"$STUB/prompt.$n"
 	# $STUB/resume.term ends the check that ran this resume with SIGTERM,
 	# once this returns, as for a check killed mid-delivery: its EXIT trap
-	# runs, and nothing it read is saved. The check is the topmost
-	# pr-notifier process above this one (a command substitution's subshell
-	# shows the same command line).
+	# runs, and nothing it read is saved. The check is the topmost process
+	# of the unbroken run of `bash <cli> check` processes above this one (a
+	# command substitution's subshell shows the same command line). Only
+	# that exact shape counts, and the walk stops at the first other process
+	# above the run, so a shell that merely names bin/pr-notifier (a test
+	# runner's, a wrapper's) is never the one killed.
 	if [ -f "$STUB/resume.term" ]; then
 		p=$PPID top=
 		while [ -n "$p" ] && [ "$p" -gt 1 ]; do
-			case $(ps -o command= -p "$p" 2>/dev/null) in *bin/pr-notifier*) top=$p ;; esac
+			case $(ps -o command= -p "$p" 2>/dev/null) in
+			*/bin/pr-notifier\ check) top=$p ;;
+			*) [ -z "$top" ] || break ;;
+			esac
 			p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
 		done
 		[ -z "$top" ] || kill -TERM "$top"
@@ -327,7 +333,9 @@ stop)
 	sid=$(jq -r --arg p "$pid" '[.[] | select((.pid // "" | tostring) == $p)] | first | .sessionId // empty' "$listing")
 	if { [ "$mode" = ok ] || [ "$mode" = retry ]; } && [ -n "$sid" ]; then
 		mkdir -p "$root/projects/p"
-		jq -cn --arg id "$id" --arg t "$text" '{type: "user", origin: {kind: "peer", msg_id: $id}, message: {content: $t}}' \
+		# $STUB/relay.at, when present, is the time the session took it.
+		jq -cn --arg id "$id" --arg t "$text" --arg at "$(cat "$STUB/relay.at" 2>/dev/null)" \
+			'{type: "user", origin: {kind: "peer", msg_id: $id}, message: {content: $t}} + (if $at != "" then {timestamp: $at} else {} end)' \
 			>>"$root/projects/p/$sid.jsonl"
 	elif [ "$mode" = busy ]; then
 		jq --arg p "$pid" 'map(if (.pid // "" | tostring) == $p then .status = "busy" else . end)' "$listing" >"$listing.new" &&
@@ -2193,6 +2201,50 @@ record '1||1' 'a check killed after taking a sign-up in saves nothing, and the s
 	"$(wakes)|$(watches)|$(ls "$PR_NOTIFIER_HOME/signups/taken" | wc -l | tr -d ' ')"
 nt $((T + 60)) check
 record 'bbbbbbbb|0' 'the next check takes it in' "$(watches)|$(ls "$PR_NOTIFIER_HOME/signups/taken" | wc -l | tr -d ' ')"
+
+# The final self-review of 95cfab3, landed on the raise to 8.
+#
+# A standing watch on a deleted session is dropped after hold_bound even
+# when its transcript ends in a model reply: the reply clears the cut-off
+# episode, not the clock of a session its root doesn't list.
+ureset
+turn "$SID" "$CUT"
+agents "$(agent stopped "$SID2")"
+nt $((CUT + 10)) check
+nt $((CUT + 1790)) check
+record aaaaaaaa 'a standing watch whose session is gone, last turn a reply, is kept for hold_bound' "$(watches)"
+nt $((CUT + 1850)) check
+record '' 'then dropped' "$(watches)"
+# A relay confirmed in its own check dates the wake by the session's
+# receipt, as a late one does, not by the check's start.
+ureset
+settings '{"relay_wait":0}'
+agents "$(agent idle-blocked)"
+cutoff "$SID" "$CUT" "$RESET"
+iso $((UWAKE + 40)) >"$STUB/relay.at"
+nt "$UWAKE" check
+rm -f "$STUB/relay.at"
+record "1|$((UWAKE + 40))" 'a relay confirmed in its check dates the wake by its receipt' \
+	"$(relays)|$(jq -r --arg s "$SID" '.usage[$s].woken.at' "$PR_NOTIFIER_HOME/state.json")"
+# A transcript that can't be read reads as one unknown, not two lines that
+# then reach jq as a malformed cut-off.
+ureset
+cutoff "$SID" "$CUT" "$RESET"
+chmod 000 "$HOME/.claude/projects/p/$SID.jsonl"
+nt $((CUT + 10)) check 2>"$tmp/err5"
+chmod 644 "$HOME/.claude/projects/p/$SID.jsonl"
+record 0 'an unreadable transcript is read as unknown, with no jq error' "$(grep -c 'jq: error\|Invalid' "$tmp/err5")"
+# A shell above the check that names bin/pr-notifier (a wrapper, a test
+# runner) is never the one the stub's kill reaches: the check is.
+reset
+agents "$(agent stopped)" "$(agent stopped "$SID2")"
+timeline 7 "$(comment 7 101 mari User "$T1")"
+hookrun "$CUT" "$SID2" rate_limit
+touch "$STUB/resume.term"
+out=$(PR_NOTIFIER_NOW=$T bash -c 'bash "$1" check >/dev/null 2>&1; echo survived' wrapper "$cli")
+rm -f "$STUB/resume.term"
+record 'survived||1' 'the wrapper survives and the check is the one killed' \
+	"$out|$(watches)|$(ls "$PR_NOTIFIER_HOME/signups/taken" | wc -l | tr -d ' ')"
 
 # Claude Code's own replies (model <synthetic>, no API error, such as "No
 # response requested.") are no model call: one after a cut-off leaves the

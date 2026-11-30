@@ -1414,7 +1414,7 @@ relay() { # relay <session id> <config dir> <pid>: 0 once the wake is a turn in 
 	# A one-shot headless session SendMessages the wake prompt to the
 	# session's socket. It restarts nothing, so nothing in flight is lost and
 	# an attached viewer stays connected.
-	local sid=$1 cfg=$2 pid=$3 to text res id mode waited=0 files=() f row rid rcwd rpid rstatus rst rkind
+	local sid=$1 cfg=$2 pid=$3 to text res id mode waited=0 files=() f row rid rcwd rpid rstatus rst rkind reached=
 	to=$(session_socket "$pid") || {
 		relay_failed "$sid" unknown "no socket for pid $pid"
 		return 1
@@ -1455,7 +1455,7 @@ relay() { # relay <session id> <config dir> <pid>: 0 once the wake is a turn in 
 	# stopped, reports the same. So wait for the turn itself.
 	while :; do
 		if [ ${#files[@]} -gt 0 ]; then
-			landed "$id" "${files[@]}" && break
+			reached=$(landed_at "$id" "${files[@]}") && break
 		elif [ $((waited % 2)) -eq 0 ]; then
 			# No transcript to read (Claude Code moved it): the row, with the
 			# same pid and busy, is the weaker sign the message was taken. A
@@ -1476,7 +1476,9 @@ relay() { # relay <session id> <config dir> <pid>: 0 once the wake is a turn in 
 		sleep 1
 		waited=$((waited + 1))
 	done
-	finish_wake "$sid" relay "mode=$mode msg=$id cost=$(jq -nrR '[inputs | fromjson? | select(type == "object" and .type == "result") | .total_cost_usd | numbers | . * 10000 | round / 10000] | first // "unknown"' "$run_tmp/relay.out" 2>/dev/null)"
+	# The wake reached the session when its transcript says it took it; one
+	# confirmed only by its busy row keeps this check's time (finish_wake).
+	finish_wake "$sid" relay "mode=$mode msg=$id cost=$(jq -nrR '[inputs | fromjson? | select(type == "object" and .type == "result") | .total_cost_usd | numbers | . * 10000 | round / 10000] | first // "unknown"' "$run_tmp/relay.out" 2>/dev/null)" "" "$reached"
 }
 
 resume_backoff() { # resume_backoff <session id>: holds it and returns 0 while a refused resume is backing off
@@ -1840,7 +1842,7 @@ usage_entry() { # usage_entry <config dir> <session id>: its last turn as a cut-
 	# say). missing is no transcript at all. Only the main conversation's
 	# turns count: a subagent's cut-off is its parent's to report, and the
 	# parent's own turn then carries it.
-	local f size
+	local f size out
 	find_transcripts "$1" "$2"
 	if [ ${#found_transcripts[@]} -eq 0 ]; then
 		echo missing
@@ -1851,7 +1853,10 @@ usage_entry() { # usage_entry <config dir> <session id>: its last turn as a cut-
 	size=$(wc -c <"$f" 2>/dev/null | tr -d ' ')
 	case $size in '' | *[!0-9]*) size=0 ;; esac
 	# A tail that starts mid-file starts mid-line, so its first line goes.
-	{ if [ "$size" -gt "$usage_tail" ]; then tail -c "$usage_tail" -- "$f" | tail -n +2; else cat -- "$f"; fi; } 2>/dev/null |
+	# jq's answer stands even when the read before it failed (the file moved
+	# mid-read, under pipefail): unknown stands in only for no answer, so
+	# this always prints one line.
+	out=$({ if [ "$size" -gt "$usage_tail" ]; then tail -c "$usage_tail" -- "$f" | tail -n +2; else cat -- "$f"; fi; } 2>/dev/null |
 		jq -rcnR --argjson now "$now" '
 		[inputs | fromjson? | select(type == "object" and (.type == "user" or .type == "assistant") and .isSidechain != true)
 		 # Claude Code writes some replies itself ("No response requested.",
@@ -1870,7 +1875,9 @@ usage_entry() { # usage_entry <config dir> <session id>: its last turn as a cut-
 		       uuid: ((.uuid // "") | tostring | if test("\\A[A-Za-z0-9-]{1,64}\\z") then . else "at-\($at // $r)" end)}
 		  elif .type == "assistant" and .isApiErrorMessage != true then
 		    "clear \((.timestamp // "") | tostring | sub("\\.[0-9]+Z$"; "Z") | (try fromdateiso8601 catch $now) | floor)"
-		  else "unknown" end' 2>/dev/null || echo unknown
+		  else "unknown" end' 2>/dev/null)
+	out=${out%%$'\n'*}
+	echo "${out:-unknown}"
 }
 
 usage_note() { # usage_note <session id> <config dir> <what usage_entry printed>: records it, logging what changed
@@ -1903,8 +1910,12 @@ usage_note() { # usage_note <session id> <config dir> <what usage_entry printed>
 		[ "$was" = - ] || log "usage-recovered session=$(short "$sid") limit=$was$([ "$new" != woken ] || echo ' after-wake=yes')"
 		# The root keeps its newest reply's time (last_reply_at) too, so a
 		# rehit older than it, read later in the same pass, holds no one.
+		# The reply ends the cut-off episode, so all that went with it goes
+		# (the cut-off, rehits, the wake's marks, a missing transcript's
+		# clock); gone_since, the clock of a session its root doesn't list
+		# (usage_pass), is about the session, not its transcript, and stays.
 		edit "$work_state" --arg s "$sid" --arg k "$key" --argjson now "$now" --argjson at "$since" '
-			.usage[$s] = {read_at: $now}
+			.usage[$s] = ({read_at: $now} + ((.usage[$s] // {}) | if .gone_since then {gone_since} else {} end))
 			| .usage_roots[$k] = ((.usage_roots[$k] // {}) | .last_reply_at = ([.last_reply_at // 0, $at] | max))
 			| if .usage_roots[$k].hold_until and $at > (.usage_roots[$k].hold_at // 0)
 			  then .usage_roots[$k] |= del(.hold_until, .hold_limit, .hold_at) else . end
