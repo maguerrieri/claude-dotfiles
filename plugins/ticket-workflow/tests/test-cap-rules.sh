@@ -152,7 +152,7 @@ record 1 "A spawner's call says how a stop is lifted" "$(has "$profile" '**A sto
 record 1 "At the cap carries every unfixed held finding forward" \
 	"$(has "$profile" '  - the same comment **carries forward** every finding an earlier disposition comment held')"
 record 1 "the held-findings check reads the newest disposition comment's lines" \
-	"$(has "$finish_md" 'lines of the newest disposition comment (the ones its `<m>` counts)')"
+	"$(has "$finish_md" 'Its held lines are the ones `<m>` counts')"
 record 1 "EPIC reports a stopped row as terminal" "$(has "$epic_md" 'reported **stuck** with what was tried, **stopped** by your')"
 
 # The fixes the raise to cap 11 bought (#360's held findings, case by case).
@@ -187,6 +187,18 @@ record 1 "START Step 8 keeps <m> above 0 while an earlier held finding is open" 
 	"$(has "$skill/SKILL.md" 'and never 0 while an earlier held finding is still open, even after a clean round: *At the cap*')"
 record 1 "FINISH item 2 scopes the in-place rewrite to records the child doesn't make" \
 	"$(grep '^  2\. \*\*What a decision is\.\*\*' "$finish_md" | grep -cF "each where those rules put it. Anyone else's record rewrites the finding's held line")"
+record 1 "only a tree-login disposition comment counts as the newest one" \
+	"$(grep '^- \*\*Held findings\.\*\*' "$finish_md" | grep -cF 'The newest disposition comment is the newest one posted by the login the spawn tree posts as')"
+record 1 "an unreadable author or a count that differs from <m> blocks" \
+	"$(grep '^- \*\*Held findings\.\*\*' "$finish_md" | grep -F 'where the author can'"'"'t be read, the merge is blocked' | grep -cF 'a held-line count that differs from `<m>` also blocks it')"
+record 1 "the check is also entered on a held line in the newest disposition comment" \
+	"$(grep '^- \*\*Held findings\.\*\*' "$finish_md" | grep -cF 'or whose `## Self-review` section or newest disposition comment has')"
+record 1 "a decision by PR comment needs owner-check.sh exit 0" \
+	"$(grep '^  1\. \*\*Who is cleared to decide\.\*\*' "$finish_md" | grep -cF 'in a comment whose author `scripts/owner-check.sh` exits 0 for')"
+record 1 "where sessions post as the owner's account, the owner decides in a session" \
+	"$(grep '^  1\. \*\*Who is cleared to decide\.\*\*' "$finish_md" | grep -cF 'so the owner decides in a session')"
+record 1 "the multi-layer pass re-runs the held-findings check before pinning a rebased head" \
+	"$(has "$finish_md" "Then run Step 1's held-findings check again, on the PR as it stands then")"
 record 1 "only declines and deferrals keep the owner's approval standing" \
 	"$(grep '^4\. \*\*START is complete\.\*\*' "$finish_md" | grep -cF 'Only declines and deferrals keep the approval standing')"
 
