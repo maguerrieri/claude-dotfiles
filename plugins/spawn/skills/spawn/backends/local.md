@@ -148,9 +148,9 @@ than carry on. Then **decide by `class`**, never by `status`:
 short **re-briefing** prompt:
 
 ```bash
-read -r -d '' p <<'LAUNCH_PROMPT_EOF'
+read -r -d '' p <<'LAUNCH_PROMPT_EOF_<suffix>'
 <re-brief>
-LAUNCH_PROMPT_EOF
+LAUNCH_PROMPT_EOF_<suffix>
 ( cd "<row cwd>" && env -u CLAUDE_SESSION_ID claude --bg --resume <sessionId> "$p" )
 ```
 
@@ -186,9 +186,9 @@ your session:
 read -r -d '' name <<'LAUNCH_NAME_EOF'
 <context> <desc>
 LAUNCH_NAME_EOF
-read -r -d '' p <<'LAUNCH_PROMPT_EOF'
+read -r -d '' p <<'LAUNCH_PROMPT_EOF_<suffix>'
 <prompt>
-LAUNCH_PROMPT_EOF
+LAUNCH_PROMPT_EOF_<suffix>
 ( cd "$launch_dir" && env -u CLAUDE_SESSION_ID claude --bg --name "$name" "$p" )
 ```
 
@@ -204,11 +204,18 @@ LAUNCH_PROMPT_EOF
   carries text someone else wrote (an issue's title or body, a briefing composed
   from one, a PR's state), so never do that, however plain the prompt looks.
   Keep each closing delimiter in column one, even inside an indented list step:
-  indented, it doesn't close the heredoc. And use a delimiter that no line of its
-  text equals: a heredoc ends at the first line that is exactly its delimiter, and
-  every line after that one runs as a command. So when a line of the prompt is
-  exactly `LAUNCH_PROMPT_EOF` (or the name is exactly `LAUNCH_NAME_EOF`), use
-  another word, the same in both places.
+  indented, it doesn't close the heredoc.
+- **The prompt's delimiter is yours, picked for this command.** A heredoc ends at
+  the first line that is exactly its delimiter, and every line after that one
+  runs as a command, so a delimiter anyone can read here could be planted as a
+  line of an issue's text to end the prompt early. Replace `<suffix>` with a few
+  letters and digits you make up as you write the command (never `<suffix>`
+  itself, one from an example, or one you used before), the same in both places,
+  and check that no line of the prompt is that word. Text written before you
+  picked it can't contain it. The name is one line, so its fixed
+  `LAUNCH_NAME_EOF` is safe: only a name that is exactly the word could close it
+  early, and then nothing after it would run but the word itself (use another
+  word for that name).
 - **A unit with a `model`** (SKILL.md step 1; most have none) passes it right after
   `--bg`, quoted, and everything else stays as above:
   ```bash

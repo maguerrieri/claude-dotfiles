@@ -132,11 +132,17 @@ Both print each match's author and whether its head is a fork's (a deleted fork 
 
 **`COORD`**
 ```bash
-gh api 'repos/{owner}/{repo}/issues/<epic_id>/comments' -f body="claim: <session> -> <files>"                 # post a marker
-me=$(gh api user -q .login)                                                                                       # the login your spawn tree posts as
-bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/gh-rest-list.sh" 'repos/{owner}/{repo}/issues/<epic_id>/comments' | jq -r --arg me "$me" '.[] | select(.user.login == $me) | .body'   # read the markers it posted
+gh api 'repos/{owner}/{repo}/issues/<epic_id>/comments' -F body=@- <<'MARKER_EOF'   # post a marker: the line on stdin
+claim: <session> -> <files>
+MARKER_EOF
+me=$(gh api user -q .login) && [ -n "$me" ] &&                                      # the login your spawn tree posts as
+  all=$(bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/gh-rest-list.sh" 'repos/{owner}/{repo}/issues/<epic_id>/comments') ||
+  echo "COORD read failed"
+printf '%s' "$all" | jq -r --arg me "$me" '.[] | select(.user.login == $me) | .body'   # the markers it posted
+printf '%s' "$all" | jq -r --arg me "$me" '[.[] | select(.user.login != $me)
+  | select((.body // "") | test("^\\s*(claim|pushed|done|stack|budget|session|request):")) | .user.login] | unique[]'   # other logins that posted one
 ```
-Only your tree's login's markers count, and a second writer with write access stops the read, as the github tracker's `COORD` says.
+Only your tree's login's markers count, a failed read is no read, and a second writer with write access stops the read, as the github tracker's `COORD` says.
 
 ## Pull requests (`SKILL.md`, `phases/finish.md`, `phases/epic.md`, `profiles/default.md`)
 
@@ -365,9 +371,9 @@ coverage check works as written: drop the `resolved` filter and keep the threads
 
 ```bash
 # reply on the thread, the reply on stdin as the profile's REVIEW_BOT says
-gh api 'repos/{owner}/{repo}/pulls/<pr>/comments/<comment_id>/replies' -F body=@- <<'REPLY_EOF'
+gh api 'repos/{owner}/{repo}/pulls/<pr>/comments/<comment_id>/replies' -F body=@- <<'REPLY_EOF_<suffix>'
 Fixed in <sha> — …
-REPLY_EOF
+REPLY_EOF_<suffix>
 # resolve it
 gh api -X POST 'repos/{owner}/{repo}/pulls/<pr>/ccr/comments/<comment_id>/resolve'
 ```
