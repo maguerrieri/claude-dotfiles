@@ -4350,7 +4350,7 @@ record "1|failed: no claude agents row for it in its root; held for 30m in case 
 # A stopped session whose cwd is gone is dropped: failed, never delivered.
 agents "$(agent stopped "$SID2" "$tmp/nowhere")"
 out=$(nt "$T" wake claude "$SID2")
-record "1|failed: dropped (cwd-gone): it can't be woken, so its records went|null" \
+record "69|failed: dropped (cwd-gone): it can't be woken, so its records went|null" \
 	"wake to a session it drops: failed, not delivered" "$?|$out|$(jq -c --arg s "$SID2" '.pending[$s]' "$PR_NOTIFIER_HOME/state.json")"
 
 # A terminal spawner its owner closed isn't brought back in the background:

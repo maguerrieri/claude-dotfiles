@@ -837,9 +837,10 @@ cmd_unwait() {
 # gets the turn after it now, rather than at the next check.
 #
 # It prints one line, and its exit code says the same: delivered (0), queued
-# (75: held, as the session was busy, and delivered later by a check), or
+# (75: held, as the session was busy, and delivered later by a check),
 # failed: <why> (1, or 2 for a usage error; anything queued stays held and is
-# retried after the usual backoff).
+# retried after the usual backoff), or failed: dropped (<reason>) (69: the
+# session can't be woken again, and its records went).
 cmd_wake() {
 	local harness= handle= pr= ended= result= key kind id cfg= h err before
 	while [ $# -gt 0 ]; do
@@ -938,11 +939,14 @@ cmd_wake() {
 		return 0
 		;;
 	esac
+	# Dropped has a code of its own (69, as a harness's deliver answers it):
+	# a caller acts on it the opposite way from a failure, re-spawning
+	# rather than retrying, and an outcome is never read from text.
 	case " $dropped " in
 	*" $key="*)
 		h=${dropped##*" $key="}
 		echo "failed: dropped (${h%% *}): it can't be woken, so its records went"
-		exit 1
+		exit 69
 		;;
 	esac
 	if jq -e --arg s "$key" --argjson b "$before" --argjson now "$now" \
