@@ -151,7 +151,12 @@ child through the notifier, is `messaging.md`'s *A child on another
 harness*. On this machine the plugin goes into bot's real Antigravity config,
 since `agy` has no per-run config switch, and while any plugin is installed
 there PR #388's local Antigravity reviewer refuses to run, until its check
-allows this one.
+allows this one. A test can keep that window to seconds: install, copy the
+converted plugin (`~/.gemini/config/plugins/ticket-workflow`) into a scratch
+folder's `.agents/plugins/ticket-workflow/`, uninstall at once (and delete the
+`import_manifest.json` the install leaves), then run `agy -p` from that folder.
+The copy loads there, and `agy plugin list` run there reports no plugins (both
+tested on agy 1.5.20, #393).
 
 ## Development workflow
 
