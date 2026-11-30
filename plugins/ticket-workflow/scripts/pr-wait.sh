@@ -26,9 +26,9 @@
 # it reads first.
 #
 # Exit codes, so a caller never mistakes "still running" for "broken":
-#   0  done and green: ci, every check passed, each one the base branch
-#      requires among them; review, the bot's review of <sha> lists no
-#      findings; mergeable, MERGEABLE
+#   0  done and green: ci, every check passed, each status check the base
+#      branch requires among them; review, the bot's review of <sha> lists
+#      no findings; mergeable, MERGEABLE
 #   1  done and failed: ci, a check failed (it stops at the first; the last
 #      line names each with its conclusion, and action_required is a run
 #      waiting for a maintainer's approval, not a fault in the code); review,
@@ -40,7 +40,8 @@
 #   4  timed out, with the last state seen (for ci, a check the base
 #      requires that never reported is named there)
 #   5  nothing to wait for: ci, no check registered on <sha> within --settle
-#      of its push, and the base requires none; review, the bot couldn't
+#      of its push, and the base requires none (or GitHub won't show which
+#      it requires, a warning on stderr); review, the bot couldn't
 #      review <sha> ("unable"), or showed no sign of reviewing it for --idle
 #      ("idle")
 #   6  the PR merged or closed while it waited (the last line says which)
@@ -61,8 +62,8 @@
 # from GitHub's own dynamic workflow is left out: a job a PR names the same
 # counts as CI, so a failing one can't hide behind the name.
 #
-# ci also holds for every check the PR's base branch requires, from its
-# rulesets (rules/branches/<base>) and its classic branch protection (the
+# ci also holds for every status check the PR's base branch requires, from
+# its rulesets (rules/branches/<base>) and its classic branch protection (the
 # branch's own protection field), both read with read access alone. Until a
 # check run of that name (from the app the rule names, if it names one) or a
 # commit status of that context reports on <sha>, the wait is pending, its
@@ -421,38 +422,49 @@ verified_bot_suites() {
 	printf '%s' "$unsure" >"$tmp/unsure.json"
 }
 
-# The checks the PR's base branch requires, as [{context, app}] in
+# The status checks the PR's base branch requires, as [{context, app}] in
 # $tmp/required.json: its rulesets' required_status_checks rules and its
 # classic branch protection's required checks, read once per base (a
-# retarget reads again). Both reads need only read access: classic
-# protection's own endpoint needs admin, but the branch itself carries the
-# required checks. A source GitHub won't show (a 404, or a 403 that isn't a
-# rate limit) is left out with a warning, as before this hold existed,
-# rather than ending the wait; any other failure is a failed read.
+# retarget reads again). Other rules that gate a merge on workflows
+# (required workflows, code scanning) aren't read. Both reads need only read
+# access: classic protection's own endpoint needs admin, but the branch
+# itself carries the required checks. A source GitHub won't show (a 404, or
+# a 403 that isn't a rate limit) is left out with a warning, once per base,
+# as before this hold existed, rather than ending the wait; any other
+# failure is a failed read. An app id that isn't positive (classic
+# protection's -1 for any app) is no app.
 required_base=
+rules_base=
 unreadable() { # was the last failed read a plain 403 or 404?
 	! transient && grep -qE 'HTTP 40[34]' "$tmp/last-err" && rm -f "$tmp/last-err"
 }
 required_checks() { # required_checks <base branch>
-	local base=$1 path rules branch
+	local base=$1 branch_path rules branch
 	[ "$base" != "$required_base" ] || return 0
 	# Each segment encoded on its own, so the slashes stay path separators
 	# and nothing in a name (#, %, gh's {branch}) reads as anything else.
-	path=$(j -rn --arg b "$base" '$b | split("/") | map(@uri) | join("/")') || return 1
-	if rules=$(rest_list "repos/$repo/rules/branches/$path"); then
-		rules=$(printf '%s' "$rules" | j -c '[.[] | select(.type == "required_status_checks")
-			| .parameters.required_status_checks[]? | {context, app: (.integration_id // null)}]') || return 1
-	elif unreadable; then
-		echo "pr-wait.sh: can't read the rulesets of $base, so ci doesn't wait for the checks they require" >&2
-		rules='[]'
-	else
-		return 1
+	branch_path=$(j -rn --arg b "$base" '$b | split("/") | map(@uri) | join("/")') || return 1
+	# The rulesets' answer is kept once read, so a retry of the branch read
+	# doesn't read them, or warn, again.
+	if [ "$base" != "$rules_base" ]; then
+		if rules=$(rest_list "repos/$repo/rules/branches/$branch_path"); then
+			printf '%s' "$rules" | j -c '[.[] | select(.type == "required_status_checks")
+				| .parameters.required_status_checks[]?
+				| {context, app: (.integration_id | if type == "number" and . > 0 then . else null end)}]' \
+				>"$tmp/required-rules.json" || return 1
+		elif unreadable; then
+			echo "pr-wait.sh: can't read the rulesets of $base, so ci doesn't wait for the checks they require" >&2
+			echo '[]' >"$tmp/required-rules.json"
+		else
+			return 1
+		fi
+		rules_base=$base
 	fi
-	if branch=$(api "repos/$repo/branches/$path"); then
+	if branch=$(api "repos/$repo/branches/$branch_path"); then
 		branch=$(printf '%s' "$branch" | j -c '.protection // {}
 			| if .enabled == true and ((.required_status_checks.enforcement_level // "off") != "off")
 			  then .required_status_checks | (.checks // ((.contexts // []) | map({context: .})))
-			       | map({context, app: (.app_id // null)})
+			       | map({context, app: (.app_id | if type == "number" and . > 0 then . else null end)})
 			  else [] end') || return 1
 	elif unreadable; then
 		echo "pr-wait.sh: can't read the branch protection of $base, so ci doesn't wait for the checks it requires" >&2
@@ -460,7 +472,7 @@ required_checks() { # required_checks <base branch>
 	else
 		return 1
 	fi
-	printf '%s\n%s\n' "$rules" "$branch" | j -cs 'add | unique' >"$tmp/required.json" || return 1
+	printf '%s\n' "$branch" | j -cs --slurpfile r "$tmp/required-rules.json" '$r[0] + .[0] | unique' >"$tmp/required.json" || return 1
 	required_base=$base
 }
 
