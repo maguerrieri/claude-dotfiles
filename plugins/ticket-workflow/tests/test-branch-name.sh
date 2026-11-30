@@ -90,14 +90,16 @@ shells=(bash)
 command -v zsh >/dev/null 2>&1 && shells+=(zsh)
 run_block() { # run_block <shell> <name>: the snippet's exit status
 	local snippet
-	snippet=$(printf '%s\n' "$block" | awk -v name="$2" '$0 == "<name>" { print name; next } { print }')
+	# Through the environment, not awk -v, which would apply backslash escapes.
+	snippet=$(printf '%s\n' "$block" | NAME=$2 awk '$0 == "<name>" { print ENVIRON["NAME"]; next } { print }')
 	(cd "$tmp" && CLAUDE_TICKET_WORKFLOW_ROOT=$plugin "$1" -c "$snippet" >/dev/null 2>&1)
 	echo $?
 }
 for sh in "${shells[@]}"; do
 	record 0 "the snippet passes a good name ($sh)" "$(run_block "$sh" 358-notifier-held-waits)"
 	for name in 'main; touch pwned' 'main && touch pwned' '$(touch pwned)' '`touch pwned`' \
-		"main'; touch pwned; '" 'main"; touch pwned; "' 'main | touch pwned'; do
+		"main'; touch pwned; '" 'main"; touch pwned; "' 'main | touch pwned' 'main\$(touch pwned)' \
+		'main\nBRANCH_NAME_EOF'; do
 		rm -f "$tmp/pwned"
 		record 1 "the snippet refuses $name ($sh)" "$(run_block "$sh" "$name")"
 		[ -e "$tmp/pwned" ] && got=ran || got='did not run'
@@ -110,10 +112,13 @@ done
 grep -qF 'A value with a line break in it is no name' "$skill/SKILL.md" && got=yes || got=no
 record yes 'SKILL.md says a value with a line break is never pasted' "$got"
 
-# Every block in the skill that runs the script feeds it the name on stdin,
-# never as an argument.
-bad=$(grep -rnE "branch-name\.sh[\"']?( +[^< ]|\$)" "$plugin/skills" --include='*.md' || true)
-record '' 'no doc passes the name as an argument' "$bad"
+# Every block in the skill that runs the script feeds it the name in a quoted
+# heredoc, never as an argument or a here-string: any command form of the
+# script's name (a closing quote, a space or the end of the line after it)
+# that isn't followed by <<' is flagged.
+bad=$(grep -rnE "branch-name\.sh[\"']?( |\$)" "$plugin/skills" --include='*.md' |
+	grep -vE "branch-name\.sh[\"']? <<'" || true)
+record '' 'no doc passes the name but in a quoted heredoc' "$bad"
 uses=$(grep -rlF 'branch-name.sh" <<' "$plugin/skills" --include='*.md' | wc -l | tr -d ' ')
 [ "$uses" -ge 1 ] && got=yes || got=no
 record yes 'the docs run it with a heredoc' "$got"
