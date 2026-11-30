@@ -1,0 +1,29 @@
+# harness-antigravity.sh: Antigravity (agy) sessions, for bin/pr-notifier (#374, #392).
+# Sourced by the CLI at start (the harness contract at session_key there).
+#
+# Antigravity has no push delivery: `agy -p --conversation <id> "<prompt>"`
+# runs the turn in whoever calls it. So a wake runs a turn, and the notifier
+# must never wait for one: scripts/agy-runner.sh runs each turn detached, one
+# per conversation at a time, and keeps its own state (launch records, a lock
+# and a pending flag per conversation) in a private directory. A handle is
+# the one the runner issued at launch (agy-<8 hex>), since agy reveals its
+# conversation id only once the first turn is under way.
+#
+# deliver_antigravity starts a turn with the wake text as its prompt and
+# returns once the turn is seen to start (0), or, while a turn is running for
+# that conversation, marks a wake pending and returns 75: the notifier holds
+# the events, and the runner's turn-end wake (`pr-notifier wake --turn-ended`)
+# delivers them as the next turn, so no wake is dropped and two turns never
+# share a conversation. Anything else is a failure, retried after a backoff.
+# Nothing here holds the notifier's lock for a turn's length: the wait for a
+# turn to start is bounded (PR_NOTIFIER_AGY_START_WAIT, 60 seconds).
+
+agy_runner=$root/scripts/agy-runner.sh
+
+handle_ok_antigravity() { # handle_ok_antigravity <handle>: 0 when the runner launched a session with that handle
+	PR_NOTIFIER_CLI=$root/bin/pr-notifier bash "$agy_runner" known "$1" >/dev/null 2>&1
+}
+
+deliver_antigravity() { # deliver_antigravity <key> <wake file>: the wake text, as the next turn's prompt, on stdin
+	PR_NOTIFIER_CLI=$root/bin/pr-notifier bash "$agy_runner" deliver "${1#antigravity:}" <"$2"
+}

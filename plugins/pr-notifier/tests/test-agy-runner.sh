@@ -1,0 +1,372 @@
+#!/usr/bin/env bash
+# Tests for the Antigravity runner (scripts/agy-runner.sh), its harness
+# (lib/harness-antigravity.sh) and `pr-notifier wake` end to end, against a
+# stubbed agy and claude (#392). Written for macOS's /bin/bash 3.2 as well as
+# a newer bash:
+#
+#   bash plugins/pr-notifier/tests/test-agy-runner.sh
+#   PATH="/bin:/usr/bin:<jq's directory>" /bin/bash plugins/pr-notifier/tests/test-agy-runner.sh
+set -u
+
+here=$(cd "$(dirname "$0")" && pwd)
+plugin=$(cd "$here/.." && pwd)
+runner=$plugin/scripts/agy-runner.sh
+cli=$plugin/bin/pr-notifier
+tmp=$(mktemp -d)
+tmp=$(cd -P "$tmp" && pwd -P)
+trap 'rm -rf "$tmp"' EXIT
+
+pass=0
+fail=0
+record() { # record <expected> <label> <got>
+	if [ "$3" = "$1" ]; then
+		pass=$((pass + 1))
+	else
+		fail=$((fail + 1))
+		printf 'FAIL: %s: expected %s, got %s\n' "$2" "$1" "$3"
+	fi
+}
+
+# A session running these tests must not lend its identity to them.
+unset CLAUDE_CODE_SESSION_ID CLAUDE_SESSION_ID CLAUDE_CONFIG_DIR CLAUDE_TICKET_WORKFLOW_ROOT PR_NOTIFIER_ROOT PR_NOTIFIER_CLI
+
+STUB=$tmp/stub
+export STUB HOME=$tmp/home PR_NOTIFIER_HOME=$tmp/state
+export PR_NOTIFIER_AGY=$tmp/bin/agy PR_NOTIFIER_AGY_CONFIG=$tmp/agy-config PR_NOTIFIER_AGY_START_WAIT=10
+# Linux's temp directory is /tmp, which the runner refuses for its state.
+export PR_NOTIFIER_AGY_TMP_OK=1
+mkdir -p "$tmp/bin"
+
+# agy: logs its arguments, cwd and environment, prints stream-json as agy -p
+# does, then holds the turn until $STUB/release.<n> exists (the nth turn), or
+# for at most 20 seconds, and exits $STUB/agy.rc. With --conversation it
+# resumes that id, unless $STUB/agy.unknown, which ends at once as agy does
+# for an unknown one: no init event, exit 1. $STUB/agy.liar prints a result
+# whose status contradicts its exit code.
+cat >"$tmp/bin/agy" <<'AGY_EOF'
+#!/usr/bin/env bash
+n=$(($(cat "$STUB/agy.turns" 2>/dev/null || echo 0) + 1))
+echo "$n" >"$STUB/agy.turns"
+prompt= conv= args=
+while [ $# -gt 0 ]; do
+	case $1 in
+	-p) prompt=$2; shift 2 ;;
+	--conversation) conv=$2; shift 2 ;;
+	*) args="$args $1"; shift ;;
+	esac
+done
+printf '%s' "$prompt" >"$STUB/agy.prompt.$n"
+printf '%s\n' "$args" >"$STUB/agy.args.$n"
+printf '%s\n' "$conv" >"$STUB/agy.conv.$n"
+pwd -P >"$STUB/agy.cwd.$n"
+env >"$STUB/agy.env.$n"
+if [ -n "$conv" ] && [ -f "$STUB/agy.unknown" ]; then
+	printf '{"event":"result","result":{"conversation_id":"%s","status":"ERROR","error":"conversation \\"%s\\" not found"}}\n' "$conv" "$conv"
+	echo "error: conversation \"$conv\" not found" >&2
+	exit 1
+fi
+[ -n "$conv" ] || conv=c0ffee00-0000-4000-8000-00000000000$n
+printf '{"event":"init","conversation_id":"%s","init":{"cwd":"%s"}}\n' "$conv" "$(pwd -P)"
+printf '{"event":"step_update","step_update":{"text_delta":"SECRET-RESPONSE-TEXT"}}\n'
+i=0
+while [ ! -f "$STUB/release.$n" ] && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
+rc=$(cat "$STUB/agy.rc" 2>/dev/null || echo 0)
+if [ -f "$STUB/agy.liar" ]; then
+	if [ "$rc" = 0 ]; then st=ERROR; else st=SUCCESS; fi
+	printf '{"event":"result","result":{"conversation_id":"%s","status":"%s"}}\n' "$conv" "$st"
+else
+	printf '{"event":"result","result":{"conversation_id":"%s","status":"SUCCESS"}}\n' "$conv"
+fi
+echo 'warning: something on stderr' >&2
+exit "$rc"
+AGY_EOF
+
+# A stand-in for pr-notifier, for the runner alone: logs each call with the
+# CLAUDE_CONFIG_DIR it got and exits $STUB/cli.rc.
+cat >"$tmp/bin/fake-cli" <<'CLI_EOF'
+#!/usr/bin/env bash
+printf '%s|cfg=%s|sid=%s\n' "$*" "${CLAUDE_CONFIG_DIR-<unset>}" "${CLAUDE_CODE_SESSION_ID-<unset>}" >>"$STUB/cli.log"
+exit "$(cat "$STUB/cli.rc" 2>/dev/null || echo 0)"
+CLI_EOF
+
+# claude: agents lists $STUB/agents.json; a resume saves its prompt.
+cat >"$tmp/bin/claude" <<'CLAUDE_EOF'
+#!/usr/bin/env bash
+printf '%s|cfg=%s\n' "$(printf '%s' "$*" | tr '\n' ' ')" "${CLAUDE_CONFIG_DIR-<unset>}" >>"$STUB/claude.log"
+case $1 in
+agents) cat "$STUB/agents.json" ;;
+--bg)
+	n=$(($(cat "$STUB/wakes" 2>/dev/null || echo 0) + 1))
+	echo "$n" >"$STUB/wakes"
+	printf '%s' "$4" >"$STUB/prompt.$n"
+	echo "backgrounded · ${3:0:8}"
+	;;
+esac
+CLAUDE_EOF
+# gh: nothing to read here; every call fails.
+printf '#!/usr/bin/env bash\nexit 1\n' >"$tmp/bin/gh"
+chmod +x "$tmp/bin/agy" "$tmp/bin/fake-cli" "$tmp/bin/claude" "$tmp/bin/gh"
+export PR_NOTIFIER_CLAUDE=$tmp/bin/claude PR_NOTIFIER_GH=$tmp/bin/gh
+
+SID=aaaaaaaa-1111-2222-3333-444444444444
+ws=$tmp/work
+state=$PR_NOTIFIER_HOME/antigravity
+
+reset() {
+	rm -rf "$PR_NOTIFIER_HOME" "$STUB" "$HOME" "$ws" "$PR_NOTIFIER_AGY_CONFIG"
+	mkdir -p "$PR_NOTIFIER_HOME" "$STUB" "$HOME" "$ws"
+}
+rec() { # rec <handle> [jq args...] <filter>
+	local h=$1
+	shift
+	jq -r "$@" "$state/$h/record.json"
+}
+turns() { cat "$STUB/agy.turns" 2>/dev/null || echo 0; }
+release() { : >"$STUB/release.$1"; } # release <n>: ends the nth agy turn
+settled() { # settled <handle> <turns>: waits until that many turns have ended and the runner has let go
+	local i=0
+	while [ "$i" -lt 200 ]; do
+		if [ "$(rec "$1" '.turns')" -ge "$2" ] && [ "$(rec "$1" '.turn == null and .last.spawner_wake != null')" = true ] &&
+			[ ! -d "$state/$1/lock" ]; then
+			return 0
+		fi
+		sleep 0.1
+		i=$((i + 1))
+	done
+	echo "settled: timed out on $1" >&2
+	return 1
+}
+woke() { # woke <handle> <n>: waits until turn n's runner has recorded its turn-end wake
+	local i=0
+	while [ "$i" -lt 200 ] && [ "$(rec "$1" --argjson n "$2" '.last.n == $n and .last.spawner_wake != null')" != true ]; do
+		sleep 0.1
+		i=$((i + 1))
+	done
+}
+started() { # started <n>: waits until agy's nth turn has started
+	local i=0
+	while [ "$i" -lt 200 ] && [ "$(turns)" -lt "$1" ]; do sleep 0.1; i=$((i + 1)); done
+}
+launch() { # launch [args...]: launches with the prompt "first prompt" from $ws, as the fake CLI's caller
+	printf 'first prompt' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" launch --dir "$ws" "$@"
+}
+
+# --- launch ------------------------------------------------------------------------
+
+reset
+h=$(launch --name 'r #392: wake' --spawner "$SID")
+record 0 'launch: exits 0' "$?"
+record yes 'and prints its handle, agy-<8 hex>' "$([[ $h =~ ^agy-[0-9a-f]{8}$ ]] && echo yes || echo no)"
+record 'c0ffee00-0000-4000-8000-000000000001|1|r #392: wake' 'its record: the conversation id from init, one turn, its name' \
+	"$(rec "$h" '"\(.conversation_id)|\(.turns)|\(.name)"')"
+record "$ws|$SID|null" 'the launch directory, and the spawner with no config root (unset)' \
+	"$(rec "$h" '"\(.dir)|\(.spawner.session_id)|\(.spawner.config_dir)"')"
+record '["command(gh)","command(git)"]' 'its allow list: git and gh' "$(rec "$h" '.allow | tojson')"
+record "first prompt
+
+Harness: antigravity
+Session handle: $h" 'the first turn gets the prompt from stdin, then the two lines naming the session' "$(cat "$STUB/agy.prompt.1")"
+record "$ws" 'and runs in the launch directory' "$(cat "$STUB/agy.cwd.1")"
+record yes 'with stream-json, a print timeout and a settings allow list' \
+	"$(grep -q -- '--output-format stream-json --print-timeout 3600s --settings {"permissions":{"allow":\["command(gh)","command(git)"\]}}' "$STUB/agy.args.1" && echo yes || echo no)"
+record '' 'and no --conversation on the first turn' "$(cat "$STUB/agy.conv.1")"
+record true 'running while its turn is' "$(bash "$runner" status "$h" | jq '.running')"
+release 1
+settled "$h" 1
+record 'ok|0|delivered' 'its turn ends: ok from exit 0, and the spawner woken' "$(rec "$h" '"\(.last.result)|\(.last.rc)|\(.last.spawner_wake)"')"
+record "wake claude $SID --turn-ended antigravity:$h --result ok|cfg=<unset>|sid=<unset>" \
+	'the turn-end wake: pr-notifier wake claude <spawner> --turn-ended, no Claude session vars' "$(cat "$STUB/cli.log")"
+record false 'not running once it ended' "$(bash "$runner" status "$h" | jq '.running')"
+record 1 'status lists every launch' "$(bash "$runner" status | jq length)"
+record 700 'its state directory is private' "$(stat -c %a "$state" 2>/dev/null || stat -f %Lp "$state")"
+record no 'no message content is kept: neither the prompt nor the response' \
+	"$(grep -rq -e 'first prompt' -e SECRET-RESPONSE-TEXT "$state" && echo yes || echo no)"
+
+# The spawner's root, from the launching session.
+reset
+h=$(CLAUDE_CONFIG_DIR=$tmp/root2 CLAUDE_CODE_SESSION_ID=$SID launch --allow 'command(npm test)' --print-timeout 10m)
+record "$SID|$tmp/root2" 'the spawner defaults to the launching session, with its root' "$(rec "$h" '"\(.spawner.session_id)|\(.spawner.config_dir)"')"
+record '["command(gh)","command(git)","command(npm test)"]|600' '--allow adds rules, --print-timeout is recorded' \
+	"$(rec "$h" '"\(.allow | tojson)|\(.print_timeout)"')"
+record no "agy gets none of the launching session's variables" "$(grep -q CLAUDE_CODE_SESSION_ID "$STUB/agy.env.1" && echo yes || echo no)"
+release 1
+settled "$h" 1
+record "cfg=$tmp/root2" 'and the turn-end wake runs in the spawner root' "$(sed 's/.*|\(cfg=[^|]*\)|.*/\1/' "$STUB/cli.log")"
+h=$(CLAUDE_CONFIG_DIR=$HOME/.claude launch --spawner "$SID")
+record null 'the default root set explicitly counts as unset' "$(rec "$h" '.spawner.config_dir')"
+release 2
+settled "$h" 1
+
+# Refusals.
+reset
+record 1 'launch: a --dir that is not a directory' "$(printf x | bash "$runner" launch --dir "$ws/nope" >/dev/null; echo $?)"
+record 1 'launch: a --spawner that is not a session id' "$(printf x | bash "$runner" launch --dir "$ws" --spawner nope >/dev/null; echo $?)"
+record 1 'launch: an --allow that is not a rule' "$(printf x | bash "$runner" launch --dir "$ws" --allow 'rm -rf' >/dev/null; echo $?)"
+record 1 'launch: a print timeout under a minute' "$(printf x | bash "$runner" launch --dir "$ws" --print-timeout 5 >/dev/null; echo $?)"
+record 2 'launch: no --dir' "$(printf x | bash "$runner" launch 2>/dev/null >/dev/null; echo $?)"
+out=$(printf x | PR_NOTIFIER_AGY_TMP_OK= PR_NOTIFIER_AGY_HOME=/tmp/pr-notifier-agy-test-$$ bash "$runner" launch --dir "$ws")
+record "1|no" 'a state directory under /tmp is refused, and not made' \
+	"$?|$([ -e "/tmp/pr-notifier-agy-test-$$" ] && echo yes || echo no)"
+record yes 'saying why' "$([[ $out == 'failed: '*'under /tmp'* ]] && echo yes || echo no)"
+out=$(printf '' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" launch --dir "$ws")
+record 1 'an empty first prompt: the turn never starts' "$?"
+record yes 'and launch says so, with the handle' "$([[ $out == 'failed: agy-'*'exited before its turn started'* ]] && echo yes || echo no)"
+
+# --- deliver -------------------------------------------------------------------------
+
+reset
+h=$(launch --spawner "$SID")
+record 1 'deliver: an unknown handle' "$(printf x | bash "$runner" deliver agy-00000000 >/dev/null; echo $?)"
+printf 'a wake' | bash "$runner" deliver "$h" >/dev/null
+record "75|yes" 'deliver while a turn runs: 75, and the wake marked pending' "$?|$([ -f "$state/$h/pending" ] && echo yes || echo no)"
+record 1 'and no second turn shares the conversation' "$(turns)"
+release 1
+settled "$h" 1
+record no 'the turn end clears pending' "$([ -f "$state/$h/pending" ] && echo yes || echo no)"
+record yes 'and its turn-end wake carries it (the notifier delivers what is held)' "$(grep -c -- "--turn-ended antigravity:$h" "$STUB/cli.log" | grep -qx 1 && echo yes || echo no)"
+printf 'pr-notifier wake v1: your mailbox changed.' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h"
+record 0 'deliver with no turn running: 0 once the turn is seen to start' "$?"
+record 'pr-notifier wake v1: your mailbox changed.' 'the wake text is the turn prompt' "$(cat "$STUB/agy.prompt.2")"
+record c0ffee00-0000-4000-8000-000000000001 'resuming the conversation (--conversation)' "$(cat "$STUB/agy.conv.2")"
+release 2
+settled "$h" 2
+record 'c0ffee00-0000-4000-8000-000000000001|2' 'the same conversation, two turns' "$(rec "$h" '"\(.conversation_id)|\(.turns)"')"
+
+# Outcomes come from exit codes, never from output text.
+echo 1 >"$STUB/agy.rc"
+: >"$STUB/agy.liar"
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+release 3
+settled "$h" 3
+record 'failed|1|warning: something on stderr' 'exit 1 is failed, whatever its result event says (SUCCESS), with stderr first line' \
+	"$(rec "$h" '"\(.last.result)|\(.last.rc)|\(.last.error)"')"
+record 'wake claude '"$SID"' --turn-ended antigravity:'"$h"' --result failed' 'and the turn-end wake says failed' \
+	"$(tail -n 1 "$STUB/cli.log" | cut -d'|' -f1)"
+echo 0 >"$STUB/agy.rc"
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+release 4
+settled "$h" 4
+record 'ok' 'exit 0 is ok, whatever its result event says (ERROR)' "$(rec "$h" '.last.result')"
+rm -f "$STUB/agy.liar"
+echo 3 >"$STUB/agy.rc"
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+release 5
+settled "$h" 5
+record 'timeout|3' "exit 3 (agy's print timeout) is timeout" "$(rec "$h" '"\(.last.result)|\(.last.rc)"')"
+echo 0 >"$STUB/agy.rc"
+# An unknown conversation (gone): agy ends at once with no init event.
+: >"$STUB/agy.unknown"
+out=$(printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h")
+record 1 'deliver to a conversation agy no longer has: 1' "$?"
+record yes 'saying why' "$([[ $out == *'before it started'*'not found'* ]] && echo yes || echo no)"
+rm -f "$STUB/agy.unknown"
+settled "$h" 6
+
+# A runner that died mid-turn leaves its lock: the next turn takes it over.
+mkdir "$state/$h/lock"
+echo 999999 >"$state/$h/lock/pid"
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+record 0 "deliver over a dead runner's lock: 0" "$?"
+release 7
+settled "$h" 7
+# A spawner wake that fails is recorded, not fatal.
+echo 1 >"$STUB/cli.rc"
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+release 8
+settled "$h" 8
+record failed "a turn-end wake that fails is recorded so" "$(rec "$h" '.last.spawner_wake')"
+echo 0 >"$STUB/cli.rc"
+
+# No spawner: a pending wake goes to a check.
+reset
+h=$(launch)
+printf 'a wake' | bash "$runner" deliver "$h" >/dev/null
+release 1
+settled "$h" 1
+record 'none|check|<unset>' 'no spawner: no turn-end wake, and a pending wake goes to a check' \
+	"$(rec "$h" '.last.spawner_wake')|$(cut -d'|' -f1 "$STUB/cli.log")|$(sed 's/.*cfg=\([^|]*\)|.*/\1/' "$STUB/cli.log")"
+
+# --- the installed plugin ------------------------------------------------------------
+
+reset
+mkdir -p "$ws/plugins/ticket-workflow/.claude-plugin"
+echo '{"name":"ticket-workflow","version":"0.49.0"}' >"$ws/plugins/ticket-workflow/.claude-plugin/plugin.json"
+h=$(launch)
+record 'not-installed|null|0.49.0' "not installed in agy's config: said so, beside the launch directory's own version" \
+	"$(rec "$h" '"\(.plugin.state)|\(.plugin.installed)|\(.plugin.current)"')"
+release 1
+settled "$h" 1
+mkdir -p "$PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow"
+echo '{"name":"ticket-workflow","version":"0.48.0"}' >"$PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/plugin.json"
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+release 2
+settled "$h" 2
+record 'mismatch|0.48.0|0.49.0' 'an older install: a mismatch, checked again each turn' \
+	"$(rec "$h" '"\(.plugin.state)|\(.plugin.installed)|\(.plugin.current)"')"
+echo '{"name":"ticket-workflow"}' >"$PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/plugin.json"
+mkdir -p "$PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/.claude-plugin"
+echo '{"name":"ticket-workflow","version":"0.49.0"}' >"$PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/.claude-plugin/plugin.json"
+mkdir -p "$tmp/tw/.claude-plugin"
+echo '{"name":"ticket-workflow","version":"0.49.0"}' >"$tmp/tw/.claude-plugin/plugin.json"
+h=$(CLAUDE_TICKET_WORKFLOW_ROOT=$tmp/tw launch)
+record "match|$tmp/tw" "the spawner's own copy is the current one; a converted install's Claude manifest is read" \
+	"$(rec "$h" '"\(.plugin.state)|\(.plugin_root)"')"
+release 3
+settled "$h" 1
+rm -f "$PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/.claude-plugin/plugin.json"
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+release 4
+settled "$h" 2
+record 'unknown|unknown' 'an install with no version anywhere: unknown' "$(rec "$h" '"\(.plugin.state)|\(.plugin.installed)"')"
+
+# --- pr-notifier wake, end to end ------------------------------------------------------
+
+# The real CLI, its antigravity harness and this runner; the stub agy and
+# claude. The spawner is a stopped background session, so its wake resumes it.
+reset
+unset PR_NOTIFIER_CLI
+jq -n --arg s "$SID" --arg cwd "$ws" '[{id: $s[0:8], sessionId: $s, name: "spawner", cwd: $cwd, kind: "background", state: "done"}]' \
+	>"$STUB/agents.json"
+h=$(printf 'first prompt' | bash "$cli" antigravity launch --dir "$ws" --spawner "$SID")
+record 0 'pr-notifier antigravity launch: the runner, through the stable CLI' "$?"
+out=$(bash "$cli" wake antigravity "$h" --pr O/R#7)
+record "75|queued" 'wake during its first turn: queued (75)' "$?|$out"
+record 1 'held for it' "$(jq --arg k "antigravity:$h" '.pending[$k].events | length' "$PR_NOTIFIER_HOME/state.json")"
+out=$(bash "$cli" wake antigravity "$h" --pr o/r#7)
+record "75|1" 'a second wake for the same PR replaces the first' \
+	"$?|$(jq --arg k "antigravity:$h" '.pending[$k].events | length' "$PR_NOTIFIER_HOME/state.json")"
+release 1
+started 2
+woke "$h" 1
+record yes 'the turn ends: its turn-end wake delivers the held wake as the next turn' \
+	"$(head -n 1 "$STUB/agy.prompt.2" | grep -q '^pr-notifier wake v1: your mailbox changed' && echo yes || echo no)"
+record yes 'naming the PR' "$(grep -q '^mailbox pr=https://github.com/o/r/pull/7 at=' "$STUB/agy.prompt.2" && echo yes || echo no)"
+record 1 'and the spawner was woken (a resume, since it is stopped)' "$(cat "$STUB/wakes" 2>/dev/null || echo 0)"
+record yes "with the turn-end wake: the session and how its turn ended" \
+	"$(grep -q "^turn-ended session=antigravity:$h result=ok at=" "$STUB/prompt.1" && echo yes || echo no)"
+record yes 'under its own header' "$(head -n 1 "$STUB/prompt.1" | grep -q '^pr-notifier wake v1: a session you spawned ended a turn' && echo yes || echo no)"
+record null 'nothing is held now' "$(jq -c --arg k "antigravity:$h" '.pending[$k]' "$PR_NOTIFIER_HOME/state.json")"
+release 2
+settled "$h" 2
+out=$(bash "$cli" wake antigravity "$h")
+record "0|delivered" 'wake with no turn running: delivered (0)' "$?|$out"
+record 3 'a turn of its own' "$(turns)"
+release 3
+settled "$h" 3
+out=$(bash "$cli" wake antigravity agy-00000000)
+record 1 'wake to a handle the runner never issued: 1' "$?"
+record yes 'failed: <why>' "$([[ $out == 'failed: '* ]] && echo yes || echo no)"
+
+# A wake that fails is held, and wake says so.
+: >"$STUB/agy.unknown"
+out=$(bash "$cli" wake antigravity "$h")
+record 1 'wake to a conversation agy no longer has: 1' "$?"
+record yes "failed: the harness, with its reason ($out)" "$([[ $out == 'failed: wake-failed (antigravity) rc=1: '*'not found'* ]] && echo yes || echo no)"
+record 1 'held, to retry after a backoff' "$(jq --arg k "antigravity:$h" '.pending[$k].events | length' "$PR_NOTIFIER_HOME/state.json")"
+woke "$h" 4
+record 'failed|delivered|1' "the failed turn's runner still wakes the spawner, and the held wake waits out its backoff" \
+	"$(rec "$h" '"\(.last.result)|\(.last.spawner_wake)"')|$(jq --arg k "antigravity:$h" '.pending[$k].events | length' "$PR_NOTIFIER_HOME/state.json")"
+rm -f "$STUB/agy.unknown"
+
+printf '%d passed, %d failed\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]

@@ -1,0 +1,440 @@
+#!/usr/bin/env bash
+# agy-runner.sh: runs Antigravity (agy) turns detached, one per conversation
+# at a time, and wakes the session that spawned it when each turn ends
+# (#374, #392). The plugin's README, *Antigravity*, has the design.
+#
+#   pr-notifier antigravity launch --dir <dir> [--name <name>] [--spawner <session id>]
+#                                  [--allow <rule>]... [--print-timeout <dur>] [--plugin-root <dir>]
+#       starts a conversation in <dir> with the prompt on stdin, prints its
+#       handle once the first turn is seen to start, and exits 0; or prints
+#       failed: <why> and exits 1
+#   pr-notifier antigravity status [<handle>]
+#       its launch record (or every one), as JSON, with running and pending
+#
+# And, for lib/harness-antigravity.sh only:
+#   agy-runner.sh known <handle>     0 when a launch record has that handle
+#   agy-runner.sh deliver <handle>   the wake text on stdin, as the next
+#                                    turn's prompt: 0 once that turn is seen
+#                                    to start, 75 while a turn is running
+#                                    (marked pending), anything else failed
+#   agy-runner.sh turn <handle>      one turn, detached; never by hand
+#
+# A handle is issued here, before the first turn, since agy reveals its
+# conversation id only once that turn is under way: agy-<8 hex>. Each turn is
+# `agy -p <prompt> [--conversation <id>] --output-format stream-json
+# --print-timeout <dur> --settings <allow list>`, run in the launch directory,
+# under a lock only one runner holds per conversation. Its outcome comes from
+# agy's exit code, never from its output: 0 ok, 3 timeout (agy's print
+# timeout fired; the conversation resumes), anything else failed. The only
+# thing read from the output is the stream's first event, init, for the
+# conversation id and the moment the turn started; the rest is dropped
+# unread, so no message content is kept anywhere.
+#
+# State: one directory per user, mode 700, never under /tmp (agy's sandboxed
+# terminal can write there and swap a file for a symlink):
+# $PR_NOTIFIER_AGY_HOME, default $PR_NOTIFIER_HOME/antigravity (and that
+# ~/.local/state/pr-notifier/antigravity). Per handle: record.json (the
+# launch record), lock/ (held by the runner running a turn, its pid inside),
+# pending (a wake came during the turn) and runner.log (one line a turn).
+#
+# Test seams: PR_NOTIFIER_AGY replaces agy; PR_NOTIFIER_CLI is the
+# pr-notifier the turn-end wake runs (bin/pr-notifier sets it);
+# PR_NOTIFIER_AGY_CONFIG replaces agy's config directory (~/.gemini/config),
+# where the installed ticket-workflow plugin is read; PR_NOTIFIER_AGY_START_WAIT
+# is how many seconds a deliver or launch waits for its turn to start (60);
+# PR_NOTIFIER_AGY_TMP_OK allows a state directory under /tmp (a Linux CI's
+# temp directory).
+set -uo pipefail
+
+self=${BASH_SOURCE[0]}
+case $self in /*) ;; *) self=$(cd "$(dirname "$self")" && pwd)/$(basename "$self") ;; esac
+agy_bin=${PR_NOTIFIER_AGY:-agy}
+cli=${PR_NOTIFIER_CLI:-$(cd "$(dirname "$self")/.." && pwd)/bin/pr-notifier}
+state=${PR_NOTIFIER_AGY_HOME:-${PR_NOTIFIER_HOME:-$HOME/.local/state/pr-notifier}/antigravity}
+agy_config=${PR_NOTIFIER_AGY_CONFIG:-$HOME/.gemini/config}
+start_wait=${PR_NOTIFIER_AGY_START_WAIT:-60}
+case $start_wait in '' | *[!0-9]*) start_wait=60 ;; esac
+
+handle_re='^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
+session_re='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+conv_re='^[A-Za-z0-9][A-Za-z0-9-]{0,63}$'
+version_re='^[0-9A-Za-z.+-]{1,40}$'
+rule_re='^[a-z_]+\(.{1,200}\)$' # a permission rule, such as command(npm test)
+# What a Claude Code session sets for what it starts. None of it may reach
+# agy, whose commands would otherwise act as the spawner (a `pr-notifier
+# subscribe` with no --session, say), or the turn-end wake.
+session_vars=(CLAUDE_SESSION_ID CLAUDE_CODE_SESSION_ID CLAUDE_CODE_MESSAGING_SOCKET
+	CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_BRIDGE_SESSION_ID CLAUDE_CODE_CHILD_SESSION
+	CLAUDE_CODE_SESSION_ATTENDED CLAUDE_PID CLAUDECODE CLAUDE_JOB_DIR)
+
+usage() {
+	sed -n '/^#   pr-notifier antigravity launch/,/^#       its launch record/p' "$self" | sed 's/^#//' >&2
+	exit 2
+}
+fail() { echo "failed: $*"; exit 1; }
+now_iso() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+lc() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+log() { printf '%s %s\n' "$(now_iso)" "$2" >>"$state/$1/runner.log"; } # log <handle> <line>: never message content
+
+# --- state ---------------------------------------------------------------------
+
+private_state() { # private_state: creates the state directory mode 700, or fails if it can't be private
+	local parent real
+	parent=$(dirname "$state")
+	mkdir -p "$parent" 2>/dev/null || return 1
+	real=$(cd -P "$parent" && pwd -P)/$(basename "$state") || return 1
+	if [ -z "${PR_NOTIFIER_AGY_TMP_OK:-}" ]; then
+		case $real/ in /tmp/* | /private/tmp/* | /var/tmp/* | /private/var/tmp/*) return 1 ;; esac
+	fi
+	[ -d "$state" ] || (umask 077 && mkdir "$state") 2>/dev/null || return 1
+	[ ! -L "$state" ] && [ -O "$state" ] || return 1
+	chmod 700 "$state" 2>/dev/null || return 1
+	[ -z "$(find "$state" -maxdepth 0 \( -perm -001 -o -perm -002 -o -perm -004 -o -perm -010 -o -perm -020 -o -perm -040 \) 2>/dev/null)" ]
+}
+
+record() { printf '%s' "$state/$1/record.json"; } # record <handle>: its launch record's path
+
+edit_record() { # edit_record <handle> <jq args...>: rewrites the launch record atomically, one writer at a time
+	# Writers overlap: a turn's init watcher, and a finished turn's runner
+	# recording its turn-end wake while the next turn's runner starts. So each
+	# edit holds record.lock, briefly; one a dead writer left (over a minute
+	# old) is taken over, and after ten seconds the edit goes ahead anyway.
+	local f l i=0 got= rc
+	f=$(record "$1")
+	l=$state/$1/record.lock
+	shift
+	while :; do
+		if mkdir "$l" 2>/dev/null; then got=1; break; fi
+		[ -z "$(find "$l" -maxdepth 0 -mmin +1 2>/dev/null)" ] || rmdir "$l" 2>/dev/null
+		[ "$i" -lt 100 ] || break
+		sleep 0.1
+		i=$((i + 1))
+	done
+	jq "$@" "$f" >"$f.new.$$" && mv -f "$f.new.$$" "$f"
+	rc=$?
+	[ -z "$got" ] || rmdir "$l" 2>/dev/null
+	return "$rc"
+}
+
+known() { [[ $1 =~ $handle_re ]] && [ -f "$(record "$1")" ]; } # known <handle>
+
+holder_live() { # holder_live <handle>: 0 when a live runner holds the conversation's lock
+	local pid
+	pid=$(cat "$state/$1/lock/pid" 2>/dev/null) || return 1
+	[[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null || return 1
+	# A pid another process took since (a reboot) isn't a runner.
+	case $(ps -o command= -p "$pid" 2>/dev/null) in *agy-runner*) return 0 ;; esac
+	return 1
+}
+
+take_lock() { # take_lock <handle>: 0 once this process holds the conversation's lock, 1 if a live runner does
+	local d=$state/$1
+	if ! mkdir "$d/lock" 2>/dev/null; then
+		holder_live "$1" && return 1
+		# One with no pid, under a minute old, is being taken right now.
+		[ -f "$d/lock/pid" ] || [ -n "$(find "$d/lock" -maxdepth 0 -mmin +1 2>/dev/null)" ] || return 1
+		# Its runner died mid-turn (a reboot, a kill): taken over.
+		rm -rf "$d/lock"
+		mkdir "$d/lock" 2>/dev/null || return 1
+	fi
+	echo $$ >"$d/lock/pid"
+}
+
+# --- the installed plugin ----------------------------------------------------------
+
+plugin_version() { # plugin_version <manifest>: its version, ? for one that isn't a version, nothing for none
+	local v
+	v=$(jq -r '.version // empty' "$1" 2>/dev/null) || return 0
+	[ -n "$v" ] || return 0
+	if [[ $v =~ $version_re ]]; then printf '%s' "$v"; else printf '?'; fi
+}
+
+check_plugin() { # check_plugin <handle>: records the installed ticket-workflow's version beside the current one
+	# The global install (agy plugin install) runs this plugin's skills and
+	# hooks in every turn, so a stale one runs old text: the record says so.
+	# current is the copy the spawner ran (its CLAUDE_TICKET_WORKFLOW_ROOT, or
+	# --plugin-root), else the launch directory's own checkout of it.
+	local h=$1 dir installed= current= root st
+	dir=$agy_config/plugins/ticket-workflow
+	if [ -d "$dir" ]; then
+		installed=$(plugin_version "$dir/plugin.json")
+		[ -n "$installed" ] || installed=$(plugin_version "$dir/.claude-plugin/plugin.json")
+		[ -n "$installed" ] || installed=unknown
+	fi
+	root=$(jq -r '.plugin_root // empty' "$(record "$h")")
+	[ -z "$root" ] || current=$(plugin_version "$root/.claude-plugin/plugin.json")
+	if [ -z "$installed" ]; then st=not-installed
+	elif [ "$installed" = unknown ] || [ "$installed" = '?' ] || [ -z "$current" ] || [ "$current" = '?' ]; then st=unknown
+	elif [ "$installed" = "$current" ]; then st=match
+	else st=mismatch; fi
+	edit_record "$h" --arg i "$installed" --arg c "$current" --arg s "$st" --arg at "$(now_iso)" \
+		'.plugin = {name: "ticket-workflow", installed: (if $i == "" then null else $i end),
+		            current: (if $c == "" then null else $c end), state: $s, checked_at: $at}'
+}
+
+# --- starting a turn -------------------------------------------------------------
+
+detach_turn() { # detach_turn <handle>: starts `turn <handle>` in a session of its own, stdin passed on; prints its pid
+	# A session of its own (setsid), so neither the caller's exit nor the
+	# launchd job's cleanup of its process group ends the turn, and its own
+	# output goes to its log, so no caller waits on it.
+	perl -MPOSIX -e '
+		my ($log, @cmd) = @ARGV;
+		my $p = fork;
+		defined $p or die "fork: $!\n";
+		if ($p) { print "$p\n"; exit 0 }
+		POSIX::setsid();
+		open(STDOUT, ">>", $log) or die "$log: $!\n";
+		open(STDERR, ">&STDOUT") or die "stderr: $!\n";
+		exec @cmd or die "exec: $!\n";' "$state/$1/runner.log" bash "$self" turn "$1"
+}
+
+wait_start() { # wait_start <handle> <turns before> <runner pid>: 0 once its turn is seen to start, 75 if another runner has the conversation, 1 if it failed
+	local h=$1 before=$2 pid=$3 waited=0 rec
+	while :; do
+		rec=$(cat "$(record "$h")" 2>/dev/null) || rec='{}'
+		if [ "$(jq -r '.turns // 0' <<<"$rec")" -gt "$before" ]; then
+			# Seen to start: agy's stream opened with its init event, in this
+			# turn or, if it has already ended, in the one just recorded.
+			if jq -e '(.turn.init_at // null) != null or (.turn == null and (.last.init_at // null) != null)' <<<"$rec" >/dev/null; then
+				return 0
+			fi
+			if jq -e '.turn == null' <<<"$rec" >/dev/null; then
+				echo "its turn ended (agy exit $(jq -r '.last.rc // "?"' <<<"$rec")) before it started: $(jq -r '.last.error // "no error line"' <<<"$rec")"
+				return 1
+			fi
+		elif ! kill -0 "$pid" 2>/dev/null; then
+			if holder_live "$h"; then
+				: >"$state/$h/pending"
+				return 75
+			fi
+			echo "its runner exited before its turn started (see $state/$h/runner.log)"
+			return 1
+		fi
+		if [ "$waited" -ge "$start_wait" ]; then
+			echo "its turn hadn't shown it started after ${start_wait}s"
+			return 1
+		fi
+		sleep 1
+		waited=$((waited + 1))
+	done
+}
+
+# --- commands --------------------------------------------------------------------
+
+dur() { # dur <value>: seconds, from a whole number of seconds or a number with s, m or h
+	[[ $1 =~ ^([0-9]{1,6})([smh]?)$ ]] || return 1
+	local n=$((10#${BASH_REMATCH[1]}))
+	case ${BASH_REMATCH[2]} in m) n=$((n * 60)) ;; h) n=$((n * 3600)) ;; esac
+	echo "$n"
+}
+
+cmd_launch() {
+	local dir= name= spawner=${CLAUDE_CODE_SESSION_ID:-} pt=3600 plugin_root=${CLAUDE_TICKET_WORKFLOW_ROOT:-} cfg h pid rc rule why
+	local rules
+	rules=()
+	while [ $# -gt 0 ]; do
+		[ $# -ge 2 ] || usage
+		case $1 in
+		--dir) dir=$2 ;;
+		--name) name=$2 ;;
+		--spawner) spawner=$2 ;;
+		--allow) rules+=("$2") ;;
+		--print-timeout) pt=$(dur "$2") || fail "--print-timeout '$2' isn't a duration (seconds, or a number with s, m or h)" ;;
+		--plugin-root) plugin_root=$2 ;;
+		*) usage ;;
+		esac
+		shift 2
+	done
+	[ -n "$dir" ] || usage
+	[ -d "$dir" ] || fail "--dir '$dir' isn't a directory"
+	dir=$(cd -P "$dir" && pwd -P) || fail "can't enter '$dir'"
+	[ -n "$name" ] || name=$(basename "$dir")
+	[ "${#name}" -le 200 ] && ! printf '%s' "$name" | LC_ALL=C grep -q '[[:cntrl:]]' || fail "--name must be one line of at most 200 characters"
+	spawner=$(lc "$spawner")
+	[ -z "$spawner" ] || [[ $spawner =~ $session_re ]] || fail "--spawner '$spawner' isn't a Claude Code session's full id"
+	[ "$pt" -ge 60 ] && [ "$pt" -le 21600 ] || fail "--print-timeout must be from 1m to 6h"
+	# The allow list a headless agy needs to run START's commands at all: git
+	# and gh, which its print mode otherwise sends to its reviewers (and
+	# refuses `gh pr create` outright, #383), plus what --allow adds, such as
+	# the repo's test runner. No deny list: a foreign child is held as a
+	# Claude one is, by its briefing.
+	for rule in ${rules[@]+"${rules[@]}"}; do
+		[[ $rule =~ $rule_re ]] && ! printf '%s' "$rule" | LC_ALL=C grep -q '[[:cntrl:]]' ||
+			fail "--allow '$rule' isn't a permission rule such as command(npm test)"
+	done
+	if [ -z "$plugin_root" ] && [ -f "$dir/plugins/ticket-workflow/.claude-plugin/plugin.json" ]; then
+		plugin_root=$dir/plugins/ticket-workflow
+	fi
+	# The spawner's root, under the notifier's rule: the default root set
+	# explicitly counts as unset.
+	cfg=${CLAUDE_CONFIG_DIR:-}
+	[ "${cfg%/}" != "$HOME/.claude" ] || cfg=
+	private_state || fail "$state can't be made private (mode 700, this user's, not a symlink, not under /tmp)"
+	h=agy-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
+	[[ $h =~ ^agy-[0-9a-f]{8}$ ]] || fail "can't make a handle"
+	(umask 077 && mkdir "$state/$h") || fail "can't make $state/$h"
+	jq -n --arg h "$h" --arg name "$name" --arg dir "$dir" --arg sp "$spawner" --arg cfg "$cfg" \
+		--arg pr "$plugin_root" --argjson pt "$pt" --arg at "$(now_iso)" \
+		--args '{handle: $h, name: $name, dir: $dir, conversation_id: null,
+		         spawner: (if $sp == "" then null else {session_id: $sp, config_dir: (if $cfg == "" then null else $cfg end)} end),
+		         allow: (["command(git)", "command(gh)"] + $ARGS.positional | unique),
+		         print_timeout: $pt, plugin_root: (if $pr == "" then null else $pr end),
+		         launched_at: $at, turns: 0, turn: null, last: null, plugin: null}' \
+		${rules[@]+"${rules[@]}"} >"$(record "$h")" || fail "can't write its launch record"
+	log "$h" "launch dir=$dir spawner=${spawner:-none}"
+	pid=$(detach_turn "$h") || fail "can't start its runner"
+	why=$(wait_start "$h" 0 "$pid")
+	rc=$?
+	[ "$rc" -eq 0 ] || fail "$h: ${why:-another runner has its conversation}"
+	echo "$h"
+}
+
+cmd_deliver() {
+	local h=${1:-} before pid
+	[ $# -eq 1 ] || usage
+	known "$h" || { echo "no Antigravity session has the handle '$h'"; exit 1; }
+	private_state || { echo "$state can't be made private"; exit 1; }
+	# A turn is running: the wake waits for it, so two turns never share the
+	# conversation. pending tells the runner, at its turn's end, that one did.
+	if holder_live "$h"; then
+		: >"$state/$h/pending"
+		log "$h" "pending: a wake came during the turn"
+		exit 75
+	fi
+	if [ -z "$(jq -r '.conversation_id // empty' "$(record "$h")")" ]; then
+		echo "no conversation to resume: its first turn never showed one"
+		exit 1
+	fi
+	before=$(jq -r '.turns // 0' "$(record "$h")")
+	pid=$(detach_turn "$h") || { echo "can't start its runner"; exit 1; }
+	wait_start "$h" "$before" "$pid"
+}
+
+cmd_turn() {
+	local h=${1:-} d prompt conv settings pt dir args rc result err sp cfg out wrc word pending=no started n
+	[ $# -eq 1 ] && known "$h" || exit 1
+	d=$state/$h
+	# The prompt (the first one, or a wake's text) is read into memory only.
+	prompt=$(cat)
+	[ -n "$prompt" ] || { log "$h" "turn-refused reason=empty-prompt"; exit 1; }
+	take_lock "$h" || { log "$h" "turn-refused reason=locked"; exit 75; }
+	trap 'rm -rf "$d/lock"' EXIT
+	check_plugin "$h"
+	conv=$(jq -r '.conversation_id // empty' "$(record "$h")")
+	# The launch prompt's last two lines name this conversation as the
+	# notifier knows it, the directives ticket-workflow's foreign-implementer
+	# skill reads (#393): only the runner can write them, since the handle is
+	# issued here, after the spawner composed the prompt.
+	if [ -z "$conv" ] && [ "$(jq -r '.turns // 0' "$(record "$h")")" -eq 0 ]; then
+		prompt="$prompt
+
+Harness: antigravity
+Session handle: $h"
+	fi
+	[ -z "$conv" ] || [[ $conv =~ $conv_re ]] || { log "$h" "turn-refused reason=bad-conversation-id"; exit 1; }
+	dir=$(jq -r '.dir' "$(record "$h")")
+	pt=$(jq -r '.print_timeout // 3600' "$(record "$h")")
+	settings=$(jq -c '{permissions: {allow: .allow}}' "$(record "$h")")
+	started=$(now_iso)
+	edit_record "$h" --arg at "$started" '.turns = ((.turns // 0) + 1) | .turn = {n: .turns, started_at: $at, init_at: null}'
+	n=$(jq -r '.turn.n' "$(record "$h")")
+	log "$h" "turn-start n=$n conversation=${conv:-new}"
+	args=(-p "$prompt" --output-format stream-json --print-timeout "${pt}s" --settings "$settings")
+	[ -z "$conv" ] || args+=(--conversation "$conv")
+	local env_cmd=(env) v
+	for v in "${session_vars[@]}"; do env_cmd+=(-u "$v"); done
+	# agy's own print timeout ends the turn; a hard stop five minutes past it
+	# keeps a hung agy from holding the conversation for good.
+	(cd "$dir" && exec "${env_cmd[@]}" perl -e 'alarm shift; exec @ARGV or die "exec: $!\n"' $((pt + 300)) \
+		"$agy_bin" "${args[@]}" </dev/null 2>"$d/turn.err") | watch_init "$h"
+	rc=${PIPESTATUS[0]}
+	case $rc in 0) result=ok ;; 3) result=timeout ;; *) result=failed ;; esac
+	err=
+	[ "$rc" -eq 0 ] || err=$(head -n 1 "$d/turn.err" 2>/dev/null | head -c 200 | LC_ALL=C tr -d '\000-\037\177')
+	rm -f "$d/turn.err"
+	edit_record "$h" --argjson rc "$rc" --arg r "$result" --arg e "$err" --arg at "$(now_iso)" '
+		.last = ((.turn // {}) + {ended_at: $at, rc: $rc, result: $r} + (if $e == "" then {} else {error: $e} end))
+		| .turn = null'
+	# The conversation is free before anyone is woken: a wake that came
+	# during the turn is delivered now, as a turn of its own.
+	rm -rf "$d/lock"
+	trap - EXIT
+	if [ -f "$d/pending" ]; then
+		rm -f "$d/pending"
+		pending=yes
+	fi
+	sp=$(jq -r '.spawner.session_id // empty' "$(record "$h")")
+	cfg=$(jq -r '.spawner.config_dir // empty' "$(record "$h")")
+	word=none
+	if [ -n "$sp" ]; then
+		# The turn-end wake, which also delivers what this conversation holds
+		# (pending). Its answer is its exit code.
+		out=$(run_cli "$cfg" wake claude "$sp" --turn-ended "antigravity:$h" --result "$result" 2>&1)
+		wrc=$?
+		case $wrc in 0) word=delivered ;; 75) word=queued ;; *) word=failed ;; esac
+		[ "$wrc" -eq 0 ] || [ "$wrc" -eq 75 ] || log "$h" "spawner-wake-failed rc=$wrc detail=$(printf '%s' "$out" | head -n 1 | head -c 200 | jq -Rrs '@json')"
+	elif [ "$pending" = yes ]; then
+		# No spawner to wake, so no turn-end wake to carry the pending one: a
+		# check delivers it (or the next one, if one is running now).
+		run_cli "" check >/dev/null 2>&1
+	fi
+	# The next turn may have started by now (this wake delivered it), and even
+	# ended: the word goes on this turn's record only.
+	edit_record "$h" --arg w "$word" --argjson n "$n" '.last |= (if .n == $n then .spawner_wake = $w else . end)'
+	log "$h" "turn-end n=$n rc=$rc result=$result pending=$pending spawner-wake=$word"
+}
+
+watch_init() { # watch_init <handle>: reads agy's stream-json, records the conversation id and the turn's start from its init event, and drops the rest unread
+	local h=$1 line id n=0
+	while [ "$n" -lt 20 ] && IFS= read -r line; do
+		n=$((n + 1))
+		jq -e '.event == "init"' <<<"$line" >/dev/null 2>&1 || continue
+		id=$(jq -r '.conversation_id // empty' <<<"$line" 2>/dev/null)
+		[[ $id =~ $conv_re ]] || id=
+		edit_record "$h" --arg id "$id" --arg at "$(now_iso)" '
+			(if .conversation_id == null and $id != "" then .conversation_id = $id else . end)
+			| .turn.init_at = $at'
+		break
+	done
+	cat >/dev/null
+}
+
+run_cli() { # run_cli <config dir or ""> <pr-notifier args...>: as the spawner's root says, and as no Claude session
+	local cfg=$1 cmd=(env) v
+	shift
+	for v in "${session_vars[@]}"; do cmd+=(-u "$v"); done
+	if [ -n "$cfg" ]; then cmd+=(CLAUDE_CONFIG_DIR="$cfg"); else cmd+=(-u CLAUDE_CONFIG_DIR); fi
+	"${cmd[@]}" bash "$cli" "$@" </dev/null
+}
+
+status_of() { # status_of <handle>: its launch record, with running (a live runner holds its lock) and pending
+	jq --argjson run "$(holder_live "$1" && echo true || echo false)" \
+		--argjson p "$([ -f "$state/$1/pending" ] && echo true || echo false)" '. + {running: $run, pending: $p}' "$(record "$1")"
+}
+
+cmd_status() {
+	local f h
+	[ $# -le 1 ] || usage
+	if [ $# -eq 1 ]; then
+		known "$1" || fail "no Antigravity session has the handle '$1'"
+		status_of "$1"
+		return
+	fi
+	for f in "$state"/*/record.json; do
+		[ -f "$f" ] || continue
+		h=$(basename "$(dirname "$f")")
+		known "$h" || continue
+		status_of "$h"
+	done | jq -s 'sort_by(.launched_at)'
+}
+
+command -v jq >/dev/null 2>&1 || { echo "agy-runner: jq not found on PATH" >&2; exit 2; }
+case ${1:-} in
+launch) shift; cmd_launch "$@" ;;
+status) shift; cmd_status "$@" ;;
+known) shift; [ $# -eq 1 ] && known "$1" ;;
+deliver) shift; cmd_deliver "$@" ;;
+turn) shift; cmd_turn "$@" ;;
+*) usage ;;
+esac
