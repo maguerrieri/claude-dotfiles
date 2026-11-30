@@ -738,8 +738,16 @@ printf '%s' "$briefing" | "$HOME/.local/bin/pr-notifier" antigravity launch --di
   `command(gh)`, plus each `--allow`, plus, built each turn, a rule per ticket-workflow
   script (`command(bash <root>/scripts/<name>.sh)`) in each copy the child may run outside
   its workspace (`agy`'s global install and the spawner's own, never a copy under the
-  launch directory, such as `.agents/plugins/`, which the agent can write without review)
-  and one for the notifier's stable path (#417): what a headless `agy` needs to run START's commands
+  launch directory, such as `.agents/plugins/` or its own checkout, which the agent can
+  write without review) and the notifier's stable path for `wait`, `unwait`, `subscribe`,
+  `unsubscribe` and `status` only, never `antigravity` or `wake`, through which a child
+  could start a turn under rules of its own choosing (#417). Each turn also sets
+  `PR_NOTIFIER_AGY_TURN` in `agy`'s environment, and `antigravity launch` and `adopt`
+  refuse to run with it set. So a child needs the global install (`agy plugin install`,
+  the form the owner chose on #374): a copy loaded from the launch directory's
+  `.agents/plugins/` still gives it the skill and the hooks, but its script calls get no
+  rule and go to `agy`'s reviewers again, and the plugin check, which reads only the
+  global install, records `not-installed`. That much is what a headless `agy` needs to run START's commands
   at all, since its print mode otherwise sends every unsandboxed command to its own
   reviewers and refuses `gh pr create` (the spike, #383), and a refusal there cuts the
   turn off (`cutoff`, below). There is no deny list, as there
