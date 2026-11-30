@@ -351,7 +351,8 @@ either direction, as it doesn't reach a cloud child. Its edge works so:
   after its PR's current head was committed (the comment's `created_at`
   against the head commit's committer date; a `pushed:`, `resumed:` or
   `filed:` is mid-work), and `pr-notifier status --json` shows no open wait
-  of the child's. A child that had handed back, or replied to the owner after
+  of the child's. Once its PR has merged or closed, no turn is cut off: its
+  `merged:` or `blocked: … closed unmerged` is its last word. A child that had handed back, or replied to the owner after
   doing so, isn't cut off, and a wait that ended just before your read wakes
   the child itself, so a second wake from you is only a repeat it handles.
   For any cut-off turn: when its PR's head still has CI running or a requested
