@@ -301,14 +301,22 @@ says what was tested and what wasn't.
    delivered only by `check`, so a child that parks on a wait while the job is down is
    never woken. `pr-notifier wait` refuses to register when no check has run for five
    minutes, and the child then waits in its own turn.
+3. **Put `agy` on the job's `PATH`.** A turn that `check` starts (a wait's outcome, a wake
+   held while the child was busy) runs `agy` by name under the job's `PATH`, which is
+   `wake_path` (the *Checklist*'s step 1 sets it). Install `agy` and sign it in as bot first, then
+   check that `jq -r .wake_path ~/.local/state/pr-notifier/config.json` lists `agy`'s
+   directory (`/opt/homebrew/bin` for Homebrew's cask), and if it doesn't, run `pni` again
+   as *After changing bot's shell `PATH`* says. Otherwise such a turn can't start, and the
+   child is never woken. #397's run didn't test this path: its stand-in for the job ran
+   from a shell.
 
 **bot's Antigravity config** (`~/.gemini/config`, as bot):
 
-3. **Install ticket-workflow after #400 lands, where you can.** Until it does, PR #388's
+4. **Install ticket-workflow after #400 lands, where you can.** Until it does, PR #388's
    local reviewer refuses to run `agy` while any plugin is installed, so a global install
    turns the Antigravity local reviewer off on that machine (Codex's keeps running). #400
    lets it run when the installed copy is byte for byte the form this repo ships.
-4. Install it from a checkout of `main` that has #395, which made the plugin folder a native
+5. Install it from a checkout of `main` that has #395, which made the plugin folder a native
    Antigravity plugin:
 
    ```zsh
@@ -320,22 +328,25 @@ says what was tested and what wasn't.
    launch without the install points the child at a file that isn't there. The hooks do
    nothing in a conversation with no role marker, so other `agy` runs as bot can't tell
    they are installed.
-5. **Again after every ticket-workflow update on `main`:** the install is a copy, not a
-   link. Run `agy plugin uninstall ticket-workflow`, then step 4. Each turn the runner
+6. **Again after every ticket-workflow update on `main`:** the install is a copy, not a
+   link. Run `agy plugin uninstall ticket-workflow`, then step 5. Each turn the runner
    compares the installed copy with the current one: `pr-notifier antigravity status
    <handle>` shows `plugin.state`, `match`, `mismatch` (a stale install, running old skill
    text), `not-installed` or `unknown`.
-6. **The alternative, which #397's run used:** a copy of `plugins/ticket-workflow/` in the
+7. **The alternative, which #397's run used:** a copy of `plugins/ticket-workflow/` in the
    launch directory's `.agents/plugins/ticket-workflow/`. `agy` loads a workspace's plugins
    (skills and hooks) with no install, and `agy plugin list` there still says `No plugins
-   installed`, so the reviewer stays on. It needs the launch prompt to name that copy's
-   `SKILL.md`, and the runner's plugin check reads `not-installed`, since it checks only the
-   global install. The owner chose the global install for normal use; this is noted, not
-   reopened.
+   installed`, so the reviewer stays on. But SPAWN and EPIC write a prompt that names the
+   global install's `SKILL.md`, so this works only for a launch written by hand whose prompt
+   names the copy's. Put the copy in a throwaway launch directory (#397 used a detached
+   worktree in the spawner's scratch directory), not the shared checkout, where it would sit
+   as untracked files every session sees. The runner's plugin check then reads
+   `not-installed`, since it checks only the global install. The owner chose the global
+   install for normal use; this is noted, not reopened.
 
 **maguerrieri/config:**
 
-7. A system job that runs `agy remote-control serve` as bot, modeled on this plugin's
+8. A system job that runs `agy remote-control serve` as bot, modeled on this plugin's
    LaunchDaemon. It is needed only for the owner to look in on a child: without it the
    children still run and wake their spawner, and each hand-back names the machine, the
    conversation ID and `agy --conversation <id>` in place of a link. `agy remote-control
@@ -347,7 +358,7 @@ says what was tested and what wasn't.
 
 **maguerrieri/claude-config:**
 
-8. Nothing. The auto-mode classifier refused nothing a spawner needed in #397's run (the
+9. Nothing. The auto-mode classifier refused nothing a spawner needed in #397's run (the
    launch, the wakes, a wait, a raise on the child's PR), nor in #383's spike. One refusal
    comes from Claude Code itself, not from the config: a spawner in a worktree-isolated
    background session runs under its isolation guard, which refuses any multi-statement

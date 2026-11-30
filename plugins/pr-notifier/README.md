@@ -1137,10 +1137,15 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   **its launchd job running**: a child's waits and the wakes held for a busy session are
   delivered only by `check`. [INSTALL.md](INSTALL.md)'s *Antigravity children* has the
   steps.
-- **`agy` on `PATH`**, signed in as the user the notifier runs as.
-- **ticket-workflow where the launch prompt points**: the global `agy plugin install`, or a
-  copy in the launch directory's `.agents/plugins/ticket-workflow/`. `agy`'s own log says
-  `loaded 1 named hooks from 1 hooks.json file(s)` when it found the plugin's hooks.
+- **`agy` on `PATH`**, the spawner's and the launchd job's, signed in as the user the
+  notifier runs as.
+- **ticket-workflow where the launch prompt points.** The prompt SPAWN and EPIC write names
+  the global `agy plugin install`'s `SKILL.md`, so a launch through them needs that install.
+  A copy in the launch directory's `.agents/plugins/ticket-workflow/` also loads, but only a
+  launch written by hand, whose prompt names the copy's `SKILL.md`, can use it (#397's run
+  did). `agy`'s own log has a `loaded <n> named hooks from <n> hooks.json file(s)` line
+  whose count includes the plugin when it found its hooks (`1` in #397's run, where it was
+  the only plugin with hooks).
 
 What shows it working, all on this machine:
 
@@ -1148,8 +1153,8 @@ What shows it working, all on this machine:
   after launch in #397's run), and `pr-notifier antigravity status <handle>` then shows the
   conversation ID, `running: true` and `turns` counting up.
 - **`runner.log`** has one `turn-start n=<n>` and one `turn-end n=<n> rc=<rc>
-  result=<ok|timeout|failed> pending=<yes|no> spawner-wake=<delivered|queued|failed>` per
-  turn.
+  result=<ok|timeout|failed> pending=<yes|no> spawner-wake=<delivered|queued|failed|none>`
+  per turn, `none` when the launch recorded no spawner.
 - **`notifier.log`** shows the spawner's wake: `wake-queued session=<spawner> kind=turn-ended
   turn-of=antigravity:<handle>`, a `hold … reason=busy` every five minutes while the
   spawner is busy, and `wake session=<spawner> how=relay` once it goes idle. A wake down
@@ -1163,7 +1168,7 @@ Two things read wrong unless you know them:
 
 - **`result=ok` means `agy` exited 0, not that the turn finished its work.** In print mode
   `agy` refuses a tool call its own reviewers flag (a call the allow list didn't match) by
-  cancelling the whole turn, and still exits 0 (`Print mode: soft-denying tool
+  canceling the whole turn, and still exits 0 (`Print mode: soft-denying tool
   confirmation` in its `cli.log`, #397). A turn that ended `ok` with no new ping, no open
   wait of its session in `pr-notifier status` and no hand-back was cut off: wake it.
 - **A spawner with a background task running reads busy**, so its turn-end wakes wait in

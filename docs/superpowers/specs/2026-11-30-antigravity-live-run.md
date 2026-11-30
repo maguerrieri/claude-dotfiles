@@ -5,8 +5,9 @@
 **Where:** the owner's Mac, as the macOS user the sessions run as (`<bot-user>` below), with
 Antigravity `agy` 1.5.20, Claude Code 2.1.332 as the spawner, and `gh` 2.106.0 signed in as
 the sessions' own GitHub account (`<bot-login>`)
-**Status:** the Antigravity slice works end to end, with two defects that cut turns short
-(#417, #418) and three parts this run didn't exercise (*Verdict*, at the end)
+**Status:** the Antigravity slice works end to end. One defect cuts turns short (#417),
+another records such a turn as `result=ok` (#418), and four parts weren't exercised
+(*Verdict*, at the end)
 
 Values specific to the machine or the owner are replaced by placeholders: `<handle>` is the
 runner's `agy-` and eight hex digits, `<conversation>` agy's conversation ID, `<spawner>` the
@@ -70,7 +71,8 @@ Each was agreed with the coordinator before the run.
    owner's own words, and the coordinator had none and wouldn't invent any, since an `Owner
    request:` record on a public PR claims the owner asked. A raise of the child's
    `Review rounds:` cap is the spawner's own to make and travels the same path, a record on
-   the PR and then a wake. The `request:` step itself was not run.
+   the PR and then a wake. The `request:` step itself was not run: the coordinator asked the
+   owner for a line, and none had arrived by the cleanup.
 6. **One wait was registered by the spawner on the child's behalf.** The child never needed
    one (*Timeline*, turn 1), so to exercise a notifier-held wait and its wake into an
    Antigravity turn, the spawner ran the skill's own `pr-notifier wait … --session <handle>
@@ -89,17 +91,19 @@ Each was agreed with the coordinator before the run.
 | 18:27:39 | Copilot requested; 18:28:26 its review: *unable to review … insufficient remaining quota* |
 | 18:28:27 | `pushed: #412 → PR #413 · <PR url>` comment, no session part |
 | 18:28–18:30 | `pr-wait.sh --once` reads (CI already green, 4 s), then the *Unable to review* retry: `gh pr edit 413 --add-reviewer "@copilot" ; echo "req_exit=$?"` |
-| 18:30:00 | That call refused by agy's print mode, the turn cancelled; `turn-end n=1 rc=0 result=ok`, `spawner-wake=queued` |
+| 18:30:00 | That call refused by agy's print mode, the turn canceled; `turn-end n=1 rc=0 result=ok`, `spawner-wake=queued` |
 | 18:30–18:55 | The turn-end wake held: `hold … reason=busy status=busy state=working` every 5 minutes, because the stand-in check loop ran as one of the spawner's own background tasks |
 | 18:55 | Loop moved out of the spawner (its own session); 18:55:56 `wake … how=relay` reached the spawner as a `pr-notifier wake v1: a session you spawned ended a turn.` message |
 | 18:56:13 | Spawner read the PR (no `done:`, no open wait), then `pr-notifier wake antigravity <handle> --pr …`: `delivered`, turn 2 started |
 | 18:56–18:58 | Turn 2: `PreInvocation` injected the implementer charter at its start; the child, now writing bare `git -C <worktree> …` and `gh …`, posted the no-bot fallback (18:57:23), filled `Final diff:`, then ran `bash <plugin>/scripts/owner-review.sh request <PR url>` |
-| 18:58:14 | That call refused (`permission check failed for unsandboxed …: user denied permission to run command`), the turn cancelled; `result=ok`; wake relayed 18:59:50 |
+| 18:58:14 | That call refused (`permission check failed for unsandboxed …: user denied permission to run command`), the turn canceled; `result=ok`; wake relayed 18:59:50 |
 | 19:03:01 | Spawner registered the CI wait for `antigravity:<handle>` (deviation 6); 19:03:11 `wait-end … outcome=green` and `wake … how=antigravity`; 19:03:15 turn 3 started |
 | 19:04:33 | Turn 3: `done: #412 → PR #413 · <PR url>`; the hand-back said why the owner's review wasn't requested and how the PR lands |
 | 19:04:44 | Turn 3 ended `ok`; wake relayed 19:06:21 |
 | 19:07:02 | Spawner raised the PR's `Review rounds:` cap 5 → 6 (deviation 5); 19:07:06 `wake antigravity`: `delivered` |
 | 19:08:24 | Turn 4: `Resuming: cap raised to 6 (was 5)`, `resumed: cap 6 on <header>`, no push, `done:` again at 19:09:12; turn ended `ok` 19:09:21, wake relayed at once |
+| 19:15:43 | Cleanup: PR #413 closed unmerged, #412 closed; 19:15:52 `wake antigravity`: `delivered` |
+| 19:16:45 | Turn 5: `blocked: #412 → PR #413 · <PR url> — closed unmerged`, worktree and branch kept; turn ended `ok` 19:16:51 |
 
 ## What worked
 
@@ -142,9 +146,9 @@ Each was agreed with the coordinator before the run.
   calls (`unquoted_shell_operators`, `unknown_command`) 27 times, and the reviewers
   passing them, the self-pin's `env -u …` included, which one flagged as clearing
   environment variables. But two review-gate calls were
-  refused, the `@copilot` re-request and `owner-review.sh request`, each cancelling a turn. So
+  refused, the `@copilot` re-request and `owner-review.sh request`, each canceling a turn. So
   the owner's review was never requested on PR #413.
-- **#418: a cancelled turn still ends `result=ok`.** agy exits 0 when print mode cancels the
+- **#418: a canceled turn still ends `result=ok`.** agy exits 0 when print mode cancels the
   turn, so the runner and the spawner's wake both said `ok`, which `messaging.md` reads as the
   child stopping on its own. The spawner knew only from agy's own records: `cli.log` (`Print
   mode: soft-denying tool confirmation`), which the next `agy` process on the machine
@@ -164,7 +168,7 @@ Each was agreed with the coordinator before the run.
 
 ## What was refused
 
-- **The child's two cancelled calls** (#417): refused by agy's own print-mode reviewers, not
+- **The child's two canceled calls** (#417): refused by agy's own print-mode reviewers, not
   by a rule. Nothing was worked around: the child recorded both, and the spawner didn't rerun
   them for it.
 - **The spawner's worktree-isolation guard** (Claude Code's, for a worktree-isolated
@@ -189,7 +193,29 @@ Each was agreed with the coordinator before the run.
 
 ## Cleanup
 
-<!-- cleanup -->
+Everything the run created, and what became of it:
+
+- **#412 and PR #413**: the PR closed unmerged and the issue closed as not planned (19:15),
+  each with a comment saying why. The PR's branch, `412-live-run-probe-file-397`, deleted on
+  `origin` and in `<checkout>`.
+- **The child's cleanup**: woken after the close, it posted `blocked: #412 → PR #413 · <PR url>
+  — closed unmerged` and kept its worktree and branch, as the skill says for a PR closed
+  rather than merged. The spawner then removed the worktree.
+- **The launch worktree** in `<job-tmp>`, with the plugin copy in its `.agents/plugins/`:
+  removed.
+- **The child's role marker** (`~/.claude/session-roles/<conversation>`, `implementer`,
+  `issue: 412`): removed. The spawner's own marker was never touched.
+- **The isolated notifier state** (`<job-tmp>/pn-home`: the runner's launch record and
+  `runner.log`, the registry, the logs) and **the stand-in check loop**: the loop stopped
+  first, with no turn running, no subscription and no wait left, then the state removed.
+- **The probe's conversation** in Antigravity's store: removed with `agy conversations
+  clean`. The probe's scratch workspace, and scratch copies of the child's conversation
+  database read for this record, removed.
+- **Left**: the child's conversation in Antigravity's store, so the owner's link to it still
+  opens. The owner can remove it with `agy conversations clean <conversation>` as
+  `<bot-user>`; its ID is in #397's hand-back, not here. Issues #417 and #418, the defects
+  the run found. The spawner's notifier wakes are messages in its own session, nothing on
+  disk.
 
 ## Verdict and what is left
 
