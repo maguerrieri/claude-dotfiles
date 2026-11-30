@@ -1298,6 +1298,62 @@ deliver_case working $((T - 3600)) '{"tasks":1,"queued":0,"kinds":["local_bash"]
 record '0|1' 'work in flight: held' "$(relays)|$(held)"
 deliver_case working $((T - 3600)) none
 record '0|1' 'no job state to read: held' "$(relays)|$(held)"
+
+# A queued count left over (#429). Claude Code 2.1.332 leaves inFlight.queued
+# at 1 once a session has taken a background task's completion notification
+# while idle: its transcript shows the notification enqueued and dequeued, and
+# the turn ran, but the count never drops. Nothing waits in its queue, so it is
+# settled as the stale state above is, and relayed to.
+deliver_case working $((T - 3600)) '{"tasks":0,"queued":1,"kinds":[]}'
+record '1|0|0' 'idle, state working, tempo idle, quiet an hour, nothing in flight but a queued count: relayed' \
+	"$(relays)|$(wakes)|$(held)"
+record yes 'logged as a stale state that names the queued count' \
+	"$(logged 'stale-state session=aaaaaaaa status=idle state=working in-flight=queued tempo=idle quiet=3600s')"
+# A real queued input starts a turn at once (the dequeue came 10 ms after the
+# enqueue in #429's repro), which writes the job state and sets its tempo
+# active, so one waiting is held, and relayed once after its turn.
+reset
+agents "$(agent working)"
+job "$SID" $((T - 3600)) '{"tasks":0,"queued":1,"kinds":[]}' active
+settings '{"relay_wait": 0}'
+timeline 7 "$(comment 7 101 mari User "$T1")"
+nt "$T" check
+record '0|1' 'a queued count with tempo active, as a turn starting on a queued input reads: held' "$(relays)|$(held)"
+record yes 'and the hold says what it read' \
+	"$(logged 'hold session=aaaaaaaa reason=busy status=idle state=working in-flight=queued tempo=active')"
+job "$SID" $((T + 10)) '{"tasks":0,"queued":1,"kinds":[]}'
+nt $((T + 15)) check
+record '0|1' 'a queued count written moments ago, with tempo idle: held, since its turn may not have started yet' \
+	"$(relays)|$(held)"
+agents "$(agent busy)"
+job "$SID" $((T + 30)) '' active
+nt $((T + 30)) check
+record '0|1' 'the turn it starts: held' "$(relays)|$(held)"
+agents "$(agent idle-done)"
+job "$SID" $((T + 60))
+nt $((T + 60)) check
+nt $((T + 120)) check
+record '1|0|0' 'once it is idle again: relayed once, and nothing is left to relay' "$(relays)|$(wakes)|$(held)"
+deliver_case working $((T - 3600)) '{"tasks":1,"queued":1,"kinds":["local_bash"]}'
+record '0|1' 'a queued count with a task running: held' "$(relays)|$(held)"
+deliver_case working $((T - 3600)) '{"tasks":0,"queued":1,"kinds":["monitor"]}'
+record '0|1' 'a queued count with a kind in flight: held' "$(relays)|$(held)"
+# The fallback never stops a session with a queued count, left over or not:
+# a stop would drop an input really waiting in its queue. It waits for a
+# relay instead, and the hold is reported once it passes hold_bound.
+reset
+agents "$(agent working)"
+job "$SID" $((T - 3600)) '{"tasks":0,"queued":1,"kinds":[]}'
+settings '{"relay": false}'
+timeline 7 "$(comment 7 101 mari User "$T1")"
+nt "$T" check 2>/dev/null
+record '0|0|1|no' 'with the relay off, a session with a queued count is held, never stopped' \
+	"$(relays)|$(wakes)|$(held)|$(has "$STUB/claude.log" 'stop ')"
+record yes 'logged with what it read' "$(logged 'hold session=aaaaaaaa reason=relay off; in-flight=queued')"
+nt $((T + 1801)) check 2>/dev/null
+record yes 'and reported stale past hold_bound' "$(logged 'stale session=aaaaaaaa held=30m reason=relay_off;_in-flight=queued')"
+nt $((T + 1801)) status >"$tmp/status"
+record yes 'in status too' "$(has "$tmp/status" 'held session=aaaaaaaa events=1 for=30m last=relay off; in-flight=queued STALE')"
 reset
 agents "$(agent working)"
 job "$SID" $((T - 60))
