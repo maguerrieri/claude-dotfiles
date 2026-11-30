@@ -233,6 +233,16 @@ record 0 "env: an API key variable doesn't reach the reviewer" "$(grep -c '^SOME
 record 1 "env: HOME does" "$(grep -c "^HOME=$HOME\$" "$stub/codex.env")"
 record 1 "env: PATH does" "$(grep -c '^PATH=' "$stub/codex.env")"
 record 2 "env: a bad LOCAL_REVIEW_KEEP_ENV name" "$(LOCAL_REVIEW_KEEP_ENV='STUB_DIR x;y' run codex --base "$base")"
+# Never a credential: the reviewer's commands inherit what it gets, and a
+# steered review could print one encoded past the credential check.
+record 2 "env: an API key variable can't be passed" \
+	"$(OPENAI_API_KEY=sk-test LOCAL_REVIEW_KEEP_ENV="$LOCAL_REVIEW_KEEP_ENV OPENAI_API_KEY" run codex --base "$base")"
+record 1 "env: the refusal says why" "$(grep -c 'its commands would inherit it' "$tmp/stderr")"
+record 2 "env: a token variable in any case can't be passed" \
+	"$(LOCAL_REVIEW_KEEP_ENV="$LOCAL_REVIEW_KEEP_ENV gh_token" run codex --base "$base")"
+record no "env: no review ran with a credential named" "$([ -e "$stub/codex.argv" ] && echo yes || echo no)"
+record 2 "env: a glob in the names is no name, never expanded" \
+	"$(LOCAL_REVIEW_KEEP_ENV="$LOCAL_REVIEW_KEEP_ENV STUB_*" run codex --base "$base")"
 HTTPS_PROXY='http://user:pw@proxy.example:8080' HTTP_PROXY='http://proxy.example:8080' run codex --base "$base" >/dev/null
 record 0 "env: a proxy URL with a login stays behind" "$(grep -c '^HTTPS_PROXY=' "$stub/codex.env")"
 record 1 "env: a proxy URL without one passes" "$(grep -c '^HTTP_PROXY=http://proxy.example:8080$' "$stub/codex.env")"
@@ -523,10 +533,27 @@ record no "the child it left is stopped" \
 	"$([ -f "$stub/child.pid" ] && kill -0 "$(cat "$stub/child.pid")" 2>/dev/null && echo yes || echo no)"
 rm -f "$stub/child.pid"
 
-# A relative binary path still runs from the bundle.
+# The reviewer never runs a file the change holds: an override must be an
+# absolute path, outside the repository, and not a link into it.
 cp "$stub/codex" "$repo/relcodex"
-record 0 "a relative reviewer path runs" "$(LOCAL_REVIEW_CODEX=./relcodex run codex --base "$base")"
-rm -f "$repo/relcodex"
+record 7 "a relative reviewer path is refused" "$(LOCAL_REVIEW_CODEX=./relcodex run codex --base "$base")"
+record 1 "the relative path's refusal says why" "$(last | grep -c '^local-review: refused: the codex path .* is relative')"
+record 7 "an absolute reviewer path inside the repository is refused" "$(LOCAL_REVIEW_CODEX="$repo/relcodex" run codex --base "$base")"
+ln -s "$repo/relcodex" "$stub/linkcodex"
+record 7 "a reviewer path linking into the repository is refused" "$(LOCAL_REVIEW_CODEX="$stub/linkcodex" run codex --base "$base")"
+rm -f "$repo/relcodex" "$stub/linkcodex"
+# A relative login or config directory means another place to the reviewer,
+# which runs from its bundle: refused.
+record 7 "a relative HOME is refused" "$(HOME=home run codex --base "$base")"
+record 7 "a relative CODEX_HOME is refused" "$(CODEX_HOME=.codex run codex --base "$base")"
+record 1 "a relative directory's refusal says why" "$(last | grep -c '^local-review: refused: CODEX_HOME is relative')"
+
+# The threat model is written down, in the script and in the profile, with
+# the environment checks named as hardening, not a boundary.
+record 1 "the header drafts the threat model" "$(grep -c '^# Threat model, a draft for the owner' "$script")"
+record 1 "the profile drafts the threat model" \
+	"$(grep -c '^  - \*\*Threat model (a draft for the owner to accept or change)\.\*\*' "$plugin/skills/ticket-workflow/profiles/default.md")"
+record 1 "the header calls the environment checks hardening" "$(grep -c '^# are hardening, not that$\|are hardening, not that' "$script")"
 
 # A rejected --out that the script made is removed again.
 record 2 "--out inside the repository is refused" "$(run codex --base "$base" --out "$repo/review-out")"
