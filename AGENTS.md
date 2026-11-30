@@ -138,6 +138,21 @@ sender's PR-alone form (`messaging.md`, *Naming a PR*). The session link is
 the owner's own: it never goes into a PR, an issue, a comment or a `COORD`
 marker.
 
+An implementer on another harness (Antigravity first, epic #374) follows the
+plugin's own `foreign-implementer` skill, not `SKILL.md`: START for one issue
+without Claude Code's tools, its pings posted as comments on its PR (the
+header with no session part), its waits held by `pr-notifier wait
+--harness`, and no merge, since no merge authority crosses to a foreign
+harness. It is a skill rather than a phase file because both harnesses load a
+plugin's skills natively: `agy plugin install` converts this plugin, and
+`codex plugin marketplace add` reads this marketplace (#383's spike). The
+spawner's side, reading those pings from the tree's own login and waking the
+child through the notifier, is `messaging.md`'s *A child on another
+harness*. On this machine the plugin goes into bot's real Antigravity config,
+since `agy` has no per-run config switch, and while any plugin is installed
+there PR #388's local Antigravity reviewer refuses to run, until its check
+allows this one.
+
 ## Development workflow
 
 Built with the **`superpowers`** plugin (from the built-in `claude-plugins-official`

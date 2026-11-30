@@ -16,7 +16,8 @@ it. You are the **root**: the one session that sees the entire initiative.
   a scope addition, a name, feedback) one spawn edge down, as soon as the
   owner says it: a `request:` with their words to the implementer you
   spawned, or to the coordinator whose epic holds the PR, naming the child
-  (a cloud edge carries it as `messaging.md` says). The child records and
+  (a cloud edge, or one to another harness, carries it as `messaging.md`
+  says). The child records and
   lands it (the profile's `REVIEW_BOT`, *Owner requests*,
   and `messaging.md`). Don't wait for a hand-back or raise a cap for it:
   only automated review rounds count.
@@ -61,6 +62,9 @@ it. You are the **root**: the one session that sees the entire initiative.
   instead, since without either flag the script links your own session. A
   missing link is left out, never guessed, and the session link goes only to
   the owner, never into a PR, an issue, a comment or a `COORD` marker.
+  A child on another harness pings with no session part: pass
+  `--no-session`, and add where the owner can open it from your launch
+  record (`messaging.md`, *A child on another harness*).
 - **Keep the ledger**, where the `ledger` plugin is installed (`defaults`
   installs it; its `ledger:record` skill says how) and the session is local,
   not a cloud session, which the ledger doesn't reach. Record each decision
