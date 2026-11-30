@@ -597,6 +597,9 @@ record implementer "session start: two-line marker" "$(injects $'implementer\nis
 record epic-coordinator "session start: two-line coordinator marker" "$(injects $'epic-coordinator\nissue: 40\n')"
 record implementer "session start: no trailing newline" "$(injects 'implementer')"
 record none "session start: unknown role" "$(injects $'bogus\n')"
+# roles/reviewer.md is a charter beside the three tiers, never one a marker
+# pins, so a hand-written reviewer marker re-injects nothing.
+record none "session start: reviewer is a charter, not a role" "$(injects $'reviewer\n')"
 
 # The Notify: target rides next to the charter (START Step 1 records it).
 record implementer "session start: three-line marker, role" "$(injects $'implementer\nissue: 52\nnotify: repo planning\n')"
@@ -664,6 +667,7 @@ record yes "reminder: planner marker without a trailing newline" \
 record silent "reminder: implementer" "$(remind $'implementer\nissue: 52\nnotify: repo planning\n')"
 record silent "reminder: no marker" "$(remind none)"
 record silent "reminder: unknown role" "$(remind $'bogus\n')"
+record silent "reminder: reviewer is a charter, not a role" "$(remind $'reviewer\n')"
 record silent "reminder: role on the second line only" "$(remind $'notify: x\nplanner\n')"
 record silent "reminder: no session id" "$(remind_raw $'planner\n' '{"hook_event_name":"UserPromptSubmit","prompt":"fix X"}')"
 record silent "reminder: unsafe session id" "$(remind_raw $'planner\n' '{"session_id":"../x","prompt":"fix X"}')"
