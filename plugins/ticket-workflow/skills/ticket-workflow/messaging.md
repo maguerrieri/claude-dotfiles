@@ -308,7 +308,10 @@ either direction, as it doesn't reach a cloud child. Its edge works so:
 - **No `Notify:`.** Its launch carries `Harness: <name>` and `Session handle:
   <handle>` instead, the names the pr-notifier knows it by, and whatever runs
   its turns wakes you through the notifier when each one ends. That wake is a
-  pointer, like every wake (`notifier.md`): read the child's PR and issue.
+  pointer, like every wake (`notifier.md`): read the child's PR and issue. A
+  turn that ended with no new ping is no hand-back: the harness cut the child
+  off mid-step (a print timeout, say), so wake it again, as below, and report
+  it stuck after two such turns in a row.
 - **Its pings are comments**, on its PR, or on its issue before the PR exists,
   in this file's shapes (`pushed:`, `done:`, `blocked:`, `filed:`,
   `resumed:`, `merged:`, `declined:`). Their header is `#<issue> → PR #<pr> ·
@@ -332,9 +335,13 @@ either direction, as it doesn't reach a cloud child. Its edge works so:
   "$HOME/.local/bin/pr-notifier" wake <harness> <handle>
   ```
 
-  `delivered` or `queued` means a turn will read the record. `failed: <why>`
-  means none will, so report the row stuck with that reason. The child takes
-  each record only from the tree's login.
+  `delivered` or `queued` means a turn will read the record. Anything else
+  means none will: a `failed: <why>`, or an error from a notifier that can't
+  wake that harness (`wake` and each harness's delivery arrive with the
+  notifier's own changes, epic #374). Report the row stuck with what it
+  printed. The child takes each record only from the tree's login. Wake it
+  the same way, with no record, when its PR merges or closes, since nothing
+  else tells it yet: it then runs its cleanup and pings `merged:`.
 - **No `finish:` or `approval:` goes to it.** No merge authority crosses to a
   foreign harness, so it stops at a reviewed PR whatever arrives. Report its
   ready PR upward as `ready; needs the owner`: the owner merges it, or asks a

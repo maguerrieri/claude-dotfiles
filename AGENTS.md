@@ -597,7 +597,10 @@ completion-criteria checklists move with their phase.
 The frontmatter `description` has a size limit of its own: 1024 characters, the
 Agent Skills limit on skill descriptions. #294's trigger for the pr-notifier's
 wake prompt took it to 1112 before a review caught it, and #305's widening of
-that trigger to a relayed wake took it to 1048, trimmed to 1011 now.
+that trigger to a relayed wake took it to 1048, trimmed to 1011. #393's
+"Claude Code only" clause, which steers a session on another harness to the
+`foreign-implementer` skill instead, paid for itself with an example phrase
+and "with org profiles", leaving 1015.
 So a new trigger phrase pays for itself by trimming elsewhere in the
 description. Check the length after any edit (parse the frontmatter, as the
 `yaml` plugin's skill shows, and print `len()` of the value).
