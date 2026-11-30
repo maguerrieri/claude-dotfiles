@@ -51,8 +51,8 @@ cat >"$tmp/bin/gh" <<'STUB_EOF'
 #!/usr/bin/env bash
 case "$2" in
 user) [ -n "${STUB_LOGIN:-}" ] || { echo 'HTTP 401' >&2; exit 1; }; printf '%s\n' "$STUB_LOGIN" ;;
-*/issues/35/comments*) [ -z "${STUB_FAIL_COMMENTS:-}" ] || { echo 'HTTP 502' >&2; exit 1; }; cat "$STUB_DIR/comments.json" ;;
-*/pulls/35/reviews*) cat "$STUB_DIR/reviews.json" ;;
+*/issues/35/comments*) [ -z "${STUB_FAIL_COMMENTS:-}" ] || { echo 'HTTP 502' >&2; exit 1; }; [ -z "${STUB_PARTIAL_COMMENTS:-}" ] || { echo '[[]]'; echo 'HTTP 502' >&2; exit 1; }; cat "$STUB_DIR/comments.json" ;;
+*/pulls/35/reviews*) [ -z "${STUB_PARTIAL_REVIEWS:-}" ] || { echo '[[]]'; echo 'HTTP 502' >&2; exit 1; }; cat "$STUB_DIR/reviews.json" ;;
 *) echo "unexpected gh call: $*" >&2; exit 1 ;;
 esac
 STUB_EOF
@@ -233,11 +233,11 @@ done
 
 local_count() { # local_count <shell> [bot login]: the local snippet's count
 	local snippet
-	snippet=$(extract_block "$profile" 'seen=$(gh api' | sed -e 's/<pr>/35/g' -e "s/<bot login>/${2-}/g")
+	snippet=$(extract_block "$profile" 'comments=$(gh api' | sed -e 's/<pr>/35/g' -e "s/<bot login>/${2-}/g")
 	count "$1"
 }
 record yes "local count snippet found in the profile" \
-	"$([ -n "$(extract_block "$profile" 'seen=$(gh api')" ] && echo yes || echo no)"
+	"$([ -n "$(extract_block "$profile" 'comments=$(gh api')" ] && echo yes || echo no)"
 lrec() { # lrec <id> <head n> [reviewer] [login] [scope]: a Local review: record
 	comment "$1" "${4:-owner}" "$(printf 'Local review: %s (model-x) on %s %s: 1 findings\na.sh:3 (important: a title) — fixed in %s — ok' \
 		"${3:-codex}" "$(sha "$2")" "${5:-range $(sha 0)..$(sha "$2")}" "$(sha $(($2 + 1)))")"
@@ -285,6 +285,9 @@ for sh in "${shells[@]}"; do
 	reset; lrec 201 1; lrec 202 2
 	record "" "$sh: local: a failed login read prints no count" "$(STUB_LOGIN='' local_count "$sh")"
 	record "" "$sh: local: a failed comments read prints no count" "$(STUB_FAIL_COMMENTS=1 local_count "$sh")"
+	# A read that prints a page it got and then fails is a failed read too.
+	record "" "$sh: local: a comments read that fails after a page prints no count" "$(STUB_PARTIAL_COMMENTS=1 local_count "$sh")"
+	record "" "$sh: local: a reviews read that fails after a page prints no count" "$(STUB_PARTIAL_REVIEWS=1 local_count "$sh")"
 done
 
 finish
