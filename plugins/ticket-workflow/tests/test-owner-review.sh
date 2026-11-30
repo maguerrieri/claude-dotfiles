@@ -106,9 +106,12 @@ GET:repos/*/pulls/*/reviews)
 	page=1
 	case " $fields " in *" page="*) page=${fields##*page=} page=${page%% *} ;; esac
 	review_json() { # review_json <login:state:sha> <time> <id>
-		local who=${1%%:*} rest=${1#*:}
-		printf '{"id":%s,"user":{"login":"%s"},"state":"%s","commit_id":"%s","submitted_at":"%s"}' \
-			"$3" "$who" "${rest%%:*}" "${rest#*:}" "$2"
+		# A state ending in ~ is a review with no submission time.
+		local who=${1%%:*} rest=${1#*:} st at
+		st=${rest%%:*} at="\"$2\""
+		[ "${st%\~}" = "$st" ] || { st=${st%\~}; at=null; }
+		printf '{"id":%s,"user":{"login":"%s"},"state":"%s","commit_id":"%s","submitted_at":%s}' \
+			"$3" "$who" "$st" "${rest#*:}" "$at"
 	}
 	out= i=0
 	if [ "$page" = 1 ]; then
@@ -226,6 +229,11 @@ for reviews in "maguerrieri:COMMENTED:$head" "maguerrieri:CHANGES_REQUESTED:$hea
 done
 run "STUB_REVIEWS=maguerrieri:APPROVED:$old_head" -- request $pr_url
 record "0 POST $writes_to reviewers[]=maguerrieri" "the owner approved an older head: request" "$rc $writes"
+# A review with no submission time counts as newest, whatever the locale.
+for loc in C en_US.UTF-8; do
+	run "STUB_REVIEWS=maguerrieri:APPROVED:$head alice:DISMISSED~:$old_head" LC_ALL=$loc LANG=$loc -- request $pr_url
+	record "0 POST $writes_to reviewers[]=maguerrieri" "a dismissal with no time voids the approval ($loc)" "$rc $writes"
+done
 # An approval stands only while no request for changes or dismissal, by
 # anyone and on any head, came after it, as owner-approval.sh reads it.
 for reviews in "maguerrieri:APPROVED:$head alice:CHANGES_REQUESTED:$head" \
