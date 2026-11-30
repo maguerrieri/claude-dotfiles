@@ -214,6 +214,13 @@ record "parent=implementer| exit 1" "--antigravity alone is a usage error" \
 	"$(rm -rf "${roles_dir:?}"; mkdir -p "$roles_dir"; printf 'implementer\n' >"$roles_dir/parent"
 	env -i PATH="$PATH" CLAUDE_SESSION_ROLES_DIR="$roles_dir" ANTIGRAVITY_CONVERSATION_ID=x "$BASH" "$script" --antigravity 2>/dev/null
 	s=$?; for f in "$roles_dir"/*; do printf '%s=%s ' "$(basename "$f")" "$(tr '\n' '|' <"$f")"; done; printf 'exit %s' "$s")"
+# roles/reviewer.md is a charter, not a role, on Antigravity too: the
+# conversation's own marker is never written with it.
+record "parent=implementer| exit 1" "--antigravity: refuses to pin reviewer" \
+	"$(rm -rf "${roles_dir:?}"; mkdir -p "$roles_dir"; printf 'implementer\n' >"$roles_dir/parent"
+	env -i PATH="$PATH" CLAUDE_SESSION_ROLES_DIR="$roles_dir" ANTIGRAVITY_CONVERSATION_ID=child "$BASH" "$script" --antigravity pin reviewer 2>"$tmp/err"
+	s=$?; for f in "$roles_dir"/*; do printf '%s=%s ' "$(basename "$f")" "$(tr '\n' '|' <"$f")"; done; printf 'exit %s' "$s")"
+record 1 "--antigravity: says why it won't pin reviewer" "$(grep -c 'nothing written' "$tmp/err")"
 record "parent=implementer| exit 1" "id: none, nothing written" "$(pin_with)"
 record 1 "id: none says why" "$(grep -c 'no session id' "$tmp/err")"
 for bad in ../parent . 'a/b' 'a b' '..'; do
