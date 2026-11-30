@@ -350,9 +350,10 @@ dur() { # dur <value>: seconds, from a whole number of seconds or a number with 
 #                                  the session <key> names: exit 0 delivered
 #                                  (the events it carried go), 75 busy (held,
 #                                  tried again at the next check, with no
-#                                  backoff and no failure counted), anything
-#                                  else failed (held, and retried after a
-#                                  backoff, as a refused resume is)
+#                                  backoff and no failure counted), 69 gone
+#                                  for good (the session is dropped, #392),
+#                                  anything else failed (held, and retried
+#                                  after a backoff, as a refused resume is)
 # A Claude session's key is its full session id, lowercased, as it always
 # was; any other harness's is <harness>:<handle>, with a handle matching
 # handle_re whatever the harness checks besides. The handle is opaque here:
@@ -904,8 +905,8 @@ cmd_wake() {
 		| .pending[$s] //= {first_at: $now, events: []}
 		| .pending[$s].events = [.pending[$s].events[]
 			| select((.kind == $k and .details.session == $d.session and .details.pr == $d.pr) | not)]
-			+ [{kind: $k, key: "\($k):\($id)", at: $iso, details: $d}
-			   + (if $k == "turn-ended" then {in_place: false, config_dir: (if $cfg == "" then null else $cfg end)} else {} end)]
+			+ [{kind: $k, key: "\($k):\($id)", at: $iso, details: $d, config_dir: (if $cfg == "" then null else $cfg end)}
+			   + (if $k == "turn-ended" then {in_place: false} else {} end)]
 		# A new event earns the session fresh relay tries, as examine gives one.
 		| .pending[$s] |= del(.relay_unconfirmed)' ||
 		wake_fail "can't queue its event"
@@ -919,17 +920,33 @@ cmd_wake() {
 		deliver "$ended"
 	fi
 	save_files
-	# The answer comes from the state deliver left, never from its log or the
-	# harness's output: the event gone is delivered; a failure counted, or a
-	# backoff from earlier failures still in force, is failed; anything else
-	# held (a busy session, a turn running) is queued.
-	if ! jq -e --arg s "$key" --arg k "$kind:$id" 'any(.pending[$s].events[]?; .key == $k)' "$state_file" >/dev/null; then
+	# The answer comes from what delivery did, never from its log or the
+	# harness's output: delivered when a wake carried the event (finish_wake
+	# recorded its key); failed when the session was dropped instead, when a
+	# failure was counted or a backoff from earlier ones is in force, or when
+	# its root lists no such session (held for hold_bound in case a row comes
+	# back, but nothing reaches it now); anything else held (a busy session,
+	# a turn running) is queued.
+	case " $landed_keys " in
+	*" $kind:$id "*)
 		echo delivered
 		return 0
-	fi
+		;;
+	esac
+	case " $dropped " in
+	*" $key="*)
+		h=${dropped##*" $key="}
+		echo "failed: dropped (${h%% *}): it can't be woken, so its records went"
+		exit 1
+		;;
+	esac
 	if jq -e --arg s "$key" --argjson b "$before" --argjson now "$now" \
 		'.pending[$s] | (.wake_failures // 0) > $b or (.next_wake_at // 0) > $now' "$state_file" >/dev/null; then
 		echo "failed: $(jq -r --arg s "$key" '.pending[$s] | [.last_hold // "not delivered", (.last_error // "" | select(. != ""))] | join(": ")' "$state_file")"
+		exit 1
+	fi
+	if jq -e --arg s "$key" '.pending[$s].gone_since != null' "$state_file" >/dev/null; then
+		echo "failed: no claude agents row for it in its root; held for $((hold_bound / 60))m in case one comes back"
 		exit 1
 	fi
 	# A queued wake waits for the next check, so a dead check job is worth
@@ -1606,8 +1623,12 @@ hold() { # hold <session id> <reason>: logged when the reason changes, and every
 	log "hold session=$(short "$1") reason=$2"
 }
 
+landed_keys= # the keys of the events this command's wakes carried (finish_wake)
+dropped=     # each session this command dropped, as <key>=<reason> (drop_session)
+
 drop_session() { # drop_session <session id> <reason>: it can't be woken, so its subscriptions, waits and usage watch go
 	local sid=$1 ref
+	dropped="$dropped $sid=$2"
 	jq -r --arg s "$sid" '.subscriptions[] | select(.session_id == $s) | .pr' "$work_registry" >"$run_tmp/drop"
 	while IFS= read -r ref; do
 		[ -z "$ref" ] || unsubscribe "$ref" "$sid" "$2"
@@ -1722,6 +1743,10 @@ finish_wake() { # finish_wake <session id> <how> [log detail] [event ids, a JSON
 	jq -c --arg s "$sid" --argjson ids "$ids" \
 		'[.pending[$s].events[] | select("\(.pr)|\(.key)" as $i | $ids | index($i))]' "$work_state" >"$run_tmp/landed"
 	log "wake session=$(short "$sid") how=$2 prs=$(jq -r '[.[].pr | strings] | unique | join(",")' "$run_tmp/landed") events=$(jq -r length "$run_tmp/landed")$(jq -r 'if any(.[]; .kind == "usage-reset") then " usage-reset=yes" else "" end' "$run_tmp/landed")${3:+ $3}"
+	# What this command's wakes carried, by key: `wake` answers delivered only
+	# for an event one of them did, never for one that went another way (a
+	# dropped session's).
+	landed_keys="$landed_keys $(jq -r '.[].key' "$run_tmp/landed" | tr '\n' ' ')"
 	# A reset wake that landed is the session's woken mark (the rehit count
 	# reads it), and counts toward its root's usage_batch for usage_spacing
 	# (usage_queue). The mark's time is when the wake reached the session
@@ -1792,8 +1817,11 @@ finish_wake() { # finish_wake <session id> <how> [log detail] [event ids, a JSON
 }
 
 back_off() { # back_off <session id> <failures field> <next-try field>: counts a failure; the next try is 5, 10, 20, 40, then 60 minutes on
+	# A failure's own reason (last_error) is set after this, by the path
+	# that has one, so an earlier failure's never stands for this one.
 	edit "$work_state" --arg s "$1" --arg n "$2" --arg at "$3" --argjson now "$now" '
-		.pending[$s][$n] = ((.pending[$s][$n] // 0) + 1)
+		.pending[$s] |= del(.last_error)
+		| .pending[$s][$n] = ((.pending[$s][$n] // 0) + 1)
 		| .pending[$s][$at] = $now + ([300 * pow(2; .pending[$s][$n] - 1), 3600] | min)'
 }
 
@@ -2163,6 +2191,13 @@ deliver_harness() { # deliver_harness <key>: another harness's session, through 
 	case $rc in
 	0) finish_wake "$key" "$h" ;;
 	75) hold "$key" "busy ($h)" ;;
+	69)
+		# The session is gone for good (an Antigravity session's launch
+		# directory removed, say): dropped, as a stopped Claude session whose
+		# cwd is gone is, rather than retried hourly for ever.
+		log "drop session=$(short "$key") reason=gone harness=$h detail=$(head -n 1 "$run_tmp/deliver.out" | head -c 200 | jq -Rrs '@json')"
+		drop_session "$key" gone
+		;;
 	*)
 		back_off "$key" wake_failures next_wake_at
 		hold "$key" "wake-failed ($h) rc=$rc"
@@ -2207,8 +2242,8 @@ wait_hold_stopped() { # wait_hold_stopped <session id> <row kind>: holds a stopp
 	fi
 	if jq -e --arg s "$sid" --arg k "$kind" "any(.pending[\$s].events[]?; $inplace and (.in_place == true or \$k == \"\"))" \
 		"$work_state" >/dev/null; then
-		[ "$what" != "a wait's wake" ] || what="a wait"
-		hold "$sid" "stopped; $([ -n "$kind" ] && echo "a wait registered in place" || echo "its row shows no kind, so $what") is woken only by a relay, once the session is open again"
+		if [ "$what" = "a wait's wake" ]; then what="a wait is"; else what="the session is, for a turn-end wake,"; fi
+		hold "$sid" "stopped; $([ -n "$kind" ] && echo "a wait registered in place is" || echo "its row shows no kind, so $what") woken only by a relay, once the session is open again"
 		return 0
 	fi
 	return 1
@@ -2496,14 +2531,14 @@ session_cfg() { # session_cfg <session id>: the config dir its subscriptions, us
 session_records() { # session_records <session id>: what records the session, as a JSON list, oldest kind first
 	# Its subscriptions, usage watch and open waits, then, for a session whose
 	# only record was a wait that has since ended (a session that parked
-	# before subscribing), or that has none at all and is woken because a
-	# session it spawned ended a turn (cmd_wake), the root and PATH that held
-	# event carries (wait_end, cmd_wake), so its wake still reaches its own
-	# root under its own PATH.
+	# before subscribing), or that has none at all and is woken directly
+	# (cmd_wake's mailbox and turn-ended), the root and PATH that held event
+	# carries (wait_end, cmd_wake), so its wake still reaches its own root
+	# under its own PATH.
 	jq -c --arg s "$1" --slurpfile st "$work_state" '
 		[(.subscriptions[], (.usage_watches // [])[], (.waits // [])[]) | select(.session_id == $s)] as $r
 		| if ($r | length) > 0 then $r
-		  else [($st[0].pending[$s].events // [])[] | select(.kind == "wait" or .kind == "turn-ended")
+		  else [($st[0].pending[$s].events // [])[] | select(.kind == "wait" or .kind == "turn-ended" or .kind == "mailbox")
 		        | {config_dir: .config_dir, path: .path}] end' \
 		"$work_registry"
 }

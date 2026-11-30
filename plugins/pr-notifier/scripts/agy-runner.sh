@@ -16,7 +16,8 @@
 #   agy-runner.sh deliver <handle>   the wake text on stdin, as the next
 #                                    turn's prompt: 0 once that turn is seen
 #                                    to start, 75 while a turn is running
-#                                    (marked pending), anything else failed
+#                                    (marked pending), 69 when its launch
+#                                    directory is gone, anything else failed
 #   agy-runner.sh turn <handle>      one turn, detached; never by hand
 #
 # A handle is issued here, before the first turn, since agy reveals its
@@ -190,19 +191,25 @@ detach_turn() { # detach_turn <handle>: starts `turn <handle>` in a session of i
 }
 
 wait_start() { # wait_start <handle> <turns before> <runner pid>: 0 once its turn is seen to start, 75 if another runner has the conversation, 1 if it failed
+	# Seen to start: agy's stream opened with its init event; or, past the
+	# wait, agy is still running the turn (a slow start must never read as a
+	# failure while the turn goes on, or the wake would go again as a second
+	# turn); or the turn has already ended the way a turn that ran does (exit
+	# 0 or 3). A failure is a turn that ended any other way with no init, or
+	# a runner that never took the conversation.
 	local h=$1 before=$2 pid=$3 waited=0 rec
 	while :; do
 		rec=$(cat "$(record "$h")" 2>/dev/null) || rec='{}'
 		if [ "$(jq -r '.turns // 0' <<<"$rec")" -gt "$before" ]; then
-			# Seen to start: agy's stream opened with its init event, in this
-			# turn or, if it has already ended, in the one just recorded.
-			if jq -e '(.turn.init_at // null) != null or (.turn == null and (.last.init_at // null) != null)' <<<"$rec" >/dev/null; then
+			if jq -e '(.turn.init_at // null) != null
+				or (.turn == null and ((.last.init_at // null) != null or .last.rc == 0 or .last.rc == 3))' <<<"$rec" >/dev/null; then
 				return 0
 			fi
 			if jq -e '.turn == null' <<<"$rec" >/dev/null; then
 				echo "its turn ended (agy exit $(jq -r '.last.rc // "?"' <<<"$rec")) before it started: $(jq -r '.last.error // "no error line"' <<<"$rec")"
 				return 1
 			fi
+			[ "$waited" -lt "$start_wait" ] || return 0
 		elif ! kill -0 "$pid" 2>/dev/null; then
 			if holder_live "$h"; then
 				: >"$state/$h/pending"
@@ -210,9 +217,8 @@ wait_start() { # wait_start <handle> <turns before> <runner pid>: 0 once its tur
 			fi
 			echo "its runner exited before its turn started (see $state/$h/runner.log)"
 			return 1
-		fi
-		if [ "$waited" -ge "$start_wait" ]; then
-			echo "its turn hadn't shown it started after ${start_wait}s"
+		elif [ "$waited" -ge "$start_wait" ]; then
+			echo "its runner hadn't started its turn after ${start_wait}s"
 			return 1
 		fi
 		sleep 1
@@ -303,6 +309,13 @@ cmd_deliver() {
 		: >"$state/$h/pending"
 		exit 75
 	fi
+	# Its launch directory gone (a removed checkout): no turn can run there
+	# again, so the notifier drops the session (69), as it drops a stopped
+	# Claude session whose cwd is gone.
+	if [ ! -d "$(jq -r '.dir' "$(record "$h")")" ]; then
+		echo "its launch directory is gone"
+		exit 69
+	fi
 	if [ -z "$(jq -r '.conversation_id // empty' "$(record "$h")")" ]; then
 		echo "no conversation to resume: its first turn never showed one"
 		exit 1
@@ -392,9 +405,11 @@ Session handle: $h"
 }
 
 watch_init() { # watch_init <handle>: reads agy's stream-json, records the conversation id and the turn's start from its init event, and drops the rest unread
-	local h=$1 line id n=0
-	while [ "$n" -lt 20 ] && IFS= read -r line; do
-		n=$((n + 1))
+	# init is agy's first event, but any line before it is skipped, not
+	# counted against it: a cheap match first, jq only on a likely line.
+	local h=$1 line id
+	while IFS= read -r line; do
+		case $line in *'"init"'*) ;; *) continue ;; esac
 		jq -e '.event == "init"' <<<"$line" >/dev/null 2>&1 || continue
 		id=$(jq -r '.conversation_id // empty' <<<"$line" 2>/dev/null)
 		[[ $id =~ $conv_re ]] || id=
@@ -407,11 +422,14 @@ watch_init() { # watch_init <handle>: reads agy's stream-json, records the conve
 }
 
 run_cli() { # run_cli <config dir or ""> <pr-notifier args...>: as the spawner's root says, and as no Claude session
-	local cfg=$1 cmd=(env) v
+	local cfg=$1 cmd=(env) v c=$cli
 	shift
+	# A turn lasts up to six hours, and a plugin update can prune the
+	# versioned directory it started from meanwhile: the stable path then.
+	[ -f "$c" ] || c=$HOME/.local/bin/pr-notifier
 	for v in "${session_vars[@]}"; do cmd+=(-u "$v"); done
 	if [ -n "$cfg" ]; then cmd+=(CLAUDE_CONFIG_DIR="$cfg"); else cmd+=(-u CLAUDE_CONFIG_DIR); fi
-	"${cmd[@]}" bash "$cli" "$@" </dev/null
+	"${cmd[@]}" bash "$c" "$@" </dev/null
 }
 
 status_of() { # status_of <handle>: its launch record, with running (a live runner holds its lock) and pending
