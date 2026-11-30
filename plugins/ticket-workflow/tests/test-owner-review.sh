@@ -485,7 +485,8 @@ doc_has() { grep -cF -- "$2" "$1"; }
 record 1 "Step 9 names the subscribe as the no-op on cloud" "$(doc_has "$skill/SKILL.md" 'The subscribe is a no-op on cloud')"
 record 0 "Step 9 has no unnamed no-op that reads as covering the request" "$(doc_has "$skill/SKILL.md" "It's a no-op on cloud")"
 record 1 "a blocker the session must clear itself clears the request" "$(doc_has "$skill/SKILL.md" 'A hand-back that reports a blocker this session must clear itself')"
-record 1 "a block that waits on the owner leaves the request" "$(doc_has "$skill/SKILL.md" 'leaves the request as it stands, since the PR waits on them')"
+record 1 "a block that waits on the owner requests" "$(doc_has "$skill/SKILL.md" 'runs `request` as a ready hand-back does, which does nothing when one is already pending')"
+record 1 "Step 9 says an owner's review after the approval asks again" "$(doc_has "$skill/SKILL.md" "A review of the owner's own on the head after the approval still asks")"
 record 1 "Step 0 says the Owner review login may carry GitHub's @" "$(doc_has "$skill/SKILL.md" 'written bare or with GitHub'"'"'s leading `@`')"
 # AGENTS.md's summary matches Step 9: a ready hand-back requests, a blocked one clears.
 record 1 "AGENTS.md: every ready START hand-back requests" "$(doc_has "$plugin/../../AGENTS.md" 'Every ready START hand-back')"
