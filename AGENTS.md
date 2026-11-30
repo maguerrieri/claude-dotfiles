@@ -237,12 +237,17 @@ launch needs, and how to tell it works* lists what shows it working, and its
 INSTALL.md's *Antigravity children* is the owner's install list. Two lessons
 from the run bear on every foreign child:
 
-- **Bare commands only.** The runner's allow rules (`command(git)`,
-  `command(gh)`) match a command's leading tokens, so `cd <worktree> && git …`,
-  `gh … ; echo $?` or any other compound command misses them. `agy` then sends
-  it to its own LLM reviewers, which can refuse anything that looks like a
-  review or merge gate. In print mode a refusal cancels the whole turn, and
-  `agy` still exits 0, so the runner records `result=ok`.
+- **Only a plain `git` or `gh` call skips `agy`'s reviewers.** The runner's
+  allow rules (`command(git)`, `command(gh)`) match a command's leading
+  tokens, so only a single command that starts with `git` or `gh` (or one an
+  `--allow` rule names) runs unreviewed. A compound command (`cd <worktree> &&
+  git …`, `gh … ; echo $?`) misses them, and so does every call of the
+  plugin's own scripts (`bash <root>/scripts/<name>.sh`), whatever its form.
+  `agy` sends those to its own LLM reviewers, which can refuse anything that
+  looks like a review or merge gate: in #397's run they refused `bash
+  …/owner-review.sh request …`. In print mode a refusal cancels the whole
+  turn, and `agy` still exits 0, so the runner records `result=ok` (#417,
+  #418).
 - **A spawner that is busy holds its wakes.** A Claude Code session with a
   background task running (a `run_in_background` Bash, a Monitor) reads
   `busy` to the notifier, which holds each turn-end wake until the task ends.
