@@ -1,0 +1,302 @@
+#!/usr/bin/env bash
+# Tests for hooks/antigravity-hook.sh, the role hooks on Antigravity (#395):
+# stubbed Antigravity payloads (camelCase, conversationId, toolCall.args,
+# invocationNum) piped in with an isolated roles directory, checking what it
+# prints. No output is Antigravity's "no opinion". Then the plugin's
+# Antigravity form: the root hooks.json and .antigravity-plugin/plugin.json,
+# checked against the Claude Code plugin they sit beside, so a change to the
+# Claude Code hooks that the Antigravity side doesn't follow fails here.
+# Needs jq, like the hooks. Run it under macOS's bash 3.2 too:
+#
+#   bash plugins/ticket-workflow/tests/test-antigravity-hooks.sh
+#   PATH=/bin:/usr/bin:<a dir holding only jq> /bin/bash plugins/ticket-workflow/tests/test-antigravity-hooks.sh
+set -u
+
+here=$(cd "$(dirname "$0")" && pwd)
+plugin=$(cd "$here/.." && pwd)
+hook="$plugin/hooks/antigravity-hook.sh"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+roles_dir="$tmp/roles"
+cid=6f1c2a9e-0b7d-4c55-9e1a-1d2f3a4b5c6d
+. "$here/lib.sh"
+
+# Runs the hook for <event> on <payload>, with <marker> as this conversation's
+# marker (none: no marker, and no roles directory). Prints its output and
+# keeps its exit status in $tmp/status.
+run_hook() { # run_hook <marker | none> <event> <payload>
+	rm -rf "$roles_dir"
+	if [ "$1" != none ]; then
+		mkdir -p "$roles_dir"
+		printf '%s\n' "$1" >"$roles_dir/$cid"
+	fi
+	printf '%s' "$3" | (cd "$plugin" && CLAUDE_SESSION_ROLES_DIR="$roles_dir" PLUGIN_ROOT="$plugin" bash ./hooks/antigravity-hook.sh "$2")
+	echo $? >"$tmp/status"
+}
+
+# An Antigravity PreToolUse payload for <tool> with <args> (a JSON object),
+# with every common field, lastUserInput <prompt> included.
+tool_payload() { # tool_payload <tool> <args json> [prompt] [conversation id]
+	jq -nc --arg cid "${4:-$cid}" --arg tool "$1" --argjson args "$2" --arg prompt "${3:-Fix the failing unit test}" '{
+		conversationId: $cid, workspacePaths: ["/w"], transcriptPath: "/nonexistent/transcript.jsonl",
+		artifactDirectoryPath: "/w/a", modelName: "auto", lastUserInput: $prompt,
+		hookEventName: "PreToolUse", cwd: "/w", stepIdx: 7,
+		toolCall: {id: "call_1", name: $tool, args: $args}}'
+}
+
+command_payload() { # command_payload <command line> [prompt]
+	tool_payload run_command "$(jq -nc --arg c "$1" '{CommandLine: $c, WaitMsBeforeAsync: 5000, toolSummary: "x"}')" "${2:-}"
+}
+
+# A PreInvocation payload; <num> "none" leaves invocationNum out, as protojson
+# does for a zero.
+invocation_payload() { # invocation_payload <num | none> [transcript path]
+	jq -nc --arg cid "$cid" --arg num "$1" --arg t "${2:-/nonexistent/transcript.jsonl}" '{
+		conversationId: $cid, workspacePaths: ["/w"], transcriptPath: $t,
+		artifactDirectoryPath: "/w/a", modelName: "auto", lastUserInput: "/start-ticket 5",
+		hookEventName: "PreInvocation", cwd: "/w", initialNumSteps: 5}
+		+ (if $num == "none" then {} else {invocationNum: ($num | tonumber)} end)'
+}
+
+# The decision a PreToolUse answer carries: allow for no output.
+decision() { # decision <output>
+	if [ -z "$1" ]; then echo allow; else printf '%s' "$1" | jq -r '.decision // "BAD"'; fi
+}
+
+# The injected text of a PreInvocation answer, or nothing.
+injected() { # injected <output>
+	[ -z "$1" ] || printf '%s' "$1" | jq -r '.injectSteps[0].systemMessage.systemMessage'
+}
+
+spawn='claude --bg --name "repo #52: fix x" "/start-ticket 52 Implement and test.  Role: implementer"'
+helper='claude --bg --name "helper: flaky build" "Investigate the flaky build for #147; report findings back only."'
+
+# --- Inert without a marker --------------------------------------------------
+# A reviewer run, or any agy session that never pinned a role: no output, exit
+# 0, and nothing on disk changes.
+
+record "" "unpinned PreToolUse: an issue spawn prints nothing" "$(run_hook none PreToolUse "$(command_payload "$spawn")")"
+record 0 "unpinned PreToolUse: exit 0" "$(cat "$tmp/status")"
+record "" "unpinned PreInvocation: nothing injected" "$(run_hook none PreInvocation "$(invocation_payload 0)")"
+record 0 "unpinned PreInvocation: exit 0" "$(cat "$tmp/status")"
+record "" "unpinned write_file prints nothing" "$(run_hook none PreToolUse "$(tool_payload write_file '{"Path":"/repo/x","Content":"x"}')")"
+
+# Another conversation's marker doesn't count.
+mkdir -p "$roles_dir"
+other=$(
+	rm -rf "$roles_dir"
+	mkdir -p "$roles_dir"
+	printf 'implementer\n' >"$roles_dir/other-conversation"
+	printf '%s' "$(command_payload "$spawn")" | (cd "$plugin" && CLAUDE_SESSION_ROLES_DIR="$roles_dir" PLUGIN_ROOT="$plugin" bash ./hooks/antigravity-hook.sh PreToolUse)
+)
+record "" "unpinned: another conversation's marker doesn't apply" "$other"
+
+# No side effect: the default roles directory (under HOME), with a stale marker
+# of another session's that the Claude Code SessionStart hook would reap, is
+# left exactly as it was, and no directory is created where there was none.
+home="$tmp/home"
+mkdir -p "$home/.claude/session-roles"
+printf 'planner\n' >"$home/.claude/session-roles/stale-session"
+touch -t 202001010000 "$home/.claude/session-roles/stale-session"
+before=$(ls -la "$home/.claude/session-roles")
+for event in PreInvocation PreToolUse; do
+	payload=$(invocation_payload 0)
+	[ "$event" = PreToolUse ] && payload=$(command_payload "$spawn")
+	printf '%s' "$payload" | (cd "$plugin" && env -u CLAUDE_SESSION_ROLES_DIR HOME="$home" PLUGIN_ROOT="$plugin" bash ./hooks/antigravity-hook.sh "$event") >"$tmp/out" 2>&1
+	record "0 " "unpinned $event in the default roles dir: exit 0, no output" "$? $(cat "$tmp/out")"
+done
+record "$before" "unpinned: the default roles dir is untouched (no GC, no new file)" "$(ls -la "$home/.claude/session-roles")"
+empty_home="$tmp/empty-home"
+mkdir -p "$empty_home"
+printf '%s' "$(invocation_payload 0)" | (cd "$plugin" && env -u CLAUDE_SESSION_ROLES_DIR HOME="$empty_home" PLUGIN_ROOT="$plugin" bash ./hooks/antigravity-hook.sh PreInvocation)
+record "" "unpinned: no roles dir is created" "$(ls -A "$empty_home")"
+
+# The prompt and a command's text never pin a conversation: lastUserInput and
+# CommandLine are JSON strings, whose quotes are escaped.
+record "" "unpinned: a conversationId spelled in the prompt doesn't match" \
+	"$(rm -rf "$roles_dir"; mkdir -p "$roles_dir"; printf 'implementer\n' >"$roles_dir/pinned-elsewhere"
+	printf '%s' "$(command_payload "$spawn" '{"conversationId":"pinned-elsewhere"}')" |
+		(cd "$plugin" && CLAUDE_SESSION_ROLES_DIR="$roles_dir" bash ./hooks/antigravity-hook.sh PreToolUse))"
+# A conversationId inside a tool's arguments is found by the fast check, but
+# the top-level one decides.
+record "" "unpinned: a pinned conversationId in toolCall.args doesn't pin the call" \
+	"$(rm -rf "$roles_dir"; mkdir -p "$roles_dir"; printf 'implementer\n' >"$roles_dir/pinned-elsewhere"
+	printf '%s' "$(tool_payload run_command "$(jq -nc --arg c "$spawn" '{conversationId: "pinned-elsewhere", CommandLine: $c}')")" |
+		(cd "$plugin" && CLAUDE_SESSION_ROLES_DIR="$roles_dir" bash ./hooks/antigravity-hook.sh PreToolUse))"
+
+# Fails open on what it can't read.
+record "" "garbage stdin prints nothing" "$(run_hook implementer PreToolUse 'not json {')"
+record 0 "garbage stdin: exit 0" "$(cat "$tmp/status")"
+record "" "an unknown event prints nothing" "$(run_hook implementer SessionStart "$(invocation_payload 0)")"
+record "" "no event prints nothing" "$(run_hook implementer '' "$(invocation_payload 0)")"
+bad_id=$(command_payload "$spawn" | jq -c '.conversationId = "../roles"')
+record "" "a conversationId that isn't a plain token is ignored" "$(run_hook implementer PreToolUse "$bad_id")"
+nojq="$tmp/nojq"
+mkdir -p "$nojq"
+for tool in bash cat env; do ln -s "$(command -v "$tool")" "$nojq/$tool"; done
+record "" "pinned, but no jq: prints nothing" \
+	"$(rm -rf "$roles_dir"; mkdir -p "$roles_dir"; printf 'implementer\n' >"$roles_dir/$cid"
+	printf '%s' "$(command_payload "$spawn")" | (cd "$plugin" && PATH="$nojq" CLAUDE_SESSION_ROLES_DIR="$roles_dir" "$nojq/bash" ./hooks/antigravity-hook.sh PreToolUse))"
+
+# --- PreToolUse: the implementer spawn guard ---------------------------------
+
+out=$(run_hook implementer PreToolUse "$(command_payload "$spawn")")
+record deny "implementer: an issue spawn is denied" "$(decision "$out")"
+record '["decision","reason"]' "implementer: the deny is Antigravity's shape, nothing else" "$(printf '%s' "$out" | jq -c 'keys')"
+record 1 "implementer: the reason is role-guard.sh's" "$(printf '%s' "$out" | jq -r .reason | grep -c 'pinned to the implementer charter')"
+record 1 "implementer: the reason names the foreign-implementer skill" "$(printf '%s' "$out" | jq -r .reason | grep -c 'skills/foreign-implementer/SKILL.md')"
+record deny "implementer: a namespaced /ticket-workflow:spawn-epic" \
+	"$(decision "$(run_hook implementer PreToolUse "$(command_payload 'claude -p "/ticket-workflow:spawn-epic 40"')")")"
+record deny "implementer: claude by path, after cd" \
+	"$(decision "$(run_hook implementer PreToolUse "$(command_payload 'cd /repo && ~/.local/bin/claude --bg "/start-ticket 7"')")")"
+record allow "implementer: a helper launch passes" "$(decision "$(run_hook implementer PreToolUse "$(command_payload "$helper")")")"
+record allow "implementer: an ordinary command passes" "$(decision "$(run_hook implementer PreToolUse "$(command_payload 'git status')")")"
+record allow "implementer: the prompt is never the command" \
+	"$(decision "$(run_hook implementer PreToolUse "$(command_payload 'ls' "$spawn")")")"
+record allow "implementer: a commit message quoting a spawn passes" \
+	"$(decision "$(run_hook implementer PreToolUse "$(command_payload "git commit -m 'never run claude --bg \"/start-ticket 7\" here'")")")"
+record allow "implementer: file edits pass" \
+	"$(decision "$(run_hook implementer PreToolUse "$(tool_payload edit_file '{"Path":"/repo/x","Target":"a","Replacement":"b"}')")")"
+record allow "implementer: a tool the guards don't watch" \
+	"$(decision "$(run_hook implementer PreToolUse "$(tool_payload view_file '{"AbsolutePath":"/repo/x"}')")")"
+record allow "implementer with its issue and notify lines: still read by its first line" \
+	"$(decision "$(run_hook $'implementer\nissue: 395\nnotify: x' PreToolUse "$(command_payload "$helper")")")"
+record deny "implementer with its issue line: a spawn is still denied" \
+	"$(decision "$(run_hook $'implementer\nissue: 395' PreToolUse "$(command_payload "$spawn")")")"
+
+# --- PreToolUse: the planner's edit gate -------------------------------------
+# No foreign planner exists yet, but the same script answers: an edit asks.
+
+record ask "planner: write_file asks" "$(decision "$(run_hook planner PreToolUse "$(tool_payload write_file '{"Path":"/repo/x","Content":"x"}')")")"
+record ask "planner: edit_file asks" "$(decision "$(run_hook planner PreToolUse "$(tool_payload edit_file '{"Path":"/repo/x","Target":"a","Replacement":"b"}')")")"
+record ask "planner: write_to_file (TargetFile) asks" "$(decision "$(run_hook planner PreToolUse "$(tool_payload write_to_file '{"TargetFile":"/repo/x"}')")")"
+record ask "planner: replace_file_content asks" "$(decision "$(run_hook planner PreToolUse "$(tool_payload replace_file_content '{"TargetFile":"/repo/x"}')")")"
+record ask "planner: multi_replace_file_content asks" "$(decision "$(run_hook planner PreToolUse "$(tool_payload multi_replace_file_content '{"TargetFile":"/repo/x"}')")")"
+record ask "planner: notebook_edit asks" "$(decision "$(run_hook planner PreToolUse "$(tool_payload notebook_edit '{"Path":"/repo/x.ipynb"}')")")"
+record allow "planner: a scratch edit passes" "$(decision "$(run_hook planner PreToolUse "$(tool_payload write_file '{"Path":"/tmp/issue-body.md","Content":"x"}')")")"
+out=$(run_hook planner PreToolUse "$(tool_payload write_file '{"Path":"/repo/x","Content":"x"}')")
+record 1 "planner: the model's context joins the reason" "$(printf '%s' "$out" | jq -r .reason | grep -c '^Pinned planner: this call asked the owner first')"
+record allow "planner: run_command passes" "$(decision "$(run_hook planner PreToolUse "$(command_payload "$spawn")")")"
+
+# --- PreInvocation: the charter and the reminder -----------------------------
+
+out=$(run_hook implementer PreInvocation "$(invocation_payload 0)")
+text=$(injected "$out")
+record '["injectSteps"]' "implementer, first call: the answer is Antigravity's injectSteps" "$(printf '%s' "$out" | jq -c 'keys')"
+record 1 "implementer, first call: the charter's opening" "$(printf '%s\n' "$text" | grep -c '^This session is pinned to the \*\*implementer\*\* role charter')"
+record 1 "implementer, first call: the charter itself" "$(printf '%s\n' "$text" | grep -c '^# Role: Implementer')"
+record 1 "implementer, first call: the skill files' directory is the plugin's" "$(printf '%s\n' "$text" | grep -cF "under \`$plugin/skills/ticket-workflow/\`")"
+record 1 "implementer, first call: the harness note" "$(printf '%s\n' "$text" | grep -c '^On Antigravity: ')"
+record 0 "implementer, first call: no planner reminder" "$(printf '%s\n' "$text" | grep -c '^Pinned role:')"
+record 0 "implementer, first call: no Notify: line without a notify record" "$(printf '%s\n' "$text" | grep -c 'Notify:` target')"
+record "" "implementer, a later call: nothing" "$(run_hook implementer PreInvocation "$(invocation_payload 1)")"
+record "" "implementer, a later call (as a string): nothing" "$(run_hook implementer PreInvocation "$(invocation_payload 3 | jq -c '.invocationNum = "3"')")"
+record 1 "implementer, invocationNum left out: a first call" "$(injected "$(run_hook implementer PreInvocation "$(invocation_payload none)")" | grep -c '^# Role: Implementer')"
+record 1 "a marker with a notify line: re-injected too" \
+	"$(injected "$(run_hook $'implementer\nissue: 395\nnotify: repo #374: epic' PreInvocation "$(invocation_payload 0)")" | grep -c 'Your `Notify:` target is `repo #374: epic`')"
+record "" "a role that isn't one: nothing" "$(run_hook wizard PreInvocation "$(invocation_payload 0)")"
+
+# The charter isn't injected again while the transcript still holds it.
+transcript="$tmp/transcript.jsonl"
+printf '%s\n' '{"type":"USER_INPUT","content":"hi"}' >"$transcript"
+record 1 "implementer: a transcript without the charter gets it" \
+	"$(injected "$(run_hook implementer PreInvocation "$(invocation_payload 0 "$transcript")")" | grep -c '^# Role: Implementer')"
+jq -nc --arg c "$text" '{type: "SYSTEM_MESSAGE", source: "SYSTEM_SDK", content: ("The following system message was injected by a PreInvocation hook: " + $c)}' >>"$transcript"
+record "" "implementer: a transcript holding the charter gets nothing" "$(run_hook implementer PreInvocation "$(invocation_payload 0 "$transcript")")"
+record 0 "implementer: exit 0 then" "$(cat "$tmp/status")"
+# An old copy counts until 256 KiB of conversation has followed it.
+filler=$(head -c 200000 /dev/zero | tr '\0' x)
+printf '{"type":"PLANNER_RESPONSE","content":"%s"}\n' "$filler" >>"$transcript"
+record "" "implementer: under 256 KiB after the charter, nothing" "$(run_hook implementer PreInvocation "$(invocation_payload 0 "$transcript")")"
+printf '{"type":"PLANNER_RESPONSE","content":"%s"}\n' "$filler" >>"$transcript"
+record 1 "implementer: past 256 KiB after the charter, injected again" \
+	"$(injected "$(run_hook implementer PreInvocation "$(invocation_payload 0 "$transcript")")" | grep -c '^# Role: Implementer')"
+jq -nc --arg c "$text" '{type: "SYSTEM_MESSAGE", content: $c}' >>"$transcript"
+record "" "implementer: a newer copy at the end counts again" "$(run_hook implementer PreInvocation "$(invocation_payload 0 "$transcript")")"
+
+# A planner or coordinator also gets its one-line reminder, every turn.
+out=$(injected "$(run_hook planner PreInvocation "$(invocation_payload 0)")")
+record 1 "planner, first call: the charter" "$(printf '%s\n' "$out" | grep -c '^# Role: Planner')"
+record 1 "planner, first call: the reminder" "$(printf '%s\n' "$out" | grep -c '^Pinned role: planner\.')"
+printf '%s\n' '{"type":"SYSTEM_MESSAGE","content":"This session is pinned to the **epic-coordinator** role charter (set earlier"}' >"$transcript"
+out=$(injected "$(run_hook epic-coordinator PreInvocation "$(invocation_payload 0 "$transcript")")")
+record 1 "coordinator, charter in the transcript: the reminder alone" "$(printf '%s\n' "$out" | grep -c '^Pinned role: epic-coordinator\.')"
+record 0 "coordinator, charter in the transcript: no charter" "$(printf '%s\n' "$out" | grep -c '^# Role:')"
+
+# --- role-marker.sh writes the marker these read -----------------------------
+
+rm -rf "$roles_dir"
+env -i PATH="$PATH" HOME="$tmp/home" CLAUDE_SESSION_ROLES_DIR="$roles_dir" ANTIGRAVITY_CONVERSATION_ID="$cid" \
+	CLAUDE_CODE_SESSION_ID=the-spawner "$BASH" "$plugin/scripts/role-marker.sh" pin implementer --issue 395
+record "implementer|issue: 395|" "role-marker.sh keys on ANTIGRAVITY_CONVERSATION_ID, not an inherited Claude Code id" \
+	"$(tr '\n' '|' <"$roles_dir/$cid" 2>/dev/null)"
+record no "role-marker.sh leaves the spawner's marker alone" "$([ -e "$roles_dir/the-spawner" ] && echo yes || echo no)"
+out=$(printf '%s' "$(command_payload "$spawn")" | (cd "$plugin" && CLAUDE_SESSION_ROLES_DIR="$roles_dir" PLUGIN_ROOT="$plugin" bash ./hooks/antigravity-hook.sh PreToolUse))
+record deny "round trip: a self-pin, then the guard" "$(decision "$out")"
+
+# --- The Antigravity form ------------------------------------------------------
+# Antigravity loads this directory as a native plugin: .antigravity-plugin/
+# plugin.json marks it, and only the root hooks.json is read (hooks/hooks.json
+# is Claude Code's). These keep that side in step with the Claude Code plugin.
+
+claude_manifest="$plugin/.claude-plugin/plugin.json"
+agy_manifest="$plugin/.antigravity-plugin/plugin.json"
+for field in name description author; do
+	record "$(jq -c ".$field" "$claude_manifest")" "form: the Antigravity manifest's $field matches Claude Code's" \
+		"$(jq -c ".$field" "$agy_manifest" 2>/dev/null)"
+done
+record no "form: no MCP config" "$([ -e "$plugin/mcp_config.json" ] && echo yes || echo no)"
+
+agy_hooks="$plugin/hooks.json"
+record ok "form: the root hooks.json is JSON" "$(jq -e . "$agy_hooks" >/dev/null 2>&1 && echo ok)"
+record '["ticket-workflow"]' "form: one named hook, the plugin's" "$(jq -c 'keys' "$agy_hooks")"
+record '["PreInvocation","PreToolUse"]' "form: the events it registers" "$(jq -c '.["ticket-workflow"] | keys' "$agy_hooks")"
+# Every command runs the adapter, by a path relative to the plugin folder, for
+# the event it is registered under.
+record "" "form: every command is 'bash ./hooks/antigravity-hook.sh <its event>'" "$(jq -r '
+	.["ticket-workflow"] | to_entries[] | .key as $e
+	| (.value[] | (.hooks // [.])[] | .command)
+	| select(. != "bash ./hooks/antigravity-hook.sh " + $e)' "$agy_hooks")"
+record yes "form: the adapter exists where the commands look" "$([ -f "$plugin/hooks/antigravity-hook.sh" ] && echo yes || echo no)"
+
+# Each Claude Code hook event has its Antigravity counterpart, and each script
+# Claude Code runs is one the adapter runs. A new event or script fails here
+# until it's mapped.
+for event in $(jq -r '.hooks | keys[]' "$plugin/hooks/hooks.json"); do
+	case "$event" in
+	SessionStart | UserPromptSubmit) want=PreInvocation ;;
+	PreToolUse) want=PreToolUse ;;
+	*) want="unmapped: map Claude Code's $event in hooks/antigravity-hook.sh and the root hooks.json" ;;
+	esac
+	record "$want" "form: Claude Code's $event has an Antigravity counterpart" \
+		"$(jq -r --arg w "$want" '.["ticket-workflow"] | keys[] | select(. == $w)' "$agy_hooks")"
+done
+for script in $(jq -r '.hooks[][].hooks[].command' "$plugin/hooks/hooks.json" | sed -n 's|.*/hooks/\([A-Za-z0-9_.-]*\.sh\).*|\1|p'); do
+	record 1 "form: the adapter runs $script" "$(grep -c "\"\$hook_dir/$script\"" "$hook")"
+done
+
+# Each tool Claude Code's PreToolUse matcher names has its Antigravity tools,
+# translated by the adapter and in the root matcher, or is listed here as
+# having none. A tool added to Claude Code's matcher fails here until it's
+# mapped or listed.
+agy_matcher=$(jq -r '.["ticket-workflow"].PreToolUse[0].matcher' "$agy_hooks")
+claude_matcher=$(jq -r '.hooks.PreToolUse[0].matcher' "$plugin/hooks/hooks.json")
+claude_tools=${claude_matcher#^(}
+claude_tools=${claude_tools%)\$}
+for tool in $(printf '%s' "$claude_tools" | tr '|' ' '); do
+	case "$tool" in
+	Bash) agy=run_command ;;
+	Write) agy="write_file write_to_file" ;;
+	Edit | MultiEdit) agy="edit_file replace_file_content multi_replace_file_content" ;;
+	NotebookEdit) agy=notebook_edit ;;
+	# Claude Code's own tool and its cloud launcher: Antigravity has neither.
+	EnterWorktree | create_session | 'mcp__.*__create_session') agy= ;;
+	*) agy="unmapped:$tool" ;;
+	esac
+	for name in $agy; do
+		record "$name in the matcher and the adapter" "form: Claude Code's $tool is Antigravity's $name" \
+			"$(printf '%s' "|$agy_matcher|" | grep -q "|$name|" && grep -q "\"$name\"" "$hook" && echo "$name in the matcher and the adapter")"
+	done
+done
+
+finish
