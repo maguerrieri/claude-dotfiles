@@ -1489,6 +1489,26 @@ record yes 'logged as late, naming the earlier message' "$(logged 'how=relay-lat
 deliver_case idle-done $((T - 3600)) '' retry
 record '1|0|0' 'a relay whose second send succeeds after a failed first is the wake' "$(relays)|$(wakes)|$(held)"
 
+# A relay carried only the events it rendered: one landing late leaves an
+# event of a kind the wake doesn't render (#374's, say) held.
+reset
+agents "$(agent busy)"
+settings '{"relay_wait": 0}'
+timeline 7 "$(comment 7 101 mari User "$T1")"
+nt $((T - 30)) check
+jq --arg s "$SID" '.pending[$s].events += [{kind: "future", key: "future:1", at: "2026-11-01T00:00:00Z"}]' \
+	"$PR_NOTIFIER_HOME/state.json" >"$tmp/st" && mv "$tmp/st" "$PR_NOTIFIER_HOME/state.json"
+agents "$(agent idle-done)"
+job "$SID" $((T - 3600)) ''
+echo held >"$STUB/relay.mode"
+nt "$T" check
+record '["o/r#7|comment:101"]' 'a relay records only the events it rendered as carried' \
+	"$(jq -c --arg s "$SID" '.pending[$s].relay_msgs[0].events' "$PR_NOTIFIER_HOME/state.json")"
+take m-1
+nt $((T + 60)) check
+record future 'when it lands late, the event it did not render stays held' \
+	"$(jq -r --arg s "$SID" '[.pending[$s].events[].kind] | join(",")' "$PR_NOTIFIER_HOME/state.json")"
+
 # A late landing that leaves events held starts their hold clock over.
 deliver_case idle-done $((T - 3600)) '' held
 timeline 7 "$(comment 7 101 mari User "$T1")" "$(comment 7 102 mari User "$(iso $((T + 30)))")"
@@ -3684,24 +3704,34 @@ PR_NOTIFIER_HARNESS_DIR=$tmp/harness nt $((T + 1800)) check 2>/dev/null
 record yes "a deleted Claude session is dropped though another harness's session shares the default root" \
 	"$(logged 'drop session=aaaaaaaa reason=session-gone')"
 
-# 7: after an outage-like read, a wait starts its clocks afresh, as an
-# in-turn wait run again does, and passes --no-age from then on.
+# 7: a wait the notifier holds ends as the same wait run in-turn would. A
+# short run of outage-like reads restarts nothing, as the in-turn script's
+# retries inside a run don't; a ladder try, the in-turn re-run after an exit
+# 7, starts the clocks afresh and passes --no-age from then on.
 wreset
+settings '{"outage_window": 60}'
+echo '60 120' >"$STUB/ladder"
 nt "$T" wait o/r#7 --for review --head "$HA" --session "$SID" >/dev/null
 id=$(wait_id)
 mkdir -p "$PR_NOTIFIER_HOME/waits"
 printf '{"start":%s,"seen_at":%s,"idle_since":%s}' "$T" "$T" "$T" >"$PR_NOTIFIER_HOME/waits/$id.json"
-answer '7 review #7 aaaaaaaaaaaa: unavailable GitHub looks unavailable (HTTP 502)'
-nt "$T" check
-record "[$T,$T,$T]|no" 'a first outage-like read restarts nothing' \
-	"$(jq -c '[.start, .seen_at, .idle_since]' "$PR_NOTIFIER_HOME/waits/$id.json")|$(grep -q -- '--no-age' "$STUB/prwait.log" && echo yes || echo no)"
+echo '7 review #7 aaaaaaaaaaaa: unavailable GitHub looks unavailable (HTTP 502)' >"$STUB/prwait.1"
 answer '8 review #7 aaaaaaaaaaaa: quiet Copilot is neither requested nor running'
+nt "$T" check
 nt $((T + 30)) check
-record "[$((T + 30)),null,null]|yes" 'the read after it starts the clocks afresh, and passes --no-age' \
-	"$(jq -c '[.start, .seen_at, .idle_since]' "$PR_NOTIFIER_HOME/waits/$id.json")|$(sed -n 2p "$STUB/prwait.log" | grep -q -- '--no-age' && echo yes || echo no)"
+record "[$T,$T,$T]|no" 'a short run of outage-like reads restarts nothing, and the next read passes no --no-age' \
+	"$(jq -c '[.start, .seen_at, .idle_since]' "$PR_NOTIFIER_HOME/waits/$id.json")|$(grep -q -- '--no-age' "$STUB/prwait.log" && echo yes || echo no)"
+answer '7 review #7 aaaaaaaaaaaa: unavailable GitHub looks unavailable (HTTP 502)'
 nt $((T + 60)) check
-record "[$((T + 30)),null,null]|yes" 'a read after a pending one restarts nothing, and still passes --no-age' \
-	"$(jq -c '[.start, .seen_at, .idle_since]' "$PR_NOTIFIER_HOME/waits/$id.json")|$(sed -n 3p "$STUB/prwait.log" | grep -q -- '--no-age' && echo yes || echo no)"
+nt $((T + 120)) check
+answer '8 review #7 aaaaaaaaaaaa: quiet Copilot is neither requested nor running'
+nt $((T + 180)) check
+record "[$((T + 180)),null,null]|yes" 'a ladder try starts the clocks afresh, and passes --no-age' \
+	"$(jq -c '[.start, .seen_at, .idle_since]' "$PR_NOTIFIER_HOME/waits/$id.json")|$(tail -n 1 "$STUB/prwait.log" | grep -q -- '--no-age' && echo yes || echo no)"
+nt $((T + 210)) check
+record "[$((T + 180)),null,null]|yes" 'a read after the outage restarts nothing, and still passes --no-age' \
+	"$(jq -c '[.start, .seen_at, .idle_since]' "$PR_NOTIFIER_HOME/waits/$id.json")|$(tail -n 1 "$STUB/prwait.log" | grep -q -- '--no-age' && echo yes || echo no)"
+rm -f "$PR_NOTIFIER_HOME/config.json"
 
 # 8: a PR's final wake drops the session's open waits on it.
 reset
@@ -3762,6 +3792,19 @@ echo '{"resources":{"core":{"remaining":500,"reset":1793491200}}}' >"$STUB/rest.
 nt $((T + 60)) check
 record "outcome=timeout last=unavailable cause=budget" 'past its deadline mid-outage, budget low: a timeout caused by the budget, naming the outage' \
 	"$(prompt | grep -o 'outcome=[a-z]* last=[a-z]* cause=[a-z]*')"
+rm -f "$STUB/rest.json"
+
+# A budget timeout names the later deadline: one a ladder try renewed, which
+# a check killed between its saves left only in the state.
+wreset
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" --timeout 1m >/dev/null
+id=$(wait_id)
+jq --arg i "$id" --argjson d $((T + 600)) '.waits[$i] = {deadline: $d, last: "pending"}' "$PR_NOTIFIER_HOME/state.json" >"$tmp/st" &&
+	mv "$tmp/st" "$PR_NOTIFIER_HOME/state.json"
+echo '{"resources":{"core":{"remaining":500,"reset":1793491200}}}' >"$STUB/rest.json"
+nt $((T + 600)) check
+record "outcome=timeout|deadline=$(iso $((T + 600)))" 'a budget timeout names the renewed deadline the state kept' \
+	"$(prompt | grep -o 'outcome=[a-z]*')|$(prompt | grep -o 'deadline=[^ ]*' | tail -n 1)"
 rm -f "$STUB/rest.json"
 
 wreset
@@ -3830,28 +3873,75 @@ rm -f "$PR_NOTIFIER_HOME/config.json"
 
 # --- the last round (#358): the restart rule's sequences, and the review's fixes ----
 
-# Outage then good read, through the real pr-wait.sh: the clocks start
-# afresh and the PR's age can't stand in for --settle, so a CI whose checks
-# GitHub hasn't registered yet after a long outage reads registering, not
-# none; none comes only after a full fresh --settle, as for a wait that
-# never saw the outage.
+# Through the real pr-wait.sh (its ladder is 15m, 1h, 4h): an outage long
+# enough for the ladder, then a good read on the first try. The try starts
+# the clocks afresh and the PR's age can't stand in for --settle, so a CI
+# whose checks GitHub hasn't registered yet reads registering, not none,
+# though the PR is now 21m old; none comes only after a full fresh --settle.
 unset PR_NOTIFIER_PR_WAIT
+ci_fixture() {
+	jq -n --arg u "$(iso $((T - 100)))" '{number: 7, html_url: "https://github.com/o/r/pull/7", state: "open", merged_at: null,
+		updated_at: $u, head: {sha: "'"$HA"'"}, base: {ref: "main"}, requested_reviewers: []}' >"$STUB/pr-7.json"
+	echo '{"total_count":0,"check_runs":[]}' >"$STUB/commits-check-runs.json"
+	echo '{"total_count":0,"check_suites":[]}' >"$STUB/commits-check-suites.json"
+	echo '{"state":"pending","statuses":[]}' >"$STUB/commits-status.json"
+}
 wreset
-jq -n --arg u "$(iso $((T - 100)))" '{number: 7, html_url: "https://github.com/o/r/pull/7", state: "open", merged_at: null,
-	updated_at: $u, head: {sha: "'"$HA"'"}, base: {ref: "main"}}' >"$STUB/pr-7.json"
-echo '{"total_count":0,"check_runs":[]}' >"$STUB/commits-check-runs.json"
-echo '{"total_count":0,"check_suites":[]}' >"$STUB/commits-check-suites.json"
-echo '{"state":"pending","statuses":[]}' >"$STUB/commits-status.json"
+ci_fixture
 nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" --timeout 1h >/dev/null
 nt "$T" check
 touch "$STUB/pulls.fail"
 nt $((T + 30)) check
+nt $((T + 270)) check
+record '0' 'an outage of outage_window: the ladder takes over' "$(wstate "$(wait_id)" .outage.tries)"
 rm -f "$STUB/pulls.fail"
-nt $((T + 1300)) check
-record 'o/r#7@ci@aaaaaaaa|"registering"' 'outage then a good read: registering, not none, though the PR is now 23m old' \
+nt $((T + 1170)) check
+record 'o/r#7@ci@aaaaaaaa|"registering"' "the ladder's first try reads registering, not none, though the PR is now 21m old" \
 	"$(waits)|$(wstate "$(wait_id)" .last)"
-nt $((T + 1600)) check
+nt $((T + 1470)) check
 record 'outcome=none' 'none only after a full fresh --settle' "$(prompt | grep -o 'outcome=[a-z]*')"
+
+# Parity, pinned on purpose: an outage shorter than outage_window restarts
+# nothing, so a --settle window that ran out during it ends none on the
+# first good read, as the in-turn wait's retries inside a run would.
+wreset
+ci_fixture
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" --timeout 1h >/dev/null
+nt "$T" check
+touch "$STUB/pulls.fail"
+nt $((T + 150)) check
+nt $((T + 300)) check
+rm -f "$STUB/pulls.fail"
+nt $((T + 330)) check
+record 'outcome=none' 'a short outage restarts nothing: the first good read past --settle ends none, as in-turn' \
+	"$(prompt | grep -o 'outcome=[a-z]*')"
+
+# Sporadic single 502s (every fourth read) never restart the clocks: a
+# review wait for a bot never requested ends idle at about --idle, and a
+# checkless CI wait ends none at about --settle, neither at its deadline.
+blips() { # blips <kind>: reads every 30s with every fourth PR read a 502; prints when the wait ended
+	local k=0 t
+	for t in $(seq 0 30 1830); do
+		k=$((k + 1))
+		if [ $((k % 4)) -eq 0 ]; then touch "$STUB/pulls.fail"; else rm -f "$STUB/pulls.fail"; fi
+		nt $((T + t)) check
+		[ -n "$(waits)" ] || { echo "$t"; break; }
+	done
+	rm -f "$STUB/pulls.fail"
+}
+wreset
+ci_fixture
+echo '[]' >"$STUB/pr-reviews.json"
+nt "$T" wait o/r#7 --for review --head "$HA" --session "$SID" --timeout 30m >/dev/null
+ended=$(blips review)
+record 'outcome=idle|yes' 'sporadic 502s: a review wait still ends idle, within a minute of --idle' \
+	"$(prompt | grep -o 'outcome=[a-z]*')|$([ -n "$ended" ] && [ "$ended" -le 360 ] && echo yes || echo no)"
+wreset
+ci_fixture
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" --timeout 30m >/dev/null
+ended=$(blips ci)
+record 'outcome=none|yes' 'sporadic 502s: a checkless CI wait still ends none, within a minute of --settle' \
+	"$(prompt | grep -o 'outcome=[a-z]*')|$([ -n "$ended" ] && [ "$ended" -le 360 ] && echo yes || echo no)"
 export PR_NOTIFIER_PR_WAIT=$tmp/bin/pr-wait
 
 # Outage then a failed read past the deadline: a deadline timeout, the
@@ -3865,20 +3955,20 @@ nt $((T + 60)) check
 record 'outcome=timeout last=error cause=deadline' 'outage then a failed read past the deadline: a deadline timeout' \
 	"$(prompt | grep -o 'outcome=[a-z]* last=[a-z]* cause=[a-z]*')"
 
-# A failed read then an outage then a good read: one restart, after the outage.
+# A failed read, then an outage-like one, then a good read: a short run,
+# so nothing restarts, and the wait goes on, then ends on its deadline.
 wreset
 nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" --timeout 2m >/dev/null
-id=$(wait_id)
 echo '2 ci #7 aaaaaaaaaaaa: error a read failed: HTTP 404' >"$STUB/prwait.1"
 echo '7 ci #7 aaaaaaaaaaaa: unavailable GitHub looks unavailable (HTTP 502)' >"$STUB/prwait.2"
 answer '8 ci #7 aaaaaaaaaaaa: pending 1 of 1 running: test'
 nt "$T" check
 nt $((T + 30)) check
-record "null|no" 'a failed read then an outage-like one: no restart yet' \
-	"$(jq -c '.start // null' "$PR_NOTIFIER_HOME/waits/$id.json" 2>/dev/null || echo null)|$(grep -q -- '--no-age' "$STUB/prwait.log" && echo yes || echo no)"
 nt $((T + 60)) check
-record "$((T + 60))|o/r#7@ci@aaaaaaaa" 'the good read after it restarts the clocks, and the wait goes on' \
-	"$(jq -r '.start' "$PR_NOTIFIER_HOME/waits/$id.json")|$(waits)"
+record "no|o/r#7@ci@aaaaaaaa" 'a failed read, an outage-like one, then a good one: no restart, and the wait goes on' \
+	"$(grep -q -- '--no-age' "$STUB/prwait.log" && echo yes || echo no)|$(waits)"
+nt $((T + 120)) check
+record 'outcome=timeout last=pending cause=deadline' 'then ends on its deadline' "$(prompt | grep -o 'outcome=[a-z]* last=[a-z]* cause=[a-z]*')"
 
 # Flapping (outage-like and pending reads in turn): no ladder, so the
 # deadline holds and ends it, as it would a wait that never saw them.
@@ -3955,6 +4045,32 @@ answer '8 review #7 aaaaaaaaaaaa: pending requested or running'
 nt "$T" check
 record "1||" "a wait's own merged wake drops the PR's subscription and its other wait" "$(wakes)|$(subs)|$(waits)"
 
+# A wait's own closed outcome does too when its read is no older than the
+# sweep's last one, which still says open; a reopen the sweep read since
+# keeps them.
+reset
+nt $((T - 30)) check
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" >/dev/null
+nt "$T" wait o/r#7 --for review --head "$HA" --session "$SID" >/dev/null
+echo '6 ci #7 aaaaaaaaaaaa: closed' >"$STUB/prwait.1"
+answer '8 review #7 aaaaaaaaaaaa: pending requested or running'
+nt "$T" check
+record "1||" "a wait's own closed wake, read after the sweep last read the PR open, drops the PR's subscription and its other wait" \
+	"$(wakes)|$(subs)|$(waits)"
+reset
+agents "$(agent busy)"
+nt $((T - 30)) check
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" >/dev/null
+nt "$T" wait o/r#7 --for review --head "$HA" --session "$SID" >/dev/null
+echo '6 ci #7 aaaaaaaaaaaa: closed' >"$STUB/prwait.1"
+answer '8 review #7 aaaaaaaaaaaa: pending requested or running'
+nt "$T" check
+jq --argjson t $((T + 60)) '.prs["o/r#7"].last_swept = $t' "$PR_NOTIFIER_HOME/state.json" >"$tmp/st" && mv "$tmp/st" "$PR_NOTIFIER_HOME/state.json"
+agents "$(agent stopped)"
+nt $((T + 60)) check
+record "1|o/r#7@aaaaaaaa|o/r#7@review@aaaaaaaa" "a reopen the sweep read after the wait's close keeps the subscription and the other wait" \
+	"$(wakes)|$(subs)|$(waits)"
+
 # (4) An idle check drops ended markers.
 wreset
 nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" >/dev/null
@@ -3999,6 +4115,10 @@ jq --arg s "$SID" '.pending[$s] = {first_at: 1, events: [{kind: "future", key: "
 nt "$T" check
 record "1|future" 'a wake delivered: the wait it rendered goes, an event it did not render stays held' \
 	"$(wakes)|$(jq -r --arg s "$SID" '[.pending[$s].events[].kind] | join(",")' "$PR_NOTIFIER_HOME/state.json")"
+nt $((T + 15)) check
+nt $((T + 30)) check
+record "1|future|yes" 'a hold of only events no wake renders is not delivered: it stays held, and says why' \
+	"$(wakes)|$(jq -r --arg s "$SID" '[.pending[$s].events[].kind] | join(",")' "$PR_NOTIFIER_HOME/state.json")|$(logged 'hold session=aaaaaaaa reason=nothing-renders')"
 
 # status: open waits, overdue ones, and when a check last ran.
 wreset

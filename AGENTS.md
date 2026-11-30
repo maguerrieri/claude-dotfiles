@@ -255,6 +255,13 @@ object. Build JSON for such a call with `jq -n --arg`, or write it in single
 quotes, which 3.2 leaves alone. Found while writing #353's tests, which
 passed under bash 5 and failed under 3.2.
 
+3.2 also ends a `$(…)` at the closing paren of a `case` pattern inside it:
+`y=$(case $x in *b*) echo yes ;; esac)` is a syntax error, and the same
+inside double quotes yields the rest of the text as a string. Write the
+pattern with its optional opening paren, `(*b*)`, which 3.2 parses, or match
+outside the substitution and keep only the result in it. Found while writing
+#358's tests; `test-gh-verified.sh` still fails under 3.2 for this reason.
+
 ## Prompts built from outside text: an at sign attaches a file
 
 Claude Code attaches the file that an at sign followed by a path names to the

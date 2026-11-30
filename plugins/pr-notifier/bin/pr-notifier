@@ -1530,6 +1530,13 @@ resume_path() { # resume_path <session id>: its recorded PATH, then any of wake_
 		| reduce .[] as $e ([]; if any(.[]; . == $e) then . else . + [$e] end) | join(":")'
 }
 
+# The held events a wake renders (lib/wake.jq): a PR's, with a ref it reads,
+# and a usage-reset. An event of a kind it doesn't render yet (one with no PR,
+# #374) is never counted as carried, so it stays held rather than going as if
+# delivered: finish_wake's default ids and a relay's record (relay_msgs) both
+# use this one definition.
+rendered_def='def rendered: .kind == "usage-reset" or ((.pr | type) == "string" and (.pr | test("\\A[^#]+#[0-9]+\\z")));'
+
 finish_wake() { # finish_wake <session id> <how> [log detail] [event ids, a JSON list] [reached]: the wake landed, so the events it carried go
 	# The ids ("<pr>|<key>") default to every held event. A relay that lands
 	# a check late carried only the events held when it was sent, so any
@@ -1538,11 +1545,8 @@ finish_wake() { # finish_wake <session id> <how> [log detail] [event ids, a JSON
 	# confirmed, the default; a late relay's time in the transcript.
 	local sid=$1 ids=${4:-} reached=${5:-$now} ref
 	case $reached in '' | *[!0-9]*) reached=$now ;; esac
-	# By default the events lib/wake.jq rendered, a PR's (with a ref it
-	# reads) and a usage-reset: an event of a kind it doesn't render yet (one
-	# with no PR, #374) stays held rather than going as if delivered.
-	[ -n "$ids" ] || ids=$(jq -c --arg s "$sid" '[.pending[$s].events[]
-		| select(.kind == "usage-reset" or ((.pr | type) == "string" and (.pr | test("\\A[^#]+#[0-9]+\\z"))))
+	# By default the events lib/wake.jq rendered (rendered_def).
+	[ -n "$ids" ] || ids=$(jq -c --arg s "$sid" "$rendered_def"'[.pending[$s].events[] | select(rendered)
 		| "\(.pr)|\(.key)"]' "$work_state")
 	jq -c --arg s "$sid" --argjson ids "$ids" \
 		'[.pending[$s].events[] | select("\(.pr)|\(.key)" as $i | $ids | index($i))]' "$work_state" >"$run_tmp/landed"
@@ -1566,11 +1570,15 @@ finish_wake() { # finish_wake <session id> <how> [log detail] [event ids, a JSON
 	# close was queued keeps its subscribers. A wait's own merged or closed
 	# outcome is such a wake too. Its read can be newer than the sweep's, so
 	# a merge it saw ends the PR's subscription whatever the sweep last read
-	# (a merge is for good), and a close does when the sweep doesn't say open.
+	# (a merge is for good), and a close does unless the sweep has read the
+	# PR open since (a reopen): the sweep runs before the waits in a check,
+	# so a read in the same check is the wait's, the newer.
 	jq -r --slurpfile ev "$run_tmp/landed" '.prs as $prs
 		| [$ev[0][] | select(.kind == "merged" or .kind == "closed"
 		                     or (.kind == "wait" and (.details.outcome == "merged" or .details.outcome == "closed")))
-		   | select((.kind == "wait" and .details.outcome == "merged") or ($prs[.pr].pr_state // "closed") != "open") | .pr]
+		   | select((.kind == "wait" and (.details.outcome == "merged"
+		                                  or ((.at | try fromdateiso8601 catch 0) >= ($prs[.pr].last_swept // 0))))
+		            or ($prs[.pr].pr_state // "closed") != "open") | .pr]
 		  | unique | .[]' \
 		"$work_state" >"$run_tmp/final"
 	# A landed wake also ends the relay and resume backoffs: they count
@@ -1852,9 +1860,10 @@ relay() { # relay <session id> <config dir> <pid>: 0 once the wake is a turn in 
 			relay_failed "$sid" "$mode" "sent as $id, but no turn took it within ${relay_wait}s (held, refused or stopped)" maybe
 			# Later checks look for this message first (deliver), so one the
 			# session takes late counts as the wake for what it carried.
-			edit "$work_state" --arg s "$sid" --arg id "$id" --argjson max "$relay_outstanding" --argjson now "$now" '
+			# It carried only the events it rendered (rendered_def).
+			edit "$work_state" --arg s "$sid" --arg id "$id" --argjson max "$relay_outstanding" --argjson now "$now" "$rendered_def"'
 				.pending[$s].relay_msgs = (((.pending[$s].relay_msgs // [])
-					+ [{id: $id, at: $now, events: [.pending[$s].events[] | "\(.pr)|\(.key)"]}]) | .[-$max:])'
+					+ [{id: $id, at: $now, events: [.pending[$s].events[] | select(rendered) | "\(.pr)|\(.key)"]}]) | .[-$max:])'
 			return 2
 		fi
 		sleep 1
@@ -1927,6 +1936,15 @@ deliver() { # deliver <session key>: one session's held events, by its harness's
 	# decision (claude agents rows, the usage hold, PATHs, kinds, cwds,
 	# stop-then-resume) is deliver_claude's, below this dispatch, so another
 	# harness's session never reaches one.
+	# A hold of only events no wake renders (rendered_def; a kind lib/wake.jq
+	# doesn't render yet) isn't delivered: an empty wake would carry nothing,
+	# drop nothing, and go out again on every check. It stays held, and is
+	# reported stale like any other hold.
+	if jq -e --arg s "$1" "$rendered_def"'(.pending[$s].events // []) | length > 0 and (any(.[]; rendered) | not)' \
+		"$work_state" >/dev/null; then
+		hold "$1" nothing-renders
+		return
+	fi
 	case $1 in
 	*:*) deliver_harness "$1" ;;
 	*) deliver_claude "$1" ;;
@@ -2667,8 +2685,8 @@ usage_pass() { # reads each watched session's last turn, once a usage_interval, 
 # an outage (unavailable_since), the outage ladder once one has started
 # (outage: the tries that failed so far, when the next one starts, and when
 # the one under way started), the deadline a ladder try renewed it to
-# (deadline, the registry's too), and whether its clocks were started afresh
-# after an outage (fresh: its reads then pass --no-age). The clocks
+# (deadline, the registry's too), and whether a ladder try started its
+# clocks afresh (fresh: its reads then pass --no-age). The clocks
 # pr-wait.sh keeps are in its own file, waits/<id>.json.
 #
 # What is durable before what, the one rule every change to a wait keeps: a
@@ -2733,6 +2751,9 @@ wait_end() { # wait_end <id> <outcome> [last state] [tries] [cause]: ends the wa
 	edit "$work_state" --slurpfile reg "$work_registry" --arg i "$id" --arg o "$outcome" --arg l "$last" --arg t "$tries" \
 		--arg c "$cause" --argjson now "$now" --arg iso "$now_iso" '
 		([($reg[0].waits // [])[] | select(.id == $i)] | first) as $w
+		# A ladder renewal the registry missed (a check killed between the
+		# saves) is in the state: the wake names the later deadline.
+		| ([($w.deadline // 0), ((.waits // {})[$i].deadline // 0)] | max) as $dl
 		| if $w == null or any(.pending[$w.session_id].events[]?; .key == "wait:\($i)") then . else
 			($w.pr | capture("\\A(?<p>[^#]+)#(?<n>[0-9]+)\\z")) as $r
 			| .pending[$w.session_id] //= {first_at: $now, events: []}
@@ -2741,7 +2762,7 @@ wait_end() { # wait_end <id> <outcome> [last state] [tries] [cause]: ends the wa
 				pr_state: (if $o == "merged" or $o == "closed" then $o else "open" end),
 				in_place: ($w.in_place == true), config_dir: $w.config_dir, path: $w.path,
 				details: ({for: $w.for, outcome: $o, head: $w.head,
-				           registered: ($w.registered_at | todate), deadline: ($w.deadline | todate)}
+				           registered: ($w.registered_at | todate), deadline: ($dl | todate)}
 				          + (if $l == "" then {} else {last: $l} end)
 				          + (if $t == "" then {} else {tries: ($t | tonumber)} end)
 				          + (if $c == "" then {} else {cause: $c} end))}]
@@ -2781,43 +2802,41 @@ wait_read() { # wait_read <id> <session key> <ref> <kind> <head> <bot> <timeout>
 	if [ "$tries" -ge 0 ] && [ "$now" -lt "$try_at" ]; then return 0; fi
 	[ "$now" -ge "$next" ] || return 0
 	mkdir -p "$waits_dir" || return 0
-	# What an outage does to a wait, the one rule every read goes through
-	# before anything is judged (#358). After a read that looked like an
-	# outage, or while a ladder is under way, the wait starts its clocks
-	# afresh, as an in-turn wait run again after an exit 7 does: its clock
-	# file is rewritten as a new wait's (begun now, nothing seen), and from
-	# then on its reads pass --no-age, so the PR's age can't stand in for
-	# --settle either. So time spent in an outage never counts toward
-	# --settle or --idle, and the rule can only make a wait wait longer,
-	# never end early; done twice (a check killed before it saved), it's
-	# the same. Restarting was chosen over moving the clocks by the outage's
-	# length, which kept the progress made before the outage but took more
-	# state, and broke three ways in review. The deadline: a short outage
-	# (under outage_window) doesn't move it, as an in-turn wait's own retries
-	# count against its timeout; a ladder try renews it to when the try
-	# started plus the timeout, as the in-turn re-run gets a fresh timeout,
-	# but never past the hard end. Nothing else moves it. The renewal is
-	# judged from the saved try start on every read of the try, and kept in
-	# the state as well as the registry, so a check killed between saving the
-	# two can't leave the wait on its old deadline.
-	if [ "$since" -gt 0 ] || [ "$tries" -ge 0 ]; then
+	# What an outage does to a wait, one rule (#358): a wait the notifier
+	# holds ends as the same wait run in-turn would. A short run of
+	# outage-like reads (under outage_window) changes nothing, as the in-turn
+	# script's own retries inside a run don't: its time counts toward
+	# --settle, --idle and the deadline. An outage of outage_window or more
+	# is the in-turn exit 7, and each ladder try is the in-turn re-run after
+	# it: the try starts the wait's clocks afresh (its clock file rewritten
+	# as a new wait's, begun now, nothing seen), and from then on its reads
+	# pass --no-age, so the PR's age can't stand in for --settle either; and
+	# it renews the deadline to when the try started plus the timeout, as
+	# the re-run gets a fresh timeout, but never past the hard end. Nothing
+	# else moves the deadline. Restarting can only make a wait wait longer,
+	# never end early, and done twice (a check killed before it saved) it
+	# comes out the same. It was chosen over moving the clocks by the
+	# outage's length, which kept a wait's progress but took more state and
+	# broke three ways in review. The renewal is judged from the saved try
+	# start on every read of the try, and kept in the state as well as the
+	# registry, so a check killed between saving the two can't leave the
+	# wait on its old deadline.
+	if [ "$tries" -ge 0 ]; then
 		jq -n --argjson now "$now" '{start: $now, seen_at: null, idle_since: null}' >"$waits_dir/$id.json.new" &&
 			mv -f "$waits_dir/$id.json.new" "$waits_dir/$id.json"
 		fresh=true
 		edit "$work_state" --arg i "$id" '.waits[$i].fresh = true'
-		if [ "$tries" -ge 0 ]; then
-			if [ "$try_started" -eq 0 ]; then
-				try_started=$now
-				edit "$work_state" --arg i "$id" --argjson now "$now" '.waits[$i].outage.try_started = $now'
-			fi
-			renewed=$((try_started + timeout))
-			[ "$renewed" -le "$hard_end" ] || renewed=$hard_end
-			if [ "$deadline" -lt "$renewed" ]; then
-				deadline=$renewed
-				edit "$work_registry" --arg i "$id" --argjson d "$deadline" \
-					'.waits |= map(if .id == $i then .deadline = $d else . end)'
-				edit "$work_state" --arg i "$id" --argjson d "$deadline" '.waits[$i].deadline = $d'
-			fi
+		if [ "$try_started" -eq 0 ]; then
+			try_started=$now
+			edit "$work_state" --arg i "$id" --argjson now "$now" '.waits[$i].outage.try_started = $now'
+		fi
+		renewed=$((try_started + timeout))
+		[ "$renewed" -le "$hard_end" ] || renewed=$hard_end
+		if [ "$deadline" -lt "$renewed" ]; then
+			deadline=$renewed
+			edit "$work_registry" --arg i "$id" --argjson d "$deadline" \
+				'.waits |= map(if .id == $i then .deadline = $d else . end)'
+			edit "$work_state" --arg i "$id" --argjson d "$deadline" '.waits[$i].deadline = $d'
 		fi
 	fi
 	[ "$fresh" != true ] || no_age=--no-age
