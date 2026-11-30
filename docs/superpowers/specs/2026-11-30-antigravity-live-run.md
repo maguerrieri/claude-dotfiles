@@ -5,17 +5,21 @@
 **Where:** the owner's Mac, as the macOS user the sessions run as (`<bot-user>` below), with
 Antigravity `agy` 1.5.20, Claude Code 2.1.332 as the spawner, and `gh` 2.106.0 signed in as
 the sessions' own GitHub account (`<bot-login>`)
-**Status:** the Antigravity slice works end to end. One defect cuts turns short (#417),
-another records such a turn as `result=ok` (#418), and four parts weren't exercised
-(*Verdict*, at the end)
+**Status:** run 1 showed the Antigravity slice working end to end. One defect cuts turns
+short (#417), another records such a turn as `result=ok` (#418), and four parts weren't
+exercised. A second run follows the fixes for both (*What is left*, at the end).
 
-Values specific to the machine or the owner are replaced by placeholders: `<handle>` is the
-runner's `agy-` and eight hex digits, `<conversation>` agy's conversation ID, `<spawner>` the
-spawning Claude Code session's ID, `<job-tmp>` that session's scratch directory, and
-`<checkout>` the bot's clone of this repository. Times are UTC. The throwaway issue and PR are
-public: #412 and PR #413.
+Each run is a section of its own, and *What is left* is kept current across them. Values
+specific to the machine or the owner are replaced by placeholders: `<handle>` is the runner's
+`agy-` and eight hex digits, `<conversation>` agy's conversation ID, `<spawner>` the spawning
+Claude Code session's ID, `<job-tmp>` that session's scratch directory, and `<checkout>` the
+bot's clone of this repository. Times are UTC.
 
-## What ran, and from where
+## Run 1: the first end to end run (2026-11-30)
+
+Run 1's throwaway issue and PR are public: #412 and PR #413.
+
+### What ran, and from where
 
 - **The code under test** was the epic's integration branch `epic-374-397-base` at
   `c44aa7a0`: PR #408's branch (#392, the pr-notifier's runner and `wake`) at `bc1dc89f`
@@ -35,7 +39,7 @@ public: #412 and PR #413.
   `remote-control serve`, its port answering `/healthz` with `ok`), started by hand earlier.
   The run neither started nor stopped it, and never ran `agy remote-control status`.
 
-## Deviations from a normal launch, and why
+### Deviations from a normal launch, and why
 
 Each was agreed with the coordinator before the run.
 
@@ -78,7 +82,7 @@ Each was agreed with the coordinator before the run.
    Antigravity turn, the spawner ran the skill's own `pr-notifier wait … --session <handle>
    --harness antigravity` for the child's PR.
 
-## Timeline
+### Timeline
 
 | Time | What happened |
 |---|---|
@@ -105,7 +109,7 @@ Each was agreed with the coordinator before the run.
 | 19:15:43 | Cleanup: PR #413 closed unmerged, #412 closed; 19:15:52 `wake antigravity`: `delivered` |
 | 19:16:45 | Turn 5: `blocked: #412 → PR #413 · <PR url> — closed unmerged`, worktree and branch kept; turn ended `ok` 19:16:51 |
 
-## What worked
+### What worked
 
 - **The launch**, through the runner from a Bash call of the spawner's: the handle at once,
   the first turn under way in three seconds, the conversation ID in the launch record, and
@@ -137,7 +141,7 @@ Each was agreed with the coordinator before the run.
   readable and the conversation ID in the record, and built the link form. The link went only
   to the owner, in #397's hand-back, never into a PR, issue or comment.
 
-## What failed or needs a follow-up
+### What failed or needs a follow-up
 
 - **#417: START's own calls miss the runner's allow list, and agy cancels the turn when its
   reviewers refuse one.** The rules match leading tokens, so the plugin's scripts (`bash
@@ -166,7 +170,7 @@ Each was agreed with the coordinator before the run.
 - **The runner's plugin check** read `not-installed` for the workspace copy, since it checks
   only the global install. Expected with deviation 1; noted in the README.
 
-## What was refused
+### What was refused
 
 - **The child's two canceled calls** (#417): refused by agy's own print-mode reviewers, not
   by a rule. Nothing was worked around: the child recorded both, and the spawner didn't rerun
@@ -191,7 +195,7 @@ Each was agreed with the coordinator before the run.
 - **The auto-mode classifier refused nothing** the spawner's side of the launch, the wakes,
   the wait or the raise needed. So there is nothing to add to maguerrieri/claude-config.
 
-## Cleanup
+### Cleanup
 
 Everything the run created, and what became of it:
 
@@ -217,7 +221,7 @@ Everything the run created, and what became of it:
   the run found. The spawner's notifier wakes are messages in its own session, nothing on
   disk.
 
-## Verdict and what is left
+### What run 1 showed
 
 **The Antigravity slice works end to end**: a Claude Code spawner launched an Antigravity
 implementer on a real issue; it opened its PR as the tree's login and pinged `pushed:` and
@@ -226,15 +230,23 @@ notifier woke the child; and a record sent down the edge with a wake reached it,
 acted on from its PR alone. It took two extra wakes to get there, because of #417, and the
 spawner knew to send them only because of agy's own records (#418).
 
-Not exercised, and still to run once:
+## What is left
 
+A second, shorter run follows on a base rebuilt with the fixes for #417 and #418, recorded as
+its own section above this one. It is to show whether plain commands and the plugin's script
+calls still cut a turn off, and whether a forced cut-off reads as one to the spawner without
+agy's records. It is also to count the calls that still go to agy's reviewers and the ones they
+refuse, for the owner's allow-list decision.
+
+Not yet exercised (as of run 1):
+
+- SPAWN or EPIC routing a unit to Antigravity from a `Session harness (implementer):
+  antigravity` line, rather than the launch block run by hand (planned for run 2);
+- the **child registering its own wait** (deviation 6; planned for run 2);
 - the **globally installed** plugin form the owner chose, with the prompt SPAWN writes (after
   #400, or with the reviewer off for the run's length);
-- a **`request:` in the owner's words** down the edge (deviation 5);
-- the **child registering its own wait**, and the **launchd job** delivering it (deviations 3
-  and 6);
-- SPAWN or EPIC routing a unit to Antigravity from a `Session harness (implementer):
-  antigravity` line, rather than the launch block run by hand.
+- the **launchd job** delivering a child's wait (deviation 3), once the notifier is released;
+- a **`request:` in the owner's words** down the edge (deviation 5), if the owner gives one.
 
 The owner's install steps are in the pr-notifier's
 [INSTALL.md](../../../plugins/pr-notifier/INSTALL.md), *Antigravity children*.
