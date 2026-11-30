@@ -8,6 +8,8 @@ on:
       - "plugins/ticket-workflow/tests/**"
       - "plugins/ticket-workflow/skills/**"
       - "plugins/spawn/**"
+      - "plugins/pr-notifier/bin/pr-notifier"
+      - "plugins/pr-notifier/scripts/agy-runner.sh"
       - ".github/workflows/ticket-workflow-ci.yml"
   pull_request:
     paths:
@@ -16,6 +18,8 @@ on:
       - "plugins/ticket-workflow/tests/**"
       - "plugins/ticket-workflow/skills/**"
       - "plugins/spawn/**"
+      - "plugins/pr-notifier/bin/pr-notifier"
+      - "plugins/pr-notifier/scripts/agy-runner.sh"
       - ".github/workflows/ticket-workflow-ci.yml"
 
 jobs:
@@ -65,6 +69,8 @@ jobs:
         run: bash plugins/ticket-workflow/tests/test-agents-listing.sh
       - name: Session-link (Remote Control page) tests
         run: bash plugins/ticket-workflow/tests/test-session-links.sh
+      - name: Spawn's Antigravity backend tests (its snippets, against this repo's pr-notifier runner)
+        run: bash plugins/spawn/tests/test-antigravity-backend.sh
       - name: Hand-back header tests
         run: bash plugins/ticket-workflow/tests/test-handback-header.sh
       - name: Session-prefix tests
