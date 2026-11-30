@@ -401,8 +401,19 @@ on 2026-11-30, with codex-cli 0.172.0 and agy 1.5.20:
   workspace, so name the workspace's real path, and also Codex's own install
   directories, since its sandbox helper re-runs the binary
   (`sandbox-exec: execvp() … Operation not permitted` otherwise).
-- `agy --sandbox` blocks reads outside its workspace. `-p` takes the prompt
-  as its value, so the flags may go before it.
+- Tools that run outside Codex's sandbox are separate from it: MCP servers
+  from the user's config (`--ignore-user-config` leaves them out, and auth
+  still works) and the account's connectors, browser, plugins, hooks and web
+  search (`--disable <feature>`, `-c web_search="disabled"`).
+  `--strict-config` makes an unknown `-c` key an error rather than a no-op.
+- `agy --sandbox` confines only its terminal: its own `read_file` read a file
+  outside the workspace and `search_web` reached the web. A `PreToolUse` hook
+  in the workspace's `.agents/hooks.json` can deny them (`"decision":
+  "deny"`), and agy reads that file once at start, so rewriting it mid-run
+  changes nothing. A `.agents/` in a parent directory isn't read. Deny a
+  `run_command` whose `BypassSandbox` is true too: agy retries a blocked
+  command that way. agy has no per-run switch for MCP servers or plugins.
+  `-p` takes the prompt as its value, so the flags may go before it.
 - `codex review` and `codex exec review` refuse a prompt together with
   `--base`, `--commit` or `--uncommitted`, so a scoped review's range travels
   in the prompt.
