@@ -186,7 +186,8 @@ model and no name, and the session keeps its launch's.
 One Bash call per unit, **all in a single message**, since each waits up to a
 minute for its first turn to start. The prompt goes on stdin, through a quoted
 heredoc, so no `$`, backtick or quote in it is expanded, and it never becomes a
-shell argument:
+shell argument. The runner keeps it off every command line from there on,
+`agy`'s included (it hands `agy` the prompt on stdin), so no `ps` shows it:
 
 ```bash
 "$HOME/.local/bin/pr-notifier" antigravity launch --dir "$launch_dir" --name "<context> <desc>" <<'PROMPT'
@@ -222,24 +223,41 @@ expand them.
   until another one adopts the unit (*Find and resume*, above).
 - **What it may run.** Each turn's allow list is `command(git)` and
   `command(gh)`, which a headless `agy` needs to commit, push and open a PR at
-  all. Every other command runs sandboxed first and goes to `agy`'s own
-  reviewers. There is no deny list, as there is none for a Claude session:
-  bounds live in the prompt, as SKILL.md's *No cap* says. Those two rules
-  match by leading token, so they admit every `git` and `gh` command
-  unsandboxed and unreviewed, and that is more than git and GitHub: `git -c`
-  and aliases can run any program (`git -c alias.x='!<command>' x`), and `gh
-  api` any GitHub call the account can make (the pr-notifier README,
-  *Antigravity*, lists what they approve). So the unit runs with this user's
-  full access, as a Claude session allowed to run commands does. Launch one
-  only for work you would hand such a session, and never with instructions
-  someone else controls (text pasted from a stranger's issue or comment) in its
-  prompt. The rules are the runner's, kept that broad by the owner's decision
-  on #374, so narrowing them is the runner's change, not this file's.
+  all, a rule for each ticket-workflow script by its path in a copy outside the
+  launch dir, and one for the pr-notifier's stable path (the pr-notifier
+  README, *Antigravity*, has the list). Every other command runs sandboxed
+  first and goes to `agy`'s own reviewers, and so does any compound command
+  (`cd … &&`, a pipe, `; echo $?`), which matches no rule. A call the reviewers
+  refuse ends the turn as `cutoff` (below). There is no deny list, as there is
+  none for a Claude session: bounds live in the prompt, as SKILL.md's *No cap*
+  says. The `git` and `gh` rules match by leading token, so they admit every
+  `git` and `gh` command unsandboxed and unreviewed, and that is more than git
+  and GitHub: `git -c` and aliases can run any program (`git -c
+  alias.x='!<command>' x`), and `gh api` any GitHub call the account can make.
+  So the unit runs with this user's full access, as a Claude session allowed
+  to run commands does. Launch one only for work you would hand such a
+  session, and never with instructions someone else controls (text pasted from
+  a stranger's issue or comment) in its prompt. The list is the runner's
+  default, set in PR #408, and how wide it should be is a question with the
+  owner (#374), so changing it is the runner's change, not this file's.
 - **No model.** A unit's `model` is a Claude model, and the runner takes none,
   so pass nothing for it and say in the report that this launch ignored it.
-- **A turn's length.** A turn gets the runner's print timeout, an hour. A turn
-  it cuts off ends `result=timeout`, and the conversation resumes on the next
-  wake.
+- **How a turn ends.** The runner records each turn's `result`, which the
+  turn-end wake carries as `result=` and `pr-notifier antigravity status
+  <handle>` shows as `.last.result`:
+  - `ok`: the unit ended the turn itself (it finished, handed back, or waits on
+    something).
+  - `timeout`: the runner's print timeout, an hour, cut it off mid-step.
+  - `cutoff`: a call `agy` couldn't approve headless (one its reviewers
+    refused) was denied, and `agy` ended the turn there, mid-step, though it
+    exits 0. `.last.denied` counts the refusals.
+  - `failed`: `agy` failed (its error line is `.last.error`).
+
+  After `timeout` or `cutoff` the conversation is intact, so wake the unit
+  again (the resume's wake, above) and it carries on from the step it was
+  cut off in. Two cut-off turns in a row with nothing new from the unit mean
+  it is stuck: it keeps reaching for a command the allow list doesn't cover
+  and the reviewers refuse, so report it stuck rather than waking it again.
 
 ## Where the owner can look
 
@@ -349,14 +367,19 @@ Scope names the harness and the handle, marks a resumed unit *resumed* (and
 says whether its wake exited 0 or 75, and any adopt that exited non-zero), and says when a launch
 ignored a `model`. A unit that wasn't launched (the check before any lookup, a
 `lookup failed:` line, a launch or wake that exited non-zero) gets a row saying why, and so
-does a handle the where-to-look read answered `?` for.
+does a handle the where-to-look read answered `?` for. A unit found whose last
+turn ended `cutoff` or `timeout` says so too, as the reason it needed a wake,
+with `.last.denied` for a `cutoff`; a second `cutoff` in a row is reported
+stuck, not woken (*How a turn ends*).
 
 Point at the inspect path, all for a shell on this machine:
 
 - `~/.local/bin/pr-notifier antigravity status <handle>`: the launch record,
-  with whether a turn is running, the last turn's result and `agy`'s error line
-  when it failed, and whether the ticket-workflow plugin installed in `agy`
-  matches the current one.
+  with whether a turn is running, the last turn's result (`.last.result`: `ok`,
+  `timeout`, `cutoff` or `failed`, as *How a turn ends* says), how many calls a
+  `cutoff` turn had refused (`.last.denied`), `agy`'s error line when it
+  failed, and whether the ticket-workflow plugin installed in `agy` matches the
+  current one.
 - `~/.local/state/pr-notifier/antigravity/<handle>/runner.log` (the runner's
   state is under `$PR_NOTIFIER_AGY_HOME` instead when that's set, else
   `$PR_NOTIFIER_HOME/antigravity`): one line per turn, its start and end and
