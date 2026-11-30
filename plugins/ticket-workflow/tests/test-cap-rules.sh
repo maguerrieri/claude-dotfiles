@@ -152,7 +152,7 @@ record 1 "A spawner's call says how a stop is lifted" "$(has "$profile" '**A sto
 record 1 "At the cap carries every unfixed held finding forward" \
 	"$(has "$profile" '  - the same comment **carries forward** every finding an earlier disposition comment held')"
 record 1 "the held-findings check reads the newest disposition comment's lines" \
-	"$(has "$finish_md" 'Its held lines are the ones `<m>` counts')"
+	"$(has "$finish_md" '`<m>` counts that comment'"'"'s held lines and never `## Self-review`'"'"'s')"
 record 1 "EPIC reports a stopped row as terminal" "$(has "$epic_md" 'reported **stuck** with what was tried, **stopped** by your')"
 
 # The fixes the raise to cap 11 bought (#360's held findings, case by case).
@@ -188,9 +188,9 @@ record 1 "START Step 8 keeps <m> above 0 while an earlier held finding is open" 
 record 1 "FINISH item 2 scopes the in-place rewrite to records the child doesn't make" \
 	"$(grep '^  2\. \*\*What a decision is\.\*\*' "$finish_md" | grep -cF "each where those rules put it. Anyone else's record rewrites the finding's held line")"
 record 1 "only a tree-login disposition comment counts as the newest one" \
-	"$(grep '^- \*\*Held findings\.\*\*' "$finish_md" | grep -cF 'The newest disposition comment is the newest one posted by the login the spawn tree posts as')"
+	"$(grep '^- \*\*Held findings\.\*\*' "$finish_md" | grep -cF 'The newest disposition comment is the newest one posted by the tree'"'"'s login')"
 record 1 "an unreadable author or a count that differs from <m> blocks" \
-	"$(grep '^- \*\*Held findings\.\*\*' "$finish_md" | grep -F 'where the author can'"'"'t be read, the merge is blocked' | grep -cF 'a held-line count that differs from `<m>` also blocks it')"
+	"$(grep '^- \*\*Held findings\.\*\*' "$finish_md" | grep -F 'where the author can'"'"'t be read, the merge is blocked' | grep -cF 'a count of that comment'"'"'s held lines that differs from `<m>` also blocks it')"
 record 1 "the check is also entered on a held line in the newest disposition comment" \
 	"$(grep '^- \*\*Held findings\.\*\*' "$finish_md" | grep -cF 'or whose `## Self-review` section or newest disposition comment has')"
 record 1 "a decision by PR comment needs owner-check.sh exit 0" \
@@ -199,6 +199,20 @@ record 1 "where sessions post as the owner's account, the owner decides in a ses
 	"$(grep '^  1\. \*\*Who is cleared to decide\.\*\*' "$finish_md" | grep -cF 'so the owner decides in a session')"
 record 1 "the multi-layer pass re-runs the held-findings check before pinning a rebased head" \
 	"$(has "$finish_md" "Then run Step 1's held-findings check again, on the PR as it stands then")"
+record 1 "FINISH reads the tree's login as the PR's author, not the finishing session's" \
+	"$(has "$finish_md" "This gate reads the tree's login as the PR's author")"
+record 1 "a PR whose author isn't the tree's account stops the gate" \
+	"$(has "$finish_md" 'the gate stops and says so, rather than reading the records under either login')"
+record 1 "the held-findings check keys the disposition comment the same way" \
+	"$(has "$finish_md" 'read as the merge-blocker scan above reads it (the PR')"
+record 1 "the profile's stop and lift rule points FINISH at the PR's author" \
+	"$(joined "$profile" | grep -cF 'FINISH reads that login as the PR')"
+record 1 "deciding a Self-review line leaves <m> as it is" \
+	"$(grep '^  2\. \*\*What a decision is\.\*\*' "$finish_md" | grep -cF 'a `## Self-review` line was never in `<m>`, so its record leaves `<m>` as it is')"
+record 1 "the multi-layer pass waits for the bot's review of the rebased head first" \
+	"$(has "$finish_md" 'so next wait for the PR')"
+record 1 "a wait with no review stops the pass, never reads as nothing held" \
+	"$(grep -F 'A missing review never reads as nothing held' "$finish_md" | grep -cF 'a bot `pr-wait.sh` has no wait for yet')"
 record 1 "only declines and deferrals keep the owner's approval standing" \
 	"$(grep '^4\. \*\*START is complete\.\*\*' "$finish_md" | grep -cF 'Only declines and deferrals keep the approval standing')"
 
