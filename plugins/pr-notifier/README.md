@@ -482,28 +482,48 @@ the turn:
   the wait as `idle`. One wait per session, PR
   and kind is open at once: a new one replaces the last. It exits 0 only when it
   registered, and **refuses (exit 1) when no check has run for `wait_liveness`** (five
-  minutes), since a session that parks on a dead job would never be woken; the caller
-  then waits in-turn. `unwait <ref> [--for <kind>]` drops a session's waits, and so do
+  minutes), since a session that parks on a dead job would never be woken, and an
+  `--in-place` wait while `relay` is off, which nothing could deliver; the caller then
+  waits in-turn. (A terminal session's wait that wasn't marked in place, held with relays
+  off, is reported stale.) `unwait <ref> [--for <kind>]` drops a session's waits, and so do
   `unsubscribe` for that PR and dropping the session.
 - **Reading.** Each check runs the vendored `pr-wait.sh --once --state waits/<id>.json`
-  on each wait once a `wait_interval` (30 seconds), within `wait_budget`: one read, with the clocks `--settle`
-  and `--idle` need kept in that file, so "CI is done on this head" has one definition
-  and one test suite, the in-turn wait's. A read is several REST calls, as many as an
-  in-turn wait's, so with `rest_reserve` requests or fewer left in the hour none starts. Its exit code decides: a settled state (0, 1,
-  3, 5, 6) ends the wait with the state its last line names as the outcome (`green`,
-  `failed`, `none`, `clean`, `findings`, `unable`, `idle`, `mergeable`,
-  `conflicting`, `moved`, `merged`, `closed`); 8, not settled, does nothing until the
-  deadline, which ends it as `timeout`, with the state last read; 2, a read that failed
-  outright, ends it as `error` after three in a row.
+  on each wait once a `wait_interval` (30 seconds), within `wait_budget`: one read, with
+  the clocks `--settle` and `--idle` need kept in that file, so "CI is done on this head"
+  has one definition and one test suite, the in-turn wait's. A read is several REST
+  calls, as many as an in-turn wait's, so with `rest_reserve` requests or fewer left in
+  the hour none starts, and a wait past its deadline then ends unread, as `timeout` with
+  `cause=budget`. The read's exit code decides: a settled state (0, 1, 3, 5, 6) ends the
+  wait, with the outcome taken from the code and the wait's kind (0 is `green`, `clean`
+  or `mergeable`, 1 `failed`, `findings` or `conflicting`, 3 `moved`), and the state
+  word read from the first line only where one code covers two outcomes (5: `none`, or
+  `unable` or `idle`; 6: `merged` or `closed`), never from the rest of its text, which
+  carries check names and status contexts a PR's own workflow writes, a newline
+  included. 8, not settled, does nothing until the deadline, which ends it as `timeout`,
+  with the state last read; 2, a read that failed outright, ends it as `error` after
+  three in a row.
 - **Outages.** Exit 7, a read that looks like GitHub being unavailable, suspends the
   deadline: an outage shorter than `outage_window` moves it out by its own length once
   GitHub answers again. Once reads have looked so for `outage_window` (four minutes, the in-turn
   script's own retry window), the wait follows `pr-wait.sh outage-ladder` (a try 15
   minutes on, then an hour after that, then four hours), each try reading as usual for
   up to `outage_window`: a settled read ends the wait, a pending one ends the outage
-  with a fresh deadline, and a failed last try ends it as `unavailable`. The owner
+  with a fresh deadline, and a failed last try ends it as `unavailable`. The wait's
+  `--settle` and `--idle` clocks don't run through an outage (each read moves them out by
+  the time since an outage-like read before it), and no outage keeps a wait open past its
+  **hard end**, its timeout plus six hours from registration: it then ends as `timeout`
+  with `cause=outages`. The owner
   decided this on #358: one schedule, held here for the waits it holds, and by the
   session's own one-shot wakes only on the in-turn path.
+- **What is durable before what.** A wait's end is queued as its session's event in
+  `state.json` before `registry.json` forgets the wait, `save_files` saves the state
+  first, and the wait's clock file goes only once both are saved, so a check killed
+  midway leaves the wait open to be ended again (its event's key keeps that to one
+  event), never gone with no event. A check killed after delivering a wake but before
+  saving can deliver it again on the next check, as for a PR event: harmless, since a
+  wake is a pointer the session re-checks. A new wait for the same session, PR and kind
+  replaces the old one and drops any outcome of it still held, and a PR's final
+  `merged` or `closed` wake drops the session's open waits on it.
 - **Delivery.** The ended wait is one event in the session's held events, delivered as
   any other: held while it's busy, relayed while it's idle, its stopped session
   resumed. It renders as a `- wait` line in its PR's block, under a header of its own

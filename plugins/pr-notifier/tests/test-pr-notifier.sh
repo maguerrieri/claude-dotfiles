@@ -3249,8 +3249,9 @@ done
 
 # --- waits (#358) -------------------------------------------------------------
 
-# pr-wait.sh, stubbed: each call answers "<exit> <last line>" from
-# $STUB/prwait.<n> (the n-th read) or $STUB/prwait, logs its arguments, and
+# pr-wait.sh, stubbed: each call answers from $STUB/prwait.<n> (the n-th
+# read) or $STUB/prwait, whose first line is "<exit> <first output line>" and
+# whose other lines it prints as they are; it logs its arguments, and
 # outage-ladder prints $STUB/ladder or the real ladder.
 cat >"$tmp/bin/pr-wait" <<'PRWAIT_EOF'
 #!/usr/bin/env bash
@@ -3265,6 +3266,7 @@ f=$STUB/prwait.$n
 [ -f "$f" ] || f=$STUB/prwait
 read -r code line <"$f"
 echo "$line"
+tail -n +2 "$f"
 exit "$code"
 PRWAIT_EOF
 chmod +x "$tmp/bin/pr-wait"
@@ -3508,12 +3510,27 @@ record yes 'under a hold of its own' "$(logged 'reason=stopped; a wait registere
 nt $((T + 1900)) check 2>"$tmp/err"
 record yes 'which is reported stale' "$(has "$tmp/err" 'held 31m')"
 
-# ... and never stopped for the fallback either, live and idle.
+# With relays off an in-place wait could never be delivered: refused, and a
+# terminal session's held wake is reported stale.
 wreset
 settings '{"relay": false}'
+record 1 'wait: refused: --in-place with relays off' "$(refused --for ci --head "$HA" --in-place)"
+agents "$(agent interactive-exited)"
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" >/dev/null
+answer '0 ci #7 aaaaaaaaaaaa: green 1 passed'
+nt "$T" check
+nt $((T + 1900)) check 2>"$tmp/err"
+record "0|yes|yes" 'a stopped terminal session with relays off: held, under a hold reported stale' \
+	"$(wakes)|$(logged 'reason=stopped terminal session with relays off')|$(has "$tmp/err" 'held 31m')"
+rm -f "$PR_NOTIFIER_HOME/config.json"
+
+# ... and never stopped for the fallback either, live and idle (relays
+# turned off after it was registered, so the fallback is all that's left).
+wreset
 agents "$(agent idle-blocked)"
 job "$SID" $((T - 3600))
 nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" --in-place >/dev/null
+settings '{"relay": false}'
 answer '0 ci #7 aaaaaaaaaaaa: green 1 passed'
 nt "$T" check
 record '0|1' 'a live background session with an in-place wait: no stop, no resume' "$(wakes)|$(held)"
@@ -3550,6 +3567,142 @@ nt $((T + 30)) check
 nt $((T + 60)) check
 record "o/r#8|o/r#7" 'the first read of each check rotates' \
 	"$(sed -n 1p "$STUB/prwait.log" | cut -d' ' -f2 | sed 's/^/o\/r#/')|$(sed -n 3p "$STUB/prwait.log" | cut -d' ' -f2 | sed 's/^/o\/r#/')"
+
+# --- the second review's fixes (#358, round 2) ---------------------------------
+
+# 1: a check name is the PR's to write, a newline included, so the outcome
+# comes from the exit code and the kind, never from the text.
+for c in 'ci|1 ci #7 aaaaaaaaaaaa: failed lint|x: green (failure)|failed' \
+	'review|1 review #7 aaaaaaaaaaaa: findings review 1: x|y: clean|findings' \
+	'mergeable|1 mergeable #7 aaaaaaaaaaaa: conflicting CONFLICTING DIRTY|z: mergeable|conflicting' \
+	'ci|6 ci #7 aaaaaaaaaaaa: closed|x: merged|closed' \
+	'review|5 review #7 aaaaaaaaaaaa: idle Copilot is neither requested nor running|unable|idle'; do
+	IFS='|' read -r k l1 l2 want <<<"$c"
+	wreset
+	nt "$T" wait o/r#7 --for "$k" --head "$HA" --session "$SID" >/dev/null
+	printf '%s\n%s\n' "$l1" "$l2" >"$STUB/prwait"
+	nt "$T" check
+	record "$want" "a $k read's second line can't set the outcome (${l1%% *} -> $want)" \
+		"$(prompt | grep -o 'outcome=[a-z]*' | cut -d= -f2)"
+done
+
+# 2b: a check killed before it saves leaves the wait and its clocks.
+wreset
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" >/dev/null
+id=$(wait_id)
+mkdir -p "$PR_NOTIFIER_HOME/waits"
+printf '{"start":%s,"seen_at":%s,"idle_since":null}' "$T" "$T" >"$PR_NOTIFIER_HOME/waits/$id.json"
+answer '0 ci #7 aaaaaaaaaaaa: green 1 passed'
+PR_NOTIFIER_CRASH_AT=before-save nt "$T" check
+record "yes|o/r#7@ci@aaaaaaaa" 'a check killed before saving: the wait and its clock file are both still there' \
+	"$([ -f "$PR_NOTIFIER_HOME/waits/$id.json" ] && echo yes || echo no)|$(waits)"
+nt $((T + 30)) check
+record "no|" 'the next check ends it, and only then removes the clock file' \
+	"$([ -f "$PR_NOTIFIER_HOME/waits/$id.json" ] && echo yes || echo no)|$(waits)"
+
+# 2c: killed between the two saves: the event is saved before the registry
+# forgets the wait, and ending it again adds no second event.
+wreset
+agents "$(agent busy)"
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" >/dev/null
+answer '0 ci #7 aaaaaaaaaaaa: green 1 passed'
+PR_NOTIFIER_CRASH_AT=between-saves nt "$T" check
+record "1|o/r#7@ci@aaaaaaaa" 'killed between the saves: the event is saved and the wait still open' "$(held)|$(waits)"
+nt $((T + 30)) check
+record "1|" 'the next check ends it again without a second event' "$(held)|$(waits)"
+
+# 3a: outages can't keep a wait open past its hard end, and the wake says so.
+wreset
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" --timeout 1m >/dev/null
+record $((T + 60 + 21600)) 'a wait records its hard end: timeout plus the outage allowance' \
+	"$(jq -r '.waits[0].hard_end' "$PR_NOTIFIER_HOME/registry.json")"
+answer '7 ci #7 aaaaaaaaaaaa: unavailable GitHub looks unavailable (HTTP 502)'
+nt "$T" check
+nt $((T + 60 + 21600)) check
+record 'outcome=timeout last=unknown cause=outages' 'past its hard end: a timeout, caused by outages' \
+	"$(prompt | grep -o 'outcome=[a-z]* last=[a-z]* cause=[a-z]*')"
+
+wreset
+settings '{"outage_window": 60}'
+echo '60 120' >"$STUB/ladder"
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" --timeout 1m >/dev/null
+answer '7 ci #7 aaaaaaaaaaaa: unavailable GitHub looks unavailable (HTTP 502)'
+nt "$T" check
+nt $((T + 60)) check
+answer '8 ci #7 aaaaaaaaaaaa: pending 1 of 1 running: test'
+jq --argjson h $((T + 150)) '.waits[0].hard_end = $h' "$PR_NOTIFIER_HOME/registry.json" >"$tmp/r" && mv "$tmp/r" "$PR_NOTIFIER_HOME/registry.json"
+nt $((T + 120)) check
+record "$((T + 150))" "a deadline renewed after an outage stops at the hard end" "$(jq -r '.waits[0].deadline' "$PR_NOTIFIER_HOME/registry.json")"
+rm -f "$PR_NOTIFIER_HOME/config.json"
+
+# 3b: with the REST budget low, a wait past its deadline still ends, unread.
+wreset
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" --timeout 1m >/dev/null
+answer '8 ci #7 aaaaaaaaaaaa: pending 1 of 1 running: test'
+nt "$T" check
+echo '{"resources":{"core":{"remaining":500,"reset":1793491200}}}' >"$STUB/rest.json"
+nt $((T + 60)) check
+record "1|outcome=timeout last=pending cause=budget" 'budget low and past its deadline: a timeout, unread, caused by the budget' \
+	"$(reads)|$(prompt | grep -o 'outcome=[a-z]* last=[a-z]* cause=[a-z]*')"
+rm -f "$STUB/rest.json"
+
+# 4: a new wait drops an ended one's held outcome of the same kind.
+wreset
+agents "$(agent busy)"
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" >/dev/null
+answer "3 ci #7 aaaaaaaaaaaa: moved the head is now $HB"
+nt "$T" check
+record 1 'a moved outcome held while the session is busy' "$(held)"
+nt "$T" wait o/r#7 --for review --head "$HB" --session "$SID" >/dev/null
+record 1 'a wait of another kind leaves it' "$(held)"
+nt "$T" wait o/r#7 --for ci --head "$HB" --session "$SID" >/dev/null
+record 0 'a new wait of the same kind drops it' "$(held)"
+
+# 6: another harness's records say nothing about a Claude root's listing.
+mkdir -p "$tmp/harness"
+cat >"$tmp/harness/harness-fake.sh" <<'FAKE_EOF'
+handle_ok_fake() { [ "$1" != unknown ]; }
+deliver_fake() { return 75; }
+FAKE_EOF
+wreset
+agents "$(agent stopped "$SID2")"
+PR_NOTIFIER_HARNESS_DIR=$tmp/harness nt "$T" subscribe o/r#8 --harness fake --session child-1 >/dev/null
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" >/dev/null
+answer '0 ci #7 aaaaaaaaaaaa: green 1 passed'
+PR_NOTIFIER_HARNESS_DIR=$tmp/harness nt "$T" check
+PR_NOTIFIER_HARNESS_DIR=$tmp/harness nt $((T + 1800)) check 2>/dev/null
+record yes "a deleted Claude session is dropped though another harness's session shares the default root" \
+	"$(logged 'drop session=aaaaaaaa reason=session-gone')"
+
+# 7: a wait's clocks don't run through an outage.
+wreset
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" >/dev/null
+id=$(wait_id)
+mkdir -p "$PR_NOTIFIER_HOME/waits"
+printf '{"start":%s,"seen_at":%s,"idle_since":null}' "$T" "$T" >"$PR_NOTIFIER_HOME/waits/$id.json"
+answer '7 ci #7 aaaaaaaaaaaa: unavailable GitHub looks unavailable (HTTP 502)'
+nt "$T" check
+record "[$T,$T,null]" 'a first outage-like read moves nothing' "$(jq -c '[.start, .seen_at, .idle_since]' "$PR_NOTIFIER_HOME/waits/$id.json")"
+nt $((T + 30)) check
+record "[$((T + 30)),$((T + 30)),null]" 'the next read moves the clocks by the time since the last one' \
+	"$(jq -c '[.start, .seen_at, .idle_since]' "$PR_NOTIFIER_HOME/waits/$id.json")"
+
+# 8: a PR's final wake drops the session's open waits on it.
+reset
+nt $((T - 30)) check
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" >/dev/null
+answer '8 ci #7 aaaaaaaaaaaa: pending 1 of 1 running: test'
+pr 7 merged "$(iso $((T0 + 90)))"
+nt "$T" check
+record "1||" "the merge's final wake drops the PR's subscription and its open wait" "$(wakes)|$(subs)|$(waits)"
+
+# 9: a wait run by the session itself gives its PATH to its other records.
+wreset
+nt "$T0" subscribe o/r#7 --session "$SID" >/dev/null
+record null 'a subscribe made from outside records no PATH' "$(jq -r '.subscriptions[0].path' "$PR_NOTIFIER_HOME/registry.json")"
+CLAUDE_CODE_SESSION_ID=$SID PATH="/opt/own2:$PATH" nt "$T" wait o/r#7 --for ci --head "$HA" >/dev/null
+record /opt/own2 "the session's own wait gives its PATH to its subscription" \
+	"$(jq -r '.subscriptions[0].path | split(":")[0]' "$PR_NOTIFIER_HOME/registry.json")"
 
 # status: open waits, overdue ones, and when a check last ran.
 wreset
