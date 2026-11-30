@@ -42,9 +42,12 @@
 # in-turn with pr-wait.sh instead (START Step 8). 3 is a skip (a cloud
 # session, no notifier here, or one too old to hold waits), 1 a refusal or a
 # failure (the notifier's check job isn't running, say), and 2 a usage
-# error. A wait from a session whose kind isn't background, or whose kind
-# can't be read, is registered --in-place: the notifier then wakes it only
-# by a message while it is open, never by a resume.
+# error. A wait from a session whose kind reads as anything but background
+# is registered --in-place: the notifier then wakes it only by a message
+# while it is open, never by a resume. One whose kind can't be read isn't:
+# the notifier reads the row's kind again when it delivers, and holds a
+# stopped terminal session's wake then, so a background session that a
+# failed listing would have marked in place isn't left unwakeable.
 #
 # Only a background session subscribes. The notifier resumes a stopped
 # subscriber with claude --bg --resume, so a terminal session (an interactive
@@ -171,8 +174,9 @@ args=("$cmd")
 if [ "$cmd" = wait ]; then
 	args+=(--for "$kind" --head "$head")
 	[ -z "$timeout" ] || args+=(--timeout "$timeout")
-	# This session's kind, as subscribe reads it: a terminal session, or one
-	# whose kind can't be read, is woken only in place (in-place).
+	# This session's kind, as subscribe reads it: a terminal session is woken
+	# only in place (--in-place). An unread kind passes nothing, and the
+	# notifier decides by the row's kind at delivery (the header).
 	row=
 	if command -v jq >/dev/null 2>&1; then
 		row=$("${PR_SUBSCRIPTION_CLAUDE:-claude}" agents --json --all 2>/dev/null </dev/null |
@@ -182,7 +186,7 @@ if [ "$cmd" = wait ]; then
 	kind_row=${row%% *}
 	name=${row#* }
 	[ -n "$row" ] || kind_row=unknown name=
-	[ "$kind_row" = background ] || args+=(--in-place)
+	case $kind_row in background | unknown) ;; *) args+=(--in-place) ;; esac
 	[ -z "$name" ] || args+=(--name "$name")
 fi
 if [ "$cmd" = subscribe ]; then

@@ -237,12 +237,16 @@ record "wait o/r#7 --for ci --head $A --name r #7: x sid=$sid" "wait: a backgrou
 record "pr-subscription: pr-notifier: waiting on ci for o/r#7" "wait: relays the notifier's line" "$out"
 run CLAUDE_CODE_SESSION_ID=$sid -- wait o/r#7 --for review --head "$A" --timeout 45m
 record "wait o/r#7 --for review --head $A --timeout 45m sid=$sid" "wait: passes --timeout" "$calls"
-for k in interactive none null; do
+run CLAUDE_CODE_SESSION_ID=$sid STUB_KIND=interactive -- wait o/r#7 --for ci --head "$A"
+record "0 wait o/r#7 --for ci --head $A --in-place" "wait: a terminal session waits in place" "$rc ${calls% sid=*}"
+# A kind that can't be read passes nothing: the notifier reads the row's kind
+# when it delivers, so a background session isn't left unwakeable.
+for k in none null; do
 	run CLAUDE_CODE_SESSION_ID=$sid STUB_KIND=$k -- wait o/r#7 --for ci --head "$A"
-	record "0 wait o/r#7 --for ci --head $A --in-place" "wait: a session whose kind reads $k waits in place" "$rc ${calls% sid=*}"
+	record "0 wait o/r#7 --for ci --head $A" "wait: a session whose kind reads $k isn't marked in place" "$rc ${calls% sid=*}"
 done
 run CLAUDE_CODE_SESSION_ID=$sid STUB_AGENTS_RC=1 -- wait o/r#7 --for ci --head "$A"
-record "0 wait o/r#7 --for ci --head $A --in-place" "wait: a listing that fails waits in place too" "$rc ${calls% sid=*}"
+record "0 wait o/r#7 --for ci --head $A" "wait: nor is one whose listing fails" "$rc ${calls% sid=*}"
 
 # Anything but 0 means wait in-turn, and each line says so.
 run CLAUDE_CODE_SESSION_ID=$sid STUB_RC=1 STUB_OUT="pr-notifier: the notifier's check hasn't run yet, so no wake can be promised; wait in-turn instead" \

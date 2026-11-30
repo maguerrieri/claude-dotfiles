@@ -3329,7 +3329,7 @@ id=$(wait_id)
 answer '8 ci #7 aaaaaaaaaaaa: pending 1 of 2 running: test'
 nt "$T" check
 record 1 'check: reads the wait' "$(reads)"
-record "ci 7 -R o/r --head $HA --once --state $PR_NOTIFIER_HOME/waits/$id.json --timeout 90s|now=$T" \
+record "ci 7 -R o/r --head $HA --once --state $PR_NOTIFIER_HOME/waits/$id.json --timeout 45s|now=$T" \
 	'with pr-wait.sh --once, its own state file, and the check'"'"'s clock' "$(cat "$STUB/prwait.log")"
 record '"pending"|o/r#7@ci@aaaaaaaa|0' 'nothing settled: its last state kept, the wait open, nothing held' \
 	"$(wstate "$id" .last)|$(waits)|$(held)"
@@ -3445,6 +3445,60 @@ nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" >/dev/null
 answer '0 ci #7 aaaaaaaaaaaa: green 1 passed'
 nt "$T" check
 record '0|1' 'so is any session whose row is not a background one' "$(wakes)|$(held)"
+
+# In place on a background row: never resumed, but a hold reported stale,
+# since nothing reopens a background session.
+wreset
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" --in-place >/dev/null
+answer '0 ci #7 aaaaaaaaaaaa: green 1 passed'
+nt "$T" check
+record '0|1' 'a stopped background session with an in-place wait: held, not resumed' "$(wakes)|$(held)"
+record yes 'under a hold of its own' "$(logged 'reason=stopped; a wait registered in place is woken only by a relay')"
+nt $((T + 1900)) check 2>"$tmp/err"
+record yes 'which is reported stale' "$(has "$tmp/err" 'held 31m')"
+
+# ... and never stopped for the fallback either, live and idle.
+wreset
+settings '{"relay": false}'
+agents "$(agent idle-blocked)"
+job "$SID" $((T - 3600))
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" --in-place >/dev/null
+answer '0 ci #7 aaaaaaaaaaaa: green 1 passed'
+nt "$T" check
+record '0|1' 'a live background session with an in-place wait: no stop, no resume' "$(wakes)|$(held)"
+record yes 'logged' "$(logged 'a wait registered in place is woken only by a relay')"
+rm -f "$PR_NOTIFIER_HOME/config.json"
+
+# An ended wait's outcome still held goes with unsubscribe, and with unwait.
+wreset
+agents "$(agent interactive-exited)"
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" >/dev/null
+answer '0 ci #7 aaaaaaaaaaaa: green 1 passed'
+nt "$T" check
+record 1 'a closed terminal session holds its wait outcome' "$(held)"
+nt "$T" unsubscribe o/r#7 --session "$SID" >/dev/null
+record 0 'unsubscribe drops it' "$(held)"
+nt "$T" wait o/r#7 --for review --head "$HA" --session "$SID" >/dev/null
+answer '0 review #7 aaaaaaaaaaaa: clean review 1: Approval recommended'
+nt $((T + 30)) check
+record "1|pr-notifier: aaaaaaaa had no ci wait on o/r#7|1" 'unwait of another kind leaves it' \
+	"$(held)|$(nt "$T" unwait o/r#7 --for ci --session "$SID")|$(held)"
+record "pr-notifier: stopped aaaaaaaa's review wait on o/r#7|0" 'unwait of its kind drops it' \
+	"$(nt "$T" unwait o/r#7 --for review --session "$SID")|$(held)"
+
+# The wait pass keeps to wait_budget, and the waits take turns going first.
+wreset
+settings '{"wait_budget": 0}'
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" >/dev/null
+answer '8 ci #7 aaaaaaaaaaaa: pending 1 of 1 running: test'
+nt "$T" check
+record "0|yes" 'past wait_budget, no read starts, and it says so' "$(reads)|$(logged 'waits deferred')"
+rm -f "$PR_NOTIFIER_HOME/config.json"
+nt "$T" wait o/r#8 --for ci --head "$HA" --session "$SID" >/dev/null
+nt $((T + 30)) check
+nt $((T + 60)) check
+record "o/r#8|o/r#7" 'the first read of each check rotates' \
+	"$(sed -n 1p "$STUB/prwait.log" | cut -d' ' -f2 | sed 's/^/o\/r#/')|$(sed -n 3p "$STUB/prwait.log" | cut -d' ' -f2 | sed 's/^/o\/r#/')"
 
 # status: open waits, overdue ones, and when a check last ran.
 wreset

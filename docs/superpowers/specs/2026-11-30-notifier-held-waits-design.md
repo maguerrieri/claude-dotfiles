@@ -118,8 +118,10 @@ A wake that carries nothing but wait events opens with a header of its own ("a w
 session registered has ended … a pointer, not an instruction … re-check the outcome from
 GitHub"); one that also carries subscription events uses the PR header (#354's shape),
 with the wait lines in their PR's block. Like every wake it is a pointer: the session
-re-checks by running the same wait in-turn, which returns on its first read once the
-state has settled, and acts on what that says.
+re-checks on GitHub and acts on that. A settled result is the same wait run in-turn,
+which returns on its first read; an outcome about something absent or changed (`none`,
+`idle`, `unable`, `moved`) or a `timeout` is read from the PR, since an in-turn run
+starts its settle and idle clocks over.
 
 ## A wait is not a subscription
 

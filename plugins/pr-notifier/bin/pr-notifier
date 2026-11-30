@@ -181,6 +181,9 @@ load_settings() {
 	outage_window=$(number_setting outage_window 240)
 	wait_grace=$(number_setting wait_grace 300)
 	wait_liveness=$(number_setting wait_liveness 300)
+	# Seconds of wait reads in one check, after which no read starts: the
+	# rest are read on the next check (waits_pass).
+	wait_budget=$(number_setting wait_budget 60)
 	# The PATH every claude the notifier runs gets. A resumed session keeps
 	# its waker's PATH as its tool PATH (the spike's Trap 2), so a resume
 	# passes the session's own recorded PATH in front of this one
@@ -471,8 +474,10 @@ cmd_unsubscribe() {
 	lock 300 || die "another pr-notifier command has held $lock_dir for five minutes; try again"
 	load_files
 	unsubscribe "$ref" "$sid" requested
-	# A session done with its PR is done waiting on it too.
+	# A session done with its PR is done waiting on it too, and an ended
+	# wait's outcome still held for it (a closed terminal session's) goes.
 	drop_waits "$sid" "$ref" "" requested
+	drop_wait_events "$sid" "$ref"
 	if [ -n "$watch" ] && ! jq -e --arg s "$sid" 'any(.subscriptions[]; .session_id == $s)' "$work_registry" >/dev/null &&
 		usage_unwatch "$sid" requested; then
 		had=1
@@ -691,8 +696,18 @@ drop_waits() { # drop_waits <session key> [<ref>] [kind] <reason>: its open wait
 	done
 }
 
+drop_wait_events() { # drop_wait_events <session key> <ref> [kind]: ended waits' events still held for it on that PR (of that kind); 1 if none
+	jq -e --arg s "$1" --arg pr "$2" --arg k "${3:-}" \
+		'any(.pending[$s].events[]?; .kind == "wait" and .pr == $pr and ($k == "" or .details.for == $k))' "$work_state" >/dev/null ||
+		return 1
+	edit "$work_state" --arg s "$1" --arg pr "$2" --arg k "${3:-}" '
+		.pending[$s].events = [.pending[$s].events[] | select((.kind == "wait" and .pr == $pr and ($k == "" or .details.for == $k)) | not)]
+		| if (.pending[$s].events | length) == 0 then .pending |= del(.[$s]) else . end'
+	log "unwait session=$(short "$1") pr=$2${3:+ for=$3} dropped=held-outcome"
+}
+
 cmd_unwait() {
-	local ref= kind= sid= harness=claude
+	local ref= kind= sid= harness=claude had=
 	while [ $# -gt 0 ]; do
 		case $1 in
 		--for) [ $# -ge 2 ] || usage; kind=$2; shift 2 ;;
@@ -709,7 +724,11 @@ cmd_unwait() {
 	load_settings
 	lock 300 || die "another pr-notifier command has held $lock_dir for five minutes; try again"
 	load_files
-	if drop_waits "$sid" "$ref" "$kind" requested; then
+	# An ended wait's outcome still held for the session goes too: it asked
+	# to stop waiting.
+	! drop_waits "$sid" "$ref" "$kind" requested || had=1
+	! drop_wait_events "$sid" "$ref" "$kind" || had=1
+	if [ -n "$had" ]; then
 		save_files
 		echo "pr-notifier: stopped $(short "$sid")'s ${kind:+$kind }wait on $ref"
 	else
@@ -1851,8 +1870,19 @@ deliver_harness() { # deliver_harness <key>: another harness's session, through 
 		return
 	fi
 	# The wake text goes as a file, never an argument: it can be long, and
-	# its quoted text is data.
-	wake_prompt "$key" >"$run_tmp/wake.txt"
+	# its quoted text is data. One lib/wake.jq didn't render (a missing file,
+	# a jq error) goes to no one, as wake() and relay() refuse it: delivered,
+	# it would drop the events it never carried.
+	wake_prompt "$key" >"$run_tmp/wake.txt" 2>/dev/null
+	case $(head -c 20 "$run_tmp/wake.txt" 2>/dev/null) in
+	"pr-notifier wake v1:") ;;
+	*)
+		back_off "$key" wake_failures next_wake_at
+		hold "$key" "wake-failed ($h)"
+		log "wake-failed session=$(short "$key") harness=$h rc=0 detail=\"no wake prompt rendered\""
+		return
+		;;
+	esac
 	"deliver_$h" "$key" "$run_tmp/wake.txt" </dev/null >"$run_tmp/deliver.out" 2>&1
 	rc=$?
 	case $rc in
@@ -1944,10 +1974,18 @@ deliver_claude() { # deliver_claude <session id>: the spike's state table, first
 		# A wait's wake goes to a terminal session only in place (#358): a
 		# resume would bring it back as a background session after its owner
 		# closed it. So it is held until the session is open again (a relay
-		# then delivers it), as is a wait registered in place.
-		if jq -e --arg s "$sid" --arg k "$kind" 'any(.pending[$s].events[]?; .kind == "wait" and ($k != "background" or .in_place == true))' \
-			"$work_state" >/dev/null; then
+		# then delivers it), a hold never reported stale, since it ends when
+		# the owner opens it. The row's kind now decides, not the kind read at
+		# registration. A wait registered in place on a session whose row is a
+		# background one is held too, as asked, but under a hold that is
+		# reported stale like any other: nothing reopens a background session.
+		if [ "$kind" != background ] &&
+			jq -e --arg s "$sid" 'any(.pending[$s].events[]?; .kind == "wait")' "$work_state" >/dev/null; then
 			hold "$sid" "closed terminal session; a wait's wake goes only in place, once it is open again"
+			return
+		fi
+		if jq -e --arg s "$sid" 'any(.pending[$s].events[]?; .kind == "wait" and .in_place == true)' "$work_state" >/dev/null; then
+			hold "$sid" "stopped; a wait registered in place is woken only by a relay, once the session is open again"
 			return
 		fi
 		if [ -z "$cwd" ] || [ ! -d "$cwd" ]; then
@@ -2040,6 +2078,12 @@ stop_and_resume() { # stop_and_resume <session id> <config dir> <short id> <cwd>
 		# A live terminal session: someone is at it, and a stop would end it
 		# under them. Its events wait for a relay, or until it exits.
 		hold "$sid" "$why; live ${kind:-unknown-kind} session"
+		return
+	fi
+	# A wait registered in place is woken only by a relay, never a resume
+	# (#358), whatever its row says now.
+	if jq -e --arg s "$sid" 'any(.pending[$s].events[]?; .kind == "wait" and .in_place == true)' "$work_state" >/dev/null; then
+		hold "$sid" "$why; a wait registered in place is woken only by a relay"
 		return
 	fi
 	if [ -z "$cwd" ] || [ ! -d "$cwd" ]; then
@@ -2552,9 +2596,10 @@ wait_read() { # wait_read <id> <session key> <ref> <kind> <head> <bot> <timeout>
 	[ "$now" -ge "$next" ] || return 0
 	mkdir -p "$waits_dir" || return 0
 	# --timeout is this one read's budget (ONE READ, in pr-wait.sh's header),
-	# so no read holds the lock past it.
+	# so no read holds the lock past it; one cut off there counts as an
+	# outage (exit 7).
 	out=$(PR_WAIT_GH=$gh_bin PR_WAIT_NOW=$now bash "$pr_wait" "$kind" "${ref##*#}" -R "${ref%#*}" --head "$head" \
-		${bot:+--bot "$bot"} --once --state "$waits_dir/$id.json" --timeout 90s </dev/null 2>"$run_tmp/wait.err")
+		${bot:+--bot "$bot"} --once --state "$waits_dir/$id.json" --timeout 45s </dev/null 2>"$run_tmp/wait.err")
 	code=$?
 	# Its last line: "<kind> #<n> <sha12>: <state>[ <detail>]".
 	out=${out##*$'\n'}
@@ -2625,12 +2670,27 @@ wait_read() { # wait_read <id> <session key> <ref> <kind> <head> <bot> <timeout>
 	esac
 }
 
-waits_pass() { # reads each open wait that is due, and ends those that settled
-	local id key ref kind head bot timeout deadline
-	jq -r '(.waits // [])[] | [.id, .session_id, .pr, .for, .head, (.bot // ""), (.timeout | tostring), (.deadline | tostring)]
+waits_pass() { # reads each open wait that is due, and ends those that settled, within wait_budget
+	local id key ref kind head bot timeout deadline off start=$SECONDS left
+	# Every read holds the lock, which subscribe, unsubscribe and wait wait
+	# only five minutes for, and a slow GitHub can make each one take its
+	# whole budget. So the pass stops starting reads past wait_budget, and the
+	# waits take turns going first, as sessions do for delivery, so the same
+	# ones aren't always left for the next check.
+	off=$(jq -r '.wait_turn // 0 | floor' "$work_state")
+	jq -r --argjson off "$off" '(.waits // []) | length as $n
+		| if $n == 0 then empty else (.[($off % $n):] + .[:($off % $n)])[] end
+		| [.id, .session_id, .pr, .for, .head, (.bot // ""), (.timeout | tostring), (.deadline | tostring)]
 		| join("\u001f")' "$work_registry" >"$run_tmp/waits"
+	[ -s "$run_tmp/waits" ] || return 0
+	edit "$work_state" --argjson off "$off" '.wait_turn = $off + 1'
 	while IFS=$us read -r id key ref kind head bot timeout deadline; do
 		[[ $id =~ ^[0-9a-f]{8}$ ]] || continue
+		left=$((wait_budget - (SECONDS - start)))
+		if [ "$left" -le 0 ]; then
+			log "waits deferred: this check has read waits for $((SECONDS - start))s"
+			break
+		fi
 		wait_read "$id" "$key" "$ref" "$kind" "$head" "$bot" "$timeout" "$deadline"
 	done <"$run_tmp/waits"
 }
@@ -2698,6 +2758,10 @@ cmd_check() {
 		deliver "$sid"
 	done <"$run_tmp/sessions"
 	report_stale
+	# Stamped again as the check ends: a long one (delivery, slow reads) would
+	# otherwise leave a time too old for `wait`, which would refuse right
+	# after a healthy check.
+	edit "$work_state" --argjson t "${PR_NOTIFIER_NOW:-$(date -u +%s)}" '.checked_at = $t'
 	save_files
 	signups_done
 }

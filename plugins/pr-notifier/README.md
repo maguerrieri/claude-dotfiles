@@ -483,7 +483,7 @@ the turn:
   then waits in-turn. `unwait <ref> [--for <kind>]` drops a session's waits, and so do
   `unsubscribe` for that PR and dropping the session.
 - **Reading.** Each check runs the vendored `pr-wait.sh --once --state waits/<id>.json`
-  on each wait once a `wait_interval` (30 seconds): one read, with the clocks `--settle`
+  on each wait once a `wait_interval` (30 seconds), within `wait_budget`: one read, with the clocks `--settle`
   and `--idle` need kept in that file, so "CI is done on this head" has one definition
   and one test suite, the in-turn wait's. Its exit code decides: a settled state (0, 1,
   3, 5, 6) ends the wait with the state its last line names as the outcome (`green`,
@@ -504,11 +504,12 @@ the turn:
   resumed. It renders as a `- wait` line in its PR's block, under a header of its own
   when the wake carries nothing else (*The wake prompt*). A wait isn't a subscription:
   it reads the PR through `pr-wait.sh`, never its timeline, and its wake carries no other
-  PR event. **A terminal session is woken only in place**: a wait registered
-  `--in-place`, or any wait whose stopped session's row isn't a background one, is held
-  (`closed terminal session`, never reported stale) until the session is open and idle
-  again, then relayed. Resuming it would bring it back in the background after its owner
-  closed it.
+  PR event. **A terminal session is woken only in place**: a wait whose stopped
+  session's row isn't a background one, as delivery reads it, is held (`closed terminal
+  session`, never reported stale) until the session is open and idle again, then
+  relayed, since resuming it would bring it back in the background after its owner closed
+  it. A wait registered `--in-place` is never resumed or stopped either, whatever its row
+  says, but on a background row its hold is reported stale like any other.
 - **Seen from outside.** `status` lists each open wait with its deadline and last read,
   marks it `OVERDUE` once its deadline (in an outage, its next try), plus
   `outage_window` and `wait_grace`, has passed with the wait still open, which a running
@@ -809,6 +810,7 @@ budget of its own.
 | `outage_window` | `240` | Seconds a wait's reads may look like an outage before the outage ladder takes over, and how long each of its tries reads |
 | `wait_grace` | `300` | Seconds, past a wait's deadline and the outage window, before `status` calls it `OVERDUE` |
 | `wait_liveness` | `300` | Seconds since the last check within which `wait` still registers a wait |
+| `wait_budget` | `60` | Seconds of wait reads in one check (each read's own budget is 45), past which no read starts and the rest wait for the next check; the waits take turns going first |
 
 The install sets `wake_path` to the user's full login-shell `PATH`, captured once, and
 the launchd job runs `check` with it as its own `PATH` too.
