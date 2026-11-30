@@ -130,8 +130,10 @@ Both print each match's author and whether its head is a fork's (a deleted fork 
 **`COORD`**
 ```bash
 gh api 'repos/{owner}/{repo}/issues/<epic_id>/comments' -f body="claim: <session> -> <files>"                 # post a marker
-bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/gh-rest-list.sh" 'repos/{owner}/{repo}/issues/<epic_id>/comments' | jq -r '.[].body'   # read existing markers
+me=$(gh api user -q .login)                                                                                       # the login your spawn tree posts as
+bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/gh-rest-list.sh" 'repos/{owner}/{repo}/issues/<epic_id>/comments' | jq -r --arg me "$me" '.[] | select(.user.login == $me) | .body'   # read the markers it posted
 ```
+Only your tree's login's markers count, and a second writer with write access stops the read, as the github tracker's `COORD` says.
 
 ## Pull requests (`SKILL.md`, `phases/finish.md`, `phases/epic.md`, `profiles/default.md`)
 

@@ -4,10 +4,11 @@
 # on an old rule. They check the docs' text, not a script: the spawner's
 # convergence test is a judgment call made in prose.
 #
-# - the profile's SPAWN_CAP payload is safe to embed in a double-quoted launch
-#   (no backtick, double quote, dollar sign or backslash), ends with its
-#   Budget: line, and carries each sentence a child needs to accept what its
-#   charter lets it do, the held-findings sentence included;
+# - the profile's SPAWN_CAP payload ends with its Budget: line and carries
+#   each sentence a child needs to accept what its charter lets it do, the
+#   held-findings sentence included (the launch feeds it through a quoted
+#   heredoc since #409, so its characters no longer matter: test-text-value.sh
+#   checks the launches);
 # - FINISH Step 1's held-findings check is the one definition of what a grant
 #   covers at the cap (its floor, home and record), each doc that lands a
 #   capped PR or relays a clearance points to it, and none keeps the old stop
@@ -50,8 +51,6 @@ ends_with() { # ends_with <string> <text>
 payload=$(awk '/^## SPAWN_CAP/ { on = 1; next } on { print } on && /Budget: rounds=[0-9]+"/ { exit }' "$profile" |
 	tr '\n' ' ' | sed -E -e 's/ +/ /g' -e 's/^.*briefing: "//' -e 's/(Budget: rounds=[0-9]+)".*$/\1/')
 record yes "SPAWN_CAP payload found" "$(starts_with "$payload" 'Implement and test, then stop')"
-record "" "SPAWN_CAP payload has no backtick, double quote, dollar sign or backslash" \
-	"$(printf '%s' "$payload" | tr -cd '`"$\\')"
 record yes "SPAWN_CAP payload ends with its Budget: line" "$(ends_with "$payload" 'Budget: rounds=5')"
 for sentence in \
 	'So does a finish clearance for your own PR from your Notify spawner' \

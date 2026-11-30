@@ -933,12 +933,12 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
   (#138 took 3 rounds, #140 took 1, #153 took 0). Before those passes #131 took 15 and #142 took
   12, and the late rounds were mostly spirals: fixes drawing findings about earlier fixes, each
   round re-caching a large context. The default was 15 until #175.
-- Keep the payload text free of
-  backticks, double quotes, `$`, and backslash — it gets embedded in the spawn command's double-quoted
-  argument (`phases/spawn.md` Step 3 / `phases/epic.md` Step 5), where a backtick or `$` triggers shell substitution,
-  an unescaped double quote ends the argument early, and a backslash escapes the next character.
-  (Single quotes and apostrophes inside the text are fine; the quotes wrapping the payload above are
-  just this note's delimiters, not part of it.)
+- The payload rides the launch prompt's single-quoted heredoc (`phases/spawn.md` Step 3 /
+  `phases/epic.md` Step 5), where the shell expands nothing, so any character is safe in it, and
+  it is one paragraph, so no line of it can close the heredoc early. (The quotes wrapping the
+  payload above are just this note's delimiters, not part of it.) Until #409 the launch put the
+  briefing in a double-quoted argument, and the payload had to avoid backticks, double quotes, `$`
+  and backslashes; the briefing around it, which can carry an issue's own text, never could.
 
 ## EPIC
 - Reuses `SPAWN_CAP` for every child spawned during the epic fan-out (default: implement + test,
