@@ -22,10 +22,13 @@
 # root hooks.json registers no SessionStart. The first model call of each turn
 # stands in for both: every headless turn is a resume.
 #
-# Inert without a marker. Every agy run on the machine runs this (reviewer runs
-# included), so a conversation with no role marker must not be able to tell it
-# is installed: no output, no injected text, no file touched, exit 0. The
-# check uses bash builtins only, so an unpinned run starts no jq. Antigravity
+# Inert without a marker. Every agy run on the machine runs this, so a
+# conversation with no role marker must not be able to tell it is installed:
+# no output, no injected text, no file touched, exit 0. The check uses bash
+# builtins only, so an unpinned run starts no jq. A marker whose first line is
+# none of the three roles (a hand-written `reviewer` one: roles/reviewer.md is
+# a charter, not a role, and role-marker.sh won't pin it) gets nothing either,
+# since every script this runs reads such a marker as no role. Antigravity
 # reads any JSON object without a "decision" from a PreToolUse hook as a deny,
 # so this prints nothing at all when it has no opinion.
 #
@@ -150,6 +153,10 @@ PreInvocation)
 		opening=${charter%%$'\n'*}
 		opening=${opening%% (*}
 		transcript=$(printf '%s' "$input" | jq -r '.transcriptPath // empty' 2>/dev/null)
+		# Antigravity gives an absolute path. Anything else is no transcript, so
+		# no relative path is read from the plugin folder and no path reaches
+		# grep or tail as an option.
+		case "$transcript" in /*) ;; *) transcript= ;; esac
 		since=$recharter_bytes
 		if [ -n "$transcript" ] && [ -f "$transcript" ]; then
 			# -a: a transcript grep would call binary is still read.

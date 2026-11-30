@@ -164,6 +164,20 @@ record allow "implementer with its issue and notify lines: still read by its fir
 record deny "implementer with its issue line: a spawn is still denied" \
 	"$(decision "$(run_hook $'implementer\nissue: 395' PreToolUse "$(command_payload "$spawn")")")"
 
+# --- A marker that holds no role ---------------------------------------------
+# roles/reviewer.md is a charter beside the three tiers, never one a marker
+# pins (role-marker.sh refuses it), so a hand-written reviewer marker gets
+# nothing here, like any other first line that names no role, and is left as
+# it is.
+for role in reviewer bogus; do
+	record "" "$role marker: an issue spawn prints nothing" "$(run_hook "$role" PreToolUse "$(command_payload "$spawn")")"
+	record "" "$role marker: an edit prints nothing" "$(run_hook "$role" PreToolUse "$(tool_payload write_file '{"Path":"/repo/x","Content":"x"}')")"
+	record "" "$role marker: nothing injected" "$(run_hook "$role" PreInvocation "$(invocation_payload 0)")"
+	record 0 "$role marker: exit 0" "$(cat "$tmp/status")"
+	record "$cid=$role|" "$role marker: the roles dir holds the marker alone, unchanged" \
+		"$(for f in "$roles_dir"/*; do printf '%s=%s' "$(basename "$f")" "$(tr '\n' '|' <"$f")"; done)"
+done
+
 # --- PreToolUse: the planner's edit gate -------------------------------------
 # No foreign planner exists yet, but the same script answers: an edit asks.
 
@@ -258,6 +272,20 @@ chmod 000 "$transcript"
 record 1 "implementer: an unreadable transcript injects" \
 	"$(injected "$(run_hook implementer PreInvocation "$(invocation_payload 0 "$transcript")")" | grep -c '^# Role: Implementer')"
 chmod 600 "$transcript"
+# Only an absolute transcriptPath is read. A relative one, here naming a
+# transcript that holds the charter in the hook's working directory, is no
+# transcript, so the charter goes in; so does one that would read as an option.
+mkdir -p "$tmp/ws"
+jq -nc --arg c "$text" '{type: "SYSTEM_MESSAGE", content: $c}' >"$tmp/ws/t.jsonl"
+cp "$tmp/ws/t.jsonl" "$tmp/ws/-n"
+for rel in t.jsonl ./t.jsonl -n; do
+	rm -rf "$roles_dir" && mkdir -p "$roles_dir" && printf 'implementer\n' >"$roles_dir/$cid"
+	out=$(invocation_payload 0 "$rel" | (cd "$tmp/ws" && CLAUDE_SESSION_ROLES_DIR="$roles_dir" bash "$hook" PreInvocation))
+	record 1 "implementer: a transcriptPath of '$rel' isn't read, so the charter goes in" \
+		"$(injected "$out" | grep -c '^# Role: Implementer')"
+done
+out=$(invocation_payload 0 "$tmp/ws/t.jsonl" | (cd "$tmp/ws" && CLAUDE_SESSION_ROLES_DIR="$roles_dir" bash "$hook" PreInvocation))
+record "" "implementer: the same transcript by its absolute path is read" "$out"
 
 # A planner or coordinator also gets its one-line reminder, every turn.
 out=$(injected "$(run_hook planner PreInvocation "$(invocation_payload 0)")")
