@@ -84,10 +84,11 @@ def normalize:
 
 # The path, then a word that isn't `show`: one whose text doesn't show (it holds
 # a $, a backtick or an emptied quoted string), or any plain word that isn't a
-# path or an option. The script's one option, --antigravity, comes before its
-# subcommand, so it is skipped and the word after it is the one tested.
+# path or an option. (role-guard.sh drops the script's one option,
+# --antigravity, before this runs, so the subcommand after it is the word
+# tested.)
 def write_re:
-  "ROLE_MARKER_SH(?![\\w.-])[ \\t]+(?:--antigravity[ \\t]+)?(?!show(?![^\\s;&|()<>]))"
+  "ROLE_MARKER_SH(?![\\w.-])[ \\t]+(?!show(?![^\\s;&|()<>]))"
   + "(?:[^\\s;&|()<>]*(?:[$`]|\"\"|'')|(?![-+])[^\\s;&|()<>/.]+(?![^\\s;&|()<>]))";
 
 (.agent_id // "") != ""
