@@ -295,14 +295,20 @@ record 1 "the prompt carries the focus from stdin, as written" "$(grep -cxF 'Loo
 record 1 "the prompt carries the focus's second line" "$(grep -cx 'A second line.' "$o/prompt.txt")"
 record no "nothing in the focus ran" "$([ -e "$repo/pwned" ] && echo yes || echo no)"
 
-# An at sign that could attach a file (a line's start, after whitespace) goes
-# fullwidth in the prompt; one inside a word or a path stays.
-printf '%s\n' 'see @~/x.txt, mail a@b.c, and `files/@types/y`' '@start' >"$tmp/focus"
+# An at sign that could attach a file goes fullwidth in the prompt: anything
+# but a letter, a digit, `.`, `/`, `_` or `-` before it (a line's start, a
+# space, a quote, a Unicode space, another at sign). An address and a path
+# keep theirs.
+printf '%s\n' 'see @~/x.txt, mail a@b.c, and `files/@types/y`' '@start' '(@paren "@quote' \
+	"$(printf 'nbsp\302\240@x')" '@@twice' >"$tmp/focus"
 next_out
 record 0 "codex: a focus with at signs" "$(run codex --base "$base" --focus - --out "$o" <"$tmp/focus")"
-record 1 "an at sign after whitespace goes fullwidth" "$(grep -cF 'see ＠~/x.txt, mail a@b.c, and `files/@types/y`' "$o/prompt.txt")"
+record 1 "an at sign after whitespace goes fullwidth; an address and a path keep theirs" "$(grep -cF 'see ＠~/x.txt, mail a@b.c, and `files/@types/y`' "$o/prompt.txt")"
 record 1 "an at sign at a line's start goes fullwidth" "$(grep -cx '＠start' "$o/prompt.txt")"
-record 0 "no attachable at sign is left" "$(grep -cE '(^|[[:space:]])@' "$o/prompt.txt")"
+record 1 "an at sign after a paren or a quote goes fullwidth" "$(grep -cxF '(＠paren "＠quote' "$o/prompt.txt")"
+record 1 "an at sign after a Unicode space goes fullwidth" "$(grep -cxF "$(printf 'nbsp\302\240＠x')" "$o/prompt.txt")"
+record 1 "two adjacent at signs both go fullwidth" "$(grep -cx '＠＠twice' "$o/prompt.txt")"
+record 0 "no attachable at sign is left" "$(LC_ALL=C grep -cE '(^|[^A-Za-z0-9./_-])@' "$o/prompt.txt")"
 
 # A CDPATH can't send a relative --out elsewhere.
 mkdir -p "$priv/cdp/rel-out" "$priv/work"
@@ -456,11 +462,14 @@ rm -f "$repo/relcodex"
 record 2 "--out inside the repository is refused" "$(run codex --base "$base" --out "$repo/review-out")"
 record no "the refused --out is removed" "$([ -e "$repo/review-out" ] && echo yes || echo no)"
 
-# A PR's .agents or .gemini directory goes into agy's bundle renamed, so the
-# harness never reads it as its own config; Codex's bundle keeps the names.
+# Every directory of the change starting with `.` goes into agy's bundle with
+# `.pr` appended, so the harness never reads one as its own config, whatever
+# its case; appending can't map two paths to one. Codex's bundle keeps them.
 g switch -q -c agentcfg
 w .agents/hooks.json '{"x": 1}\n'
 w docs/.gemini/settings.json '{"y": 2}\n'
+w .Agents2/plugins.json '{"z": 3}\n'
+w .agents.pr/hooks.json '{"w": 4}\n'
 g commit -q -m agentcfg
 agentcfg=$(g rev-parse HEAD)
 g switch -q main
@@ -469,13 +478,38 @@ next_aout
 record 0 "agy: a PR's agent config" "$(run agy --base "$head" --head "$agentcfg" --out "$o")"
 record '{"x": 1}' "agy: .agents is copied as .agents.pr" "$(cat "$o/bundle/files/.agents.pr/hooks.json")"
 record '{"y": 2}' "agy: a nested .gemini is copied as .gemini.pr" "$(cat "$o/bundle/files/docs/.gemini.pr/settings.json")"
+record '{"z": 3}' "agy: any dot directory, any case, gets .pr" "$(cat "$o/bundle/files/.Agents2.pr/plugins.json")"
+record '{"w": 4}' "agy: a .agents.pr of the change becomes .agents.pr.pr, no collision" "$(cat "$o/bundle/files/.agents.pr.pr/hooks.json")"
 record no "agy: no .agents under files/" "$([ -e "$o/bundle/files/.agents" ] && echo yes || echo no)"
-record 1 "agy: the prompt explains the rename" "$(grep -c 'as `.agents.pr` or `.gemini.pr`' "$o/prompt.txt")"
+record 1 "agy: the prompt explains the rename" "$(grep -c 'with `.pr` appended' "$o/prompt.txt")"
 record 1 "agy: the listing keeps the repository path" "$(grep -cxF -- '- `.agents/hooks.json`' "$o/prompt.txt")"
+
+# Two paths that land on one file in the bundle (names differing only in case,
+# on a case-insensitive volume) end the call, never show one of them. Built in
+# the index, since such a work tree can't hold both.
+blob=$(printf 'one\n' | g hash-object -w --stdin)
+blob2=$(printf 'two\n' | g hash-object -w --stdin)
+g switch -q -c casecoll
+g update-index --add --cacheinfo "100644,$blob,Case.txt"
+g update-index --add --cacheinfo "100644,$blob2,case.txt"
+g commit -q -m casecoll
+casecoll=$(g rev-parse HEAD)
+g reset -q --hard
+g switch -q -f main
+printf 'echo uncommitted\n' >"$repo/a.sh"
+touch "$priv/CaseProbe"
+if [ -e "$priv/caseprobe" ]; then want=2; else want=0; fi
+rm -f "$priv/CaseProbe"
+next_out
+record "$want" "two paths that land on one file end the call (exit 2 on a case-insensitive volume)" \
+	"$(run codex --base "$head" --head "$casecoll" --out "$o")"
+if [ "$want" = 2 ]; then
+	record 1 "the collision says it's the change's doing" "$(grep -c "the change's doing, not the machine's" "$tmp/stderr")"
+fi
 next_out
 record 0 "codex: a PR's agent config" "$(run codex --base "$head" --head "$agentcfg" --out "$o")"
 record '{"x": 1}' "codex: .agents keeps its name" "$(cat "$o/bundle/files/.agents/hooks.json")"
-record 0 "codex: no rename note" "$(grep -c '.agents.pr' "$o/prompt.txt")"
+record 0 "codex: no rename note" "$(grep -c 'with `.pr` appended' "$o/prompt.txt")"
 
 # A file named in UTF-8 is copied like any other; one with a control
 # character in its name, which git prints quoted, is listed as not copied.
