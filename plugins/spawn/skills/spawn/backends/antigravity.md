@@ -69,22 +69,23 @@ same way before comparing, or a path through a symlink matches nothing:
 
 ```bash
 records=$(mktemp)
-if ! dir=$(cd -P -- "$launch_dir" >/dev/null && pwd -P); then echo "lookup failed: the launch dir doesn't resolve"
+if [ -z "${launch_dir:-}" ]; then echo "lookup failed: no launch dir"
+elif ! dir=$(cd -P -- "$launch_dir" >/dev/null && pwd -P); then echo "lookup failed: the launch dir doesn't resolve"
 elif ! "$HOME/.local/bin/pr-notifier" antigravity status > "$records"; then
   echo "lookup failed: the listing failed$(jq -r '[.[]? | select(.unreadable == true) | .handle | strings]
     | select(length > 0) | ", with unreadable launch records: " + join(" ")' "$records" 2>/dev/null)"
 elif ! jq -e 'type == "array"' "$records" >/dev/null 2>&1; then
   echo "lookup failed: the listing isn't the runner's JSON array"
 else
-  jq --arg dir "$dir" --argjson ps '["<prefix>"]' \
+  jq --arg dir "$dir" \
     '[.[] | select(.dir == $dir)
-          | select((.name // "") as $n | any($ps[]; . as $p | $n | startswith($p)))
+          | select((.name // "") as $n | any($ARGS.positional[]; . as $p | $n | startswith($p)))
           | .class = (if .running == true then "running"
                       elif (.conversation_id | type) == "string" then "resumable"
                       elif (.turns // 0) == 0
-                           and now - (.launched_at | fromdateiso8601? // 0) < 120 then "starting"
+                           and now - (.launched_at | fromdateiso8601? // 0) < 60 then "starting"
                       else "unstarted" end)]
-     | sort_by(.launched_at)' "$records"
+     | sort_by(.launched_at)' "$records" --args "<prefix>"
 fi
 rm -f "$records"
 ```
@@ -93,12 +94,22 @@ rm -f "$records"
 `resumable`: no turn running, and the conversation exists (its first turn
 showed its id). `starting`: a launch under way, its record written and its
 first turn not yet begun, in the moment before the runner takes the
-conversation's lock; it counts as `running` below. `unstarted`: no turn
-running and no conversation id, so its first turn ended before `agy` showed
-one (or never began, over two minutes after its launch, which waits one
-minute for it), and there is nothing to resume. The `cd` prints nothing even
-where a `chpwd` hook or `CDPATH` would, so `dir` holds the path alone. End a
-prefix at a delimiter, as on the local backend. A `lookup failed:` line in
+conversation's lock; it counts as `running` below. Only for a minute, the
+runner's own start wait: a launch whose turn hadn't begun by then was stopped
+and reported failed, so its record is `unstarted` from then on, and a retry
+launches fresh. `unstarted`: no turn running and no conversation id, so its
+first turn ended before `agy` showed one, or never began, and there is
+nothing to resume.
+
+Resolve `launch_dir` in the same Bash call as the lookup, as
+`backends/local.md` says: an empty one prints `lookup failed:`, since under
+zsh `cd ""` would otherwise land in the current directory. The `cd` prints
+nothing even where a `chpwd` hook or `CDPATH` would, so `dir` holds the path
+alone. Each name prefix is one double-quoted argument after `--args` (add one
+per spelling, as the local backend's alternate prefix); a name follows the
+launch's rule below, with no `$`, backtick, `"` or `\`, so double quotes keep
+it whole, an apostrophe included. End a prefix at a delimiter, as on the local
+backend. A `lookup failed:` line, or any output that isn't a JSON array, in
 place of the array means **you don't know**, never "no match": report it and
 launch nothing, as the local backend does for a listing that fails, since a
 launch over a session you couldn't see starts a second conversation. The
@@ -148,8 +159,9 @@ notices.
 - **75** (`queued`): a turn was running after all, so the wake runs as the next
   one, or the next check delivers it.
 - **69** (`failed: dropped (<reason>)`): nothing can wake that session again
-  (its launch directory is gone, its launch record is gone, or its first turn
-  ended without showing a conversation id), so the notifier dropped it with its
+  (its launch directory is gone, its first turn ended without showing a
+  conversation id, or its launch record went after the notifier had taken the
+  handle; one already gone answers 1, below), so the notifier dropped it with its
   subscriptions, waits and held wakes, and nothing retries. For the unit, that
   session is over: launch fresh, and say why in the report, as the local
   backend does for a session whose launch directory is gone.
