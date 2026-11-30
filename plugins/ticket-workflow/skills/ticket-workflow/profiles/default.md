@@ -825,8 +825,9 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
   instead, on cloud the harness's (reviews, review comments, CI failures) and locally the
   pr-notifier's (the owner's and review bots' activity), which START subscribes your PR to at
   each hand-back where it is installed. Wait on CI in-turn after a push,
-  and keep waiting in-turn while a requested review is still pending on your head; once you have
-  handed back at the reviewed stopping point, stop — the coordinator or a human wakes you if
+  and keep waiting in-turn while a review bot's requested review is still pending on your head
+  (never the owner's review request, which your hand-back makes so the PR waits on them, not on
+  you); once you have handed back at the reviewed stopping point, stop — the coordinator or a human wakes you if
   needed. When woken after handing back at your review-round cap, re-read the Review rounds line
   in your PR body: a cap there above your round count is a raise, whoever wrote it, so resume the
   review loop. Act too on a cap call your spawner sends about your own PR (a rewrite, a split or a

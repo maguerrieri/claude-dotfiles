@@ -471,4 +471,12 @@ record "POST $writes_to reviewers[]=maguerrieri" "START Step 9's request runs as
 run_doc "$skill/SKILL.md" 'owner-review.sh" clear <pr url>' STUB_PENDING=maguerrieri:User
 record "DELETE $writes_to reviewers[]=maguerrieri" "START Step 9's clear runs as documented" "$writes"
 
+# Step 9's wording: the cloud no-op is the subscribe's alone, and only a
+# blocker the session must clear itself takes the PR out of the queue.
+doc_has() { grep -cF -- "$2" "$1"; }
+record 1 "Step 9 names the subscribe as the no-op on cloud" "$(doc_has "$skill/SKILL.md" 'The subscribe is a no-op on cloud')"
+record 0 "Step 9 has no unnamed no-op that reads as covering the request" "$(doc_has "$skill/SKILL.md" "It's a no-op on cloud")"
+record 1 "a blocker the session must clear itself clears the request" "$(doc_has "$skill/SKILL.md" 'A hand-back that reports a blocker this session must clear itself')"
+record 1 "a block that waits on the owner leaves the request" "$(doc_has "$skill/SKILL.md" 'leaves the request as it stands, since the PR waits on them')"
+
 finish
