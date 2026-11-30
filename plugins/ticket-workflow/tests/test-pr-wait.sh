@@ -460,6 +460,10 @@ record "ci #7 aaaaaaaaaaaa: green 1 passed|exit 0" 'required: classic protection
 fx branches_main '{"protection":{"enabled":true,"required_status_checks":{"enforcement_level":"everyone","contexts":["lint"]}}}'
 record "ci #7 aaaaaaaaaaaa: timeout after 1s; last: pending required check(s) not reported yet: lint (1 passed so far)|exit 4" \
 	'required: classic protection that lists contexts only' "$(run ci 7 --head "$A" --interval 1s --timeout 1s)"
+fx branches_main "$(classic everyone lint:-1)"
+fx "commits_${A}_check-runs" "$(runs hooks:completed:success lint:completed:success:1:99)"
+record "ci #7 aaaaaaaaaaaa: green 2 passed|exit 0" "required: classic protection's app -1 is any app" "$(run ci 7 --head "$A" --interval 0)"
+fx "commits_${A}_check-runs" "$(runs hooks:completed:success)"
 fx branches_main "$(classic everyone check:15368)"
 fx rules_branches_main "$(rules check:15368)"
 record "ci #7 aaaaaaaaaaaa: timeout after 1s; last: pending required check(s) not reported yet: check (1 passed so far)|exit 4" \
@@ -498,6 +502,11 @@ record "ci #7 aaaaaaaaaaaa: green 1 passed|exit 0" "required: or a 403 that isn'
 record "ci #7 aaaaaaaaaaaa: green 1 passed|exit 0" "required: a base branch GitHub can't find (a 404)" \
 	"$(STUB_ERR_KEY=branches_main STUB_ERR='gh: Branch not found (HTTP 404)' run ci 7 --head "$A" --interval 0)"
 record 1 'required: leaves out classic protection with a warning' "$(grep -c "can't read the branch protection of main" "$tmp/err")"
+record "ci #7 aaaaaaaaaaaa: unavailable GitHub looks unavailable (a read failed 3 times in a row: HTTP 502: Bad Gateway); try again later|exit 7" \
+	'required: rulesets it will not show, then a branch read failing like an outage' \
+	"$(PR_WAIT_TRANSIENT_ATTEMPTS=3 STUB_ERR_KEY=rules_branches_main STUB_ERR='gh: Not Found (HTTP 404)' STUB_FAIL_KEY=branches_main run ci 7 --head "$A" --interval 0)"
+record "1 1" 'required: reads the rulesets, and warns, once across the retries' \
+	"$(calls rules/branches/main) $(grep -c "can't read the rulesets of main" "$tmp/err")"
 record "ci #7 aaaaaaaaaaaa: unavailable GitHub looks unavailable (a read failed 2 times in a row: You have exceeded a secondary rate limit (HTTP 403)); try again later|exit 7" \
 	'required: a rate-limited rules read is an outage, not a missing ruleset' \
 	"$(PR_WAIT_TRANSIENT_ATTEMPTS=2 STUB_ERR_KEY=rules_branches_main STUB_ERR='You have exceeded a secondary rate limit (HTTP 403)' run ci 7 --head "$A" --interval 0)"
