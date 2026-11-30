@@ -444,7 +444,7 @@ Add `--owner <login>` (or `--owner none`) when Step 0 found an `Owner review:` l
 bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/owner-review.sh" clear <pr url>
 ```
 
-Its next hand-back requests again. A resumption that pushes nothing leaves the request alone. A failed `clear` never holds back the push: push anyway, and put its line in the next hand-back's report. GitHub sends no notification for a removed request (its notification reasons have none), so the owner hears nothing until the PR is ready again. A review the owner submits clears the request on GitHub's side, so a later hand-back on a new head asks again too.
+Its next hand-back requests again. A resumption that pushes nothing leaves the request alone. A failed `clear` never holds back the push: push anyway, and put its line in the next hand-back's report. A hand-back that reports a blocker in place of a ready PR (a `blocked:` ping, or CI it can't fix: Step 8) runs `clear` in place of `request`, so the queue keeps only PRs that are ready, and the report says the PR is out of it until the blocker is gone. GitHub sends no notification for a removed request (its notification reasons have none), so the owner hears nothing until the PR is ready again. A review the owner submits clears the request on GitHub's side, so a later hand-back on a new head asks again too.
 
 ---
 
