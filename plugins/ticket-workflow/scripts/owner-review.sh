@@ -12,8 +12,9 @@
 #
 # The owner is one login, picked in this order:
 #   - --owner <login>, which the caller passes from the repo's Owner review:
-#     line (SKILL.md Step 0); --owner none, in any case, turns both
-#     subcommands off, so a login spelled none can't be named there
+#     line (SKILL.md Step 0), bare or with GitHub's leading @ (one is
+#     dropped); --owner none, in any case, turns both subcommands off, so a
+#     login spelled none can't be named there
 #   - the repo's owner, when a user owns the repo
 #   - an organization's repo: its one admin collaborator, the sessions' own
 #     login aside. With several, nobody: any one of them might not be the
@@ -88,7 +89,7 @@ while [ $# -gt 0 ]; do
 	case $1 in
 	--owner)
 		[ $# -ge 2 ] && [ -z "$have_owner" ] || usage
-		owner=$2
+		owner=${2#@}
 		have_owner=1
 		shift 2
 		;;
