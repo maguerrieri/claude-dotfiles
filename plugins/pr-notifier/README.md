@@ -656,7 +656,7 @@ doesn't reach:
 
 ```bash
 "$HOME/.local/bin/pr-notifier" wake <harness> <handle> [--pr <owner>/<repo>#<n>]
-"$HOME/.local/bin/pr-notifier" wake claude <spawner> --turn-ended <harness>:<handle> [--result ok|timeout|failed]
+"$HOME/.local/bin/pr-notifier" wake claude <spawner> --turn-ended <harness>:<handle> [--result ok|timeout|failed|cutoff]
 ```
 
 - **It carries no message.** It takes no text argument, so it can't carry content: its
@@ -735,9 +735,14 @@ printf '%s' "$briefing" | "$HOME/.local/bin/pr-notifier" antigravity launch --di
   ticket-workflow script the child runs takes it for its spawner. The print timeout is an
   hour by default (at most six), since `agy`'s default waits forever; a hard stop five
   minutes past it covers an `agy` that hangs. The allow list is `command(git)` and
-  `command(gh)`, plus each `--allow`: what a headless `agy` needs to run START's commands
+  `command(gh)`, plus each `--allow`, plus, built each turn, a rule per ticket-workflow
+  script (`command(bash <root>/scripts/<name>.sh)`) in each copy the child may run outside
+  its workspace (`agy`'s global install and the spawner's own, never a copy under the
+  launch directory, such as `.agents/plugins/`, which the agent can write without review)
+  and one for the notifier's stable path (#417): what a headless `agy` needs to run START's commands
   at all, since its print mode otherwise sends every unsandboxed command to its own
-  reviewers and refuses `gh pr create` (the spike, #383). There is no deny list, as there
+  reviewers and refuses `gh pr create` (the spike, #383), and a refusal there cuts the
+  turn off (`cutoff`, below). There is no deny list, as there
   is none for a Claude implementer (#374): a foreign child is held by its briefing.
   **What the rules approve**: a `command(…)` rule matches by token prefix, so
   `command(git)` approves every `git` command and `command(gh)` every `gh` command,
@@ -751,9 +756,25 @@ printf '%s' "$briefing" | "$HOME/.local/bin/pr-notifier" antigravity launch --di
   account` (tested on 1.5.20, 2026-11-30).
 - **Outcomes come from exit codes**, never from output text, as #380's waits do: 0 `ok`,
   3 `timeout` (`agy`'s print timeout fired; the conversation resumes), anything else
-  `failed`. The only thing read from the output is the stream's first event, `init`, for
-  the conversation id and the moment the turn started; the rest is dropped unread. On a
-  failure, `agy`'s first stderr line is kept as the record's `error`, for people to read.
+  `failed`. With one exception the exit code can't make: a turn print mode cut off still
+  exits 0 (#418). A call that needs a confirmation headless mode can't ask for (one `agy`'s
+  reviewers didn't pass, or an `ask` rule) is auto-denied, and `agy` ends the turn there
+  (`CancelCascadeInvocation`). Its stream's last event, `result`, then lists the refusal
+  in `denied_actions` (`[{"action":"command","display_name":"Bash"}]`), and the runner
+  records the turn as `cutoff`. A refusal by a deny rule doesn't end the turn and leaves
+  `denied_actions` null (both tested on 1.5.20, an `ask` rule standing in for the
+  reviewers' refusal #397 saw; the same headless auto-deny, not reproduced with the
+  reviewers themselves). So two structured fields are all the runner reads from the
+  output: `init`'s conversation id and start, and `result`'s count of denied actions;
+  the rest is dropped unread. On a failure, `agy`'s `error:` line (else its last stderr
+  line) is kept as the record's `error`, for people to read.
+- **What a rule matches.** `agy` matches a `command(…)` rule against a call's leading
+  tokens, parsed as a shell would (a quoted path matches an unquoted rule: tested with a
+  deny rule). A compound command (`cd <dir> && …`, `…; echo $?`, a pipe) never matches
+  one: `agy`'s own safety check flags the shell operators first, and the call goes to its
+  reviewers, whose refusal cuts the turn off (#417). So a foreign child issues one plain
+  command per call: `git -C <worktree> …` and `gh … -R <owner>/<repo>` rather than `cd …
+  &&`, and no `; echo $?`.
 - **One turn per conversation.** A turn holds the conversation's lock (`lock/`, with the
   runner's pid and the pid of the `agy` it started); liveness is either pid alive and a
   runner or an `agy` respectively, since `agy` exposes no run state from outside. So a
@@ -777,13 +798,15 @@ printf '%s' "$briefing" | "$HOME/.local/bin/pr-notifier" antigravity launch --di
   ended without showing one. A conversation `agy` no longer has can't be told by exit code
   from any other failure, so it is retried hourly and reported stale, never dropped. A
   session held because its turn is running isn't reported stale, however long the turn.
-- **The prompt's path.** The wake text reaches the runner on its stdin, never as one of
-  its arguments, and is kept in memory only. But `agy -p` takes the prompt as its own
-  argument, so while a turn runs, its prompt (a briefing, or a wake's text) is in `agy`'s
-  command line, which any local user's `ps` shows, as a resume's prompt is in
-  `claude --bg --resume`'s. `agy`'s `--input-format stream-json` would take it on stdin,
-  but its message schema isn't documented (a message needs an `event` field; untested
-  beyond that), so the runner doesn't use it yet.
+- **The prompt's path.** A prompt (a briefing, or a wake's text) is never in a command
+  line, where any local user's `ps` would show it for the whole turn. It reaches the
+  runner on stdin and is kept in memory only. `agy` takes it on stdin too: `-p ''` with
+  `--input-format stream-json` and one message, `{"event":"user","message":{"role":"user",
+  "content":"…"}}` (its schema isn't documented; found by probing 1.5.20, and tested live,
+  a resumed conversation and multi-line content included). The runner passes it to
+  `perl` in the exec chain through the environment, which only this user can read, and
+  `perl` writes it into a pipe from a forked child, drops it from the environment, and
+  execs `agy` with that pipe as stdin.
 - **The turn-end wake** runs the CLI the turn started from, or the stable path once a
   plugin update has pruned that version's directory during a turn of up to six hours.
 - **State**: one directory per user, `$PR_NOTIFIER_HOME/antigravity`, mode 700, this

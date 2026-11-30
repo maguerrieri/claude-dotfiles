@@ -307,10 +307,13 @@ PR https://github.com/<owner>/<repo>/pull/<n> <open|merged|closed>[ head=<sha>][
   before a `usage-reset` line), oldest first, every token checked:
   `mailbox[ pr=<PR url>] at=<time>`, a spawner's wake of a session it spawned: something
   may have been posted for you on your PR or your issue; and
-  `turn-ended session=<harness>:<handle> result=<ok|timeout|failed>[ pr=<PR url>] at=<time>`,
-  a session you spawned ended a turn, its result taken from the turn's exit code
-  (`timeout` is the harness's own time limit, after which the session can be woken to go
-  on). The PR, when there is one, is built from a checked ref, never a URL GitHub gave.
+  `turn-ended session=<harness>:<handle> result=<ok|timeout|failed|cutoff>[ pr=<PR url>] at=<time>`,
+  a session you spawned ended a turn, its result taken from the turn's exit code:
+  `timeout` is the harness's own time limit, after which the session can be woken to go
+  on; `cutoff` is a turn that exited 0 but was ended by the harness refusing a call it
+  couldn't ask anyone to confirm (Antigravity's print mode, read from a structured field
+  of its own stream), so the session didn't finish what it was doing. The PR, when there
+  is one, is built from a checked ref, never a URL GitHub gave.
   With nothing else in the wake, the first line is a fixed text of its own, `turn-ended`'s
   if there is one, else `mailbox`'s:
 

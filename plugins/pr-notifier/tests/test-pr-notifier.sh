@@ -4316,6 +4316,11 @@ record "turn-ended session=fake:child-1 result=timeout pr=https://github.com/o/r
 	"naming the child, its turn's result, and the child's PR from its wait" "$(prompt | sed -n 2p)"
 record "1|" "and the child's held wake went too, as its next turn" "$(cat "$STUB/fakes" 2>/dev/null)|$(wake_held fake:child-1)"
 record yes 'the child got the mailbox wake' "$(grep -q '^mailbox pr=https://github.com/o/r/pull/12 at=' "$STUB/fake.1" && echo yes || echo no)"
+# A turn the harness cut off (#418): its own result word, and the spawner can
+# tell it from ok without reading text.
+nt $((T + 35)) wake claude "$SID" --turn-ended fake:child-1 --result cutoff >/dev/null
+record "turn-ended session=fake:child-1 result=cutoff pr=https://github.com/o/r/pull/12 at=$(iso $((T + 35)))" \
+	'result=cutoff, a closed-set word of its own' "$(prompt 2 | sed -n 2p)"
 echo 1 >"$STUB/fake.rc"
 out=$(nt $((T + 40)) wake fake child-1)
 record "1|failed: wake-failed (fake) rc=1" "a harness's failure: failed (1), with the hold's reason" "$?|$out"
