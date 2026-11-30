@@ -333,8 +333,13 @@ echo 5 >"$STUB/agy.slow"
 	printf 'wake' | PR_NOTIFIER_AGY_START_WAIT=3 PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >"$tmp/dout"
 	echo $? >"$tmp/drc"
 ) &
+# Killed once its turn is recorded (a slower machine would otherwise kill it
+# before that, a failed start for another reason).
 i=0
-while [ ! -s "$state/$h/lock/pid" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+while { [ ! -s "$state/$h/lock/pid" ] || [ "$(rec "$h" '.turn != null')" != true ]; } && [ "$i" -lt 100 ]; do
+	sleep 0.1
+	i=$((i + 1))
+done
 kill -9 "$(cat "$state/$h/lock/pid")" 2>/dev/null
 pkill -f "$tmp/bin/agy" 2>/dev/null
 wait
