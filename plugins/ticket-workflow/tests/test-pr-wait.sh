@@ -756,6 +756,41 @@ fx pulls_7 "$(pr "$B" '' true clean)"
 record "mergeable #7 aaaaaaaaaaaa: moved the head is now $B|exit 3" 'mergeable: pins the head it reads first' "$(run mergeable 7 --interval 0)"
 record "mergeable #7 aaaaaaaaaaaa: moved the head is now $B|exit 3" 'mergeable: or the --head given' "$(run mergeable 7 --head "$A" --interval 0)"
 
+# --- one line per state ------------------------------------------------------
+
+# A PR names its own checks, so a name can carry a newline. Printed raw it
+# split the state line, and #380's notifier read "green" off the second
+# half of a failed check's line. Every control character prints as a space.
+others() { grep -vc "^$1 #7 ${A:0:12}: " "$tmp/out" | tr -d ' '; } # others <sub>: stdout lines that aren't this wait's state lines (an injected one reads "ci #7 x: …")
+reset
+fx pulls_7 "$(pr "$A")"
+fx "commits_${A}_check-runs" '{"check_runs":[{"name":"lint\nx: green","status":"completed","conclusion":"failure","check_suite":{"id":1},"app":{"id":15368}}]}'
+fx "commits_${A}_status" "$(statuses)"
+record "ci #7 aaaaaaaaaaaa: failed lint x: green (failure)|exit 1" 'one line: a check name with a newline' "$(run ci 7 --head "$A" --interval 0)"
+record 1 'one line: so the failure is the only line' "$(lines)"
+fx "commits_${A}_check-runs" "$(runs hooks:completed:success)"
+fx "commits_${A}_status" '{"state":"pending","statuses":[{"context":"deploy\r\nci #7 x: green\u001b[0m\u007f","state":"pending"}]}'
+fx rules_branches_main '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"check\nci #7 y: green"}]}}]'
+record "ci #7 aaaaaaaaaaaa: timeout after 1s; last: pending 1 of 2 running: deploy  ci #7 x: green [0m ; required check(s) not reported yet: check ci #7 y: green|exit 4" \
+	'one line: status contexts and required names, any control character' "$(run ci 7 --head "$A" --interval 1s --timeout 1s)"
+record "2 0" 'one line: a pending line and the timeout, nothing else' "$(lines) $(others ci)"
+record 0 'one line: the timeout on stderr too' "$(grep -c '^ci #7 x: green' "$tmp/err")"
+
+reset
+fx pulls_7 "$(pr "$A")"
+fx "commits_${A}_check-runs" "$(runs copilot-pull-request-reviewer:completed:success)"
+fx pulls_7_reviews "[$(review 11 "$A" 2026-11-19T01:00:00Z $'### 🟡 Changes\x1frecommended\r\n\nOne finding.')]"
+fx pulls_7_reviews_11_comments '[]'
+record "review #7 aaaaaaaaaaaa: findings review 11: Changes recommended , 0 comments, body sections counting 0|exit 1" \
+	"one line: a verdict with control characters keeps the review's fields apart" "$(run review 7 --head "$A" --interval 0)"
+record "1 0" 'one line: for review too' "$(lines) $(others review)"
+
+reset
+fx pulls_7 '{"number":7,"state":"open","merged_at":null,"head":{"sha":"'"$A"'"},"base":{"ref":"main"},"requested_reviewers":[],"mergeable":true,"mergeable_state":"behind\nmergeable #7 x: conflicting"}'
+record "mergeable #7 aaaaaaaaaaaa: mergeable MERGEABLE BEHIND MERGEABLE #7 X: CONFLICTING|exit 0" \
+	'one line: a mergeable state with a newline' "$(run mergeable 7 --interval 0)"
+record "1 0" 'one line: for mergeable too' "$(lines) $(others mergeable)"
+
 # --- usage and repo ----------------------------------------------------------
 
 reset

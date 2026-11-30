@@ -86,7 +86,9 @@
 # stream (one event per line). The final line is also the answer: for
 # mergeable its detail is "<mergeable> <mergeStateStatus>" in gh's uppercase
 # spelling (MERGEABLE BEHIND, say). A timeout or an error also goes to
-# stderr.
+# stderr. Each state is exactly one line: a control character in the text
+# GitHub supplies (a check's name, which a PR picks itself) prints as a
+# space. Even so, read the outcome from the exit code, not the line.
 #
 # Why a script: a hand-rolled wait loop whose check errors spins silently.
 # On sprue-works/cbeams#104 one used `gh --jq --arg`, which gh rejects
@@ -615,7 +617,7 @@ bot_copilot() {
 		| (.body // "") as $b
 		| [.id, .submitted_at,
 		   ($b | test("^\\s*(<!--[^>]*-->\\s*)?(## Copilot review overview\\s*)?Copilot was unable to review")),
-		   ((first($b | capture("###[ \\t]+(?<v>(🟢|🟡|🔵)[^\\n]*)")) // {v: ""}).v),
+		   ((first($b | capture("###[ \\t]+(?<v>(🟢|🟡|🔵)[^\\n]*)")) // {v: ""}).v | gsub("[[:cntrl:]]"; " ")),
 		   ([$b | scan("(Suppressed comments|Previously missed|Open) \\(([0-9]+)\\)") | .[1] | tonumber] | add // 0)]
 		| map(tostring) | join("\u001f")') || return 1
 	[ -z "$newest" ] || IFS=$sep read -r id at unable verdict sections <<<"$newest"
@@ -718,8 +720,15 @@ poll() { # one read of everything the subcommand needs
 }
 
 emit() { # a read that fails before the head is known prints "-" in its place
-	local shown=${sha:0:12}
-	printf '%s #%s %s: %s%s\n' "$sub" "$pr" "${shown:--}" "$state" "${detail:+ $detail}"
+	local shown=${sha:0:12} said
+	# The detail carries text from GitHub (check names, status contexts, a
+	# review's verdict, gh's error), and a PR names its own checks. A newline
+	# there would split the state line in two, and a caller reading the last
+	# line would read the wrong state (#380's notifier read "green" for a
+	# failed check), so every control character becomes a space. tr works on
+	# bytes, which never cuts a UTF-8 character: its bytes are all 0x80 and up.
+	said=$(printf '%s%s' "$state" "${detail:+ $detail}" | LC_ALL=C tr '\000-\037\177' ' ')
+	printf '%s #%s %s: %s\n' "$sub" "$pr" "${shown:--}" "$said"
 }
 
 remaining() { echo $((timeout - (SECONDS - start))); }
