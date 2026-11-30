@@ -31,7 +31,7 @@ else
   err=$("$pn" antigravity status 2>&1 >/dev/null); rc=$?
   if [ "$rc" -eq 2 ] && printf '%s\n' "$err" | grep -q '^usage: pr-notifier'; then
     echo "the pr-notifier at $pn has no Antigravity runner or wake (it predates #392)"
-  elif [ "$rc" -ne 0 ] || [ -n "$err" ]; then
+  elif [ "$rc" -ne 0 ]; then
     echo "the pr-notifier at $pn failed (exit $rc): $(printf '%s\n' "$err" | head -n 1)"
   elif ! command -v agy >/dev/null 2>&1; then echo "agy isn't on PATH"
   else echo ok; fi
@@ -45,12 +45,12 @@ the two arrived together, so its answer stands for `wake` too. Any line but
 printed. The `predates #392` line, or no pr-notifier at all, needs the
 pr-notifier plugin installed or updated (its `INSTALL.md`). A `failed` line is
 anything else, and its message says what: the stable path finding no installed
-plugin (exit 127), or a launch record the runner can't read. The runner skips
-such a record with an error on stderr, and exits 0 unless it was the last one
-it read, so any stderr counts as a failure here and in the lookup below: a
-listing missing a record would hide the session that record belongs to. Never
-fall back to a Claude session for the unit: the caller chose the harness, and a
-session on another one does other work under the same name.
+plugin (exit 127), or a launch record the runner can't read, which fails the
+whole listing (exit 1, naming the record). A record it can't read may be the
+very session a unit already has, so this is a stop, as in the lookup below:
+report it, and the owner looks at that record. Never fall back to a Claude
+session for the unit: the caller chose the harness, and a session on another
+one does other work under the same name.
 
 ## Find and resume before you spawn
 
@@ -68,10 +68,11 @@ runner records the launch dir's physical path (`cd -P`), so resolve yours the
 same way before comparing, or a path through a symlink matches nothing:
 
 ```bash
-records=$(mktemp); errs=$(mktemp)
+records=$(mktemp)
 if ! dir=$(cd -P "$launch_dir" && pwd -P); then echo "lookup failed: the launch dir doesn't resolve"
-elif ! "$HOME/.local/bin/pr-notifier" antigravity status > "$records" 2> "$errs" || [ -s "$errs" ]; then
-  echo "lookup failed: the listing failed: $(head -n 1 "$errs" | grep . || echo 'no message')"
+elif ! "$HOME/.local/bin/pr-notifier" antigravity status > "$records"; then
+  echo "lookup failed: the listing failed$(jq -r '[.[]? | select(.unreadable == true) | .handle | strings]
+    | select(length > 0) | ", with unreadable launch records: " + join(" ")' "$records" 2>/dev/null)"
 elif ! jq -e 'type == "array"' "$records" >/dev/null 2>&1; then
   echo "lookup failed: the listing isn't the runner's JSON array"
 else
@@ -83,7 +84,7 @@ else
                       else "unstarted" end)]
      | sort_by(.launched_at)' "$records"
 fi
-rm -f "$records" "$errs"
+rm -f "$records"
 ```
 
 `running`: a runner holds the conversation's lock, so a turn is under way.
@@ -92,37 +93,55 @@ showed its id). `unstarted`: no turn running and no conversation id, so its
 first turn ended before `agy` showed one, and there is nothing to resume. End a
 prefix at a delimiter, as on the local backend. A `lookup failed:` line in
 place of the array means **you don't know**, never "no match": report it and
-launch nothing, since a launch over a session you couldn't see starts a second
-conversation.
+launch nothing, as the local backend does for a listing that fails, since a
+launch over a session you couldn't see starts a second conversation. The
+runner's own listing fails (exit 1) when any launch record can't be read, and
+the line names each such record: it may be the unit's own session, so it stops
+the whole run, and the owner looks at that record.
 
-- **A `running` match**: the unit is live. Wake nothing and launch nothing;
-  report it. Its turn's end wakes the session that launched it, as every
-  turn's does.
+- **A `running` match**: the unit is live. Launch nothing, wake nothing and
+  adopt nothing, since the session its turn's end wakes may still be following
+  it; report it.
 - **A `resumable` match**: resume it (below), the newest when there are
   several, and name the others in the report.
 - **Only `unstarted` matches**: launch fresh, and name their handles in the
-  report.
+  report. Nothing can wake one (the notifier would drop it, as below), so a
+  fresh launch beside it starts no second conversation.
 - **Several units with one name**: pair them with matching rows one-to-one,
   newest first, as on the local backend.
 - **No match**: launch fresh (next section).
 
-**Resume by a wake**, never by a second launch:
+**Resume by adopting it, then a wake**, never by a second launch:
 
 ```bash
+"$HOME/.local/bin/pr-notifier" antigravity adopt <handle>
 "$HOME/.local/bin/pr-notifier" wake antigravity <handle>
 ```
 
-It answers on one line, and its exit code says the same: `delivered` (0), the
-next turn has started; `queued` (75), a turn was running after all, so the wake
-runs as the next one, or the next check delivers it; `failed: <why>` (1).
-Most failures are no reason to launch again: the notifier keeps the wake and
-retries it after a backoff, so a second launch could leave two conversations
-doing the unit. Report it with what it printed, and launch nothing. The
-exception is `failed: dropped (<why>)`: the notifier dropped the session and
-its records, as it does when the session's launch directory is gone, so
-nothing retries the wake and no turn can run there again. Then launch fresh
-and say why in the report, as the local backend does for a session whose
-launch directory is gone.
+**Adopt first.** Each turn's end wakes the session the launch record names as
+its spawner: the one that launched it, until another adopts it. `adopt`
+records the calling session (its `CLAUDE_CODE_SESSION_ID`, with its config
+root) in its place, and prints the handle, so the turn your wake starts, and
+any already running, ends by waking you. For a unit this session launched it
+changes nothing. A `failed:` adopt (no session id to record, a record it can't
+read) is no reason to skip the wake: the unit still resumes, its turn ends
+still wake its old spawner, and the report says so. When a launching session
+is gone and nobody adopts its unit, the runner's turn-end wake to it fails,
+which the unit's `runner.log` records and nothing else notices.
+
+**The wake** answers on one line, and its exit code says the same: `delivered`
+(0), the next turn has started; `queued` (75), a turn was running after all, so
+the wake runs as the next one, or the next check delivers it; `failed: <why>`
+(1). Most failures are no reason to launch again: the notifier keeps the wake
+and retries it after a backoff, so a second launch could leave two
+conversations doing the unit. Report it with what it printed, and launch
+nothing. The exception is `failed: dropped (<why>)`: the runner answered the
+delivery with exit 69, which means nothing can wake that session again (its
+launch directory is gone, its launch record is gone, or its first turn ended
+without showing a conversation id), so the notifier dropped it with its
+subscriptions, waits and held wakes, and nothing retries. For the unit, that
+session is over: launch fresh and say why in the report, as the local backend
+does for a session whose launch directory is gone.
 
 A wake carries no text. The resumed turn's prompt is the notifier's mailbox
 wake, `pr-notifier wake v1: your mailbox changed.`, a pointer that tells the
@@ -132,14 +151,6 @@ in its mailbox first, as a comment on its PR or issue (ticket-workflow's
 `messaging.md`, *A child on another harness*, from #393, has the forms), and a unit with
 neither resumes on its own context and the pointer alone. A wake takes no
 model and no name, and the session keeps its launch's.
-
-**Turn ends still wake the session that launched it.** The runner recorded
-that session as the unit's spawner at launch, and a wake doesn't change it. So
-a session that resumes a unit another session launched (a second planner, say)
-isn't woken when the turn it started ends: it learns how the turn went from the
-unit's PR and issue, or from the `last` in `pr-notifier antigravity status
-<handle>`. When the launching session is gone, the runner's turn-end wake to it
-fails, which its `runner.log` records and nothing else notices.
 
 ## Launch
 
@@ -175,7 +186,8 @@ also pipe into the command: a pipe and a heredoc on one command both feed stdin.
   `pr-notifier wake v1: a session you spawned ended a turn.` text, whose
   `turn-ended` line names the unit's session and the turn's `result=`. It is a
   pointer, like every wake: read the unit's PR and issue, or for a unit with
-  neither, `pr-notifier antigravity status <handle>`.
+  neither, `pr-notifier antigravity status <handle>`. It stays this session
+  until another one adopts the unit (*Find and resume*, above).
 - **What it may run.** Each turn's allow list is `command(git)` and
   `command(gh)`, which a headless `agy` needs to commit, push and open a PR at
   all. Every other command runs sandboxed first and goes to `agy`'s own
@@ -247,8 +259,8 @@ done
 Each line is a handle and one of four forms. `link` and its URL. `local`, the
 machine's name and the conversation id, when the serve isn't running or the
 instance can't be read. `-` when the record shows no conversation yet. `?` when
-the runner has no record for the handle (a mistyped one, say), which the report
-says rather than show the unit as starting. Every
+the runner has no record for the handle (a mistyped one, say) or can't read the
+one it has, which the report says rather than show the unit as starting. Every
 value in a link is checked against its shape first, so a value of any other
 shape leaves the `local` form, never a guessed link. Like a Claude session's
 link, these are the owner's own: in this report and pings, never in a PR, an
@@ -260,9 +272,10 @@ issue, a comment or a `COORD` marker.
 either direction, so a foreign unit's prompt carries no `Notify:`. What stands
 in for them:
 
-- **Up the edge**, the runner wakes the session that launched the unit at each
-  turn's end (*Launch*, above), and a ticket child posts its pings as comments
-  on its PR.
+- **Up the edge**, the runner wakes the unit's spawner at each turn's end: the
+  session that launched it, or the last one to adopt it (*Launch* and *Find
+  and resume*, above). A ticket child also posts its pings as comments on its
+  PR.
 - **Down the edge**, post the record where the unit reads it (a comment on its
   PR or issue), then `pr-notifier wake antigravity <handle>`, which carries
   nothing itself. `delivered` or `queued` means a turn will read the record;
@@ -283,7 +296,7 @@ form *Where the owner can look* found:
 | `misc check the docs` | <one-line summary> (Antigravity, `agy-1a2b3c4d`; no conversation id yet) |
 
 Scope names the harness and the handle, marks a resumed unit *resumed* (and
-says whether its wake was `delivered` or `queued`), and says when a launch
+says whether its wake was `delivered` or `queued`, and any `failed:` adopt), and says when a launch
 ignored a `model`. A unit that wasn't launched (the check before any lookup, a
 `lookup failed:` line, a `failed:` launch or wake) gets a row saying why, and so
 does a handle the where-to-look read answered `?` for.

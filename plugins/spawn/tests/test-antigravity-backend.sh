@@ -6,8 +6,9 @@
 # - the check before any lookup refuses a missing pr-notifier, one from
 #   before #392 (no `antigravity` command: usage, exit 2), and a machine with
 #   no agy, and passes only with all three; any other failure of the listing
-#   (a shim with no plugin behind it, a launch record the runner can't read)
-#   is reported with its message, never as an old notifier;
+#   (a shim with no plugin behind it, a launch record the runner can't read,
+#   which fails the runner's listing wherever it sorts) is reported with its
+#   message, never as an old notifier;
 # - the lookup runs against the real `pr-notifier antigravity status` of this
 #   repo's pr-notifier (through a symlink at the stable path, as the shim
 #   serves it), over launch records shaped as its runner writes them: a record
@@ -16,10 +17,12 @@
 #   dir's physical path match (so a launch dir reached through a symlink still
 #   does), a prefix ending at its delimiter doesn't match a longer ID, and
 #   matches sort oldest first; a launch dir that doesn't resolve, a listing
-#   that fails, one that writes to stderr (the runner skips a record it can't
-#   read and still exits 0 when that record isn't the last), and one that
+#   that fails (naming any record the runner couldn't read), and one that
 #   isn't a JSON array (not JSON, empty, an object) each print a `lookup
 #   failed:` line, never an empty match that would read as "launch fresh";
+# - a resume adopts the unit and then wakes it, in that order, and the adopt
+#   line makes the calling session and its root the real runner's recorded
+#   spawner;
 # - the wake and the launch reach the notifier with their arguments intact,
 #   and the launch hands the prompt over on stdin byte for byte, with every
 #   `$`, backtick and quote in it unexpanded;
@@ -142,13 +145,14 @@ for sh in $shells; do
 	real_cli
 	record "agy isn't on PATH" "$sh: check: no agy" "$(in_env "$sh" "$check")"
 	record ok "$sh: check: notifier with the runner, and agy" "$(extra_path="$tmp/agybin:" in_env "$sh" "$check")"
-	# A launch record the runner can't read fails the whole listing: not called old either.
-	got=$(PR_NOTIFIER_HOME="$tmp/broken" extra_path="$tmp/agybin:" in_env "$sh" "$check")
-	case $got in "the pr-notifier at $pn_path failed (exit "[1-9]*"): "?*) got=failed ;; esac
-	record failed "$sh: check: a broken launch record is a failure, with its message" "$got"
-	got=$(PR_NOTIFIER_HOME="$tmp/mixed" extra_path="$tmp/agybin:" in_env "$sh" "$check")
-	case $got in "the pr-notifier at $pn_path failed (exit 0): "?*) got=failed ;; esac
-	record failed "$sh: check: a broken record the runner skips with exit 0 is still a failure" "$got"
+	# A launch record the runner can't read fails the whole listing (exit 1),
+	# wherever it sorts, and is named: not called old either.
+	record "the pr-notifier at $pn_path failed (exit 1): agy-runner: agy-0000000b's launch record can't be read" \
+		"$sh: check: a lone unreadable record is a failure, naming it" \
+		"$(PR_NOTIFIER_HOME="$tmp/broken" extra_path="$tmp/agybin:" in_env "$sh" "$check")"
+	record "the pr-notifier at $pn_path failed (exit 1): agy-runner: agy-0000000a's launch record can't be read" \
+		"$sh: check: an unreadable record beside a readable one is a failure, naming it" \
+		"$(PR_NOTIFIER_HOME="$tmp/mixed" extra_path="$tmp/agybin:" in_env "$sh" "$check")"
 done
 
 # --- 2. the lookup, against the real runner's status ---------------------------------
@@ -184,8 +188,8 @@ record 0 "the lookup's placeholder was filled" "$(printf '%s' "$lookup" | grep -
 printf '#!/usr/bin/env bash\necho "not json"\n' >"$tmp/not-json"
 printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp/empty"
 printf '#!/usr/bin/env bash\necho "{}"\n' >"$tmp/object"
-printf '#!/usr/bin/env bash\necho "[]"\necho "jq: error: a record" >&2\n' >"$tmp/stderr-only"
-chmod +x "$tmp/not-json" "$tmp/empty" "$tmp/object" "$tmp/stderr-only"
+printf '#!/usr/bin/env bash\nexit 1\n' >"$tmp/fails-silently"
+chmod +x "$tmp/not-json" "$tmp/empty" "$tmp/object" "$tmp/fails-silently"
 expected='[{"handle":"agy-00000003","class":"unstarted"},{"handle":"agy-00000001","class":"running"},{"handle":"agy-00000002","class":"resumable"}]'
 real_cli
 for sh in $shells; do
@@ -199,22 +203,22 @@ $lookup" 2>/dev/null)
 	record "lookup failed: the launch dir doesn't resolve" "$sh: lookup: a launch dir that doesn't resolve is a failure, not no match" "$got"
 	got=$(PR_NOTIFIER_HOME="$tmp/broken" in_env "$sh" "launch_dir='$tmp/launch/real'
 $lookup" 2>/dev/null)
-	case $got in "lookup failed: the listing failed: "?*) got=failed ;; esac
-	record failed "$sh: lookup: a listing that fails is a failure, not no match" "$got"
+	record "lookup failed: the listing failed, with unreadable launch records: agy-0000000b" \
+		"$sh: lookup: an unreadable record is a failure, not no match, and is named" "$got"
 	got=$(PR_NOTIFIER_HOME="$tmp/mixed" in_env "$sh" "launch_dir='$tmp/launch/real'
 $lookup" 2>/dev/null)
-	case $got in "lookup failed: the listing failed: "?*) got=failed ;; esac
-	record failed "$sh: lookup: a listing short of a record it couldn't read is a failure, though it exits 0" "$got"
+	record "lookup failed: the listing failed, with unreadable launch records: agy-0000000a" \
+		"$sh: lookup: an unreadable record beside a readable one fails the lookup, though the readable one matches no unit" "$got"
 	for listing in not-json empty object; do
 		ln -sf "$tmp/$listing" "$pn_path"
 		got=$(in_env "$sh" "launch_dir='$tmp/launch/real'
 $lookup" 2>/dev/null)
 		record "lookup failed: the listing isn't the runner's JSON array" "$sh: lookup: a listing that is $listing is a failure" "$got"
 	done
-	ln -sf "$tmp/stderr-only" "$pn_path"
+	ln -sf "$tmp/fails-silently" "$pn_path"
 	got=$(in_env "$sh" "launch_dir='$tmp/launch/real'
 $lookup" 2>/dev/null)
-	record "lookup failed: the listing failed: jq: error: a record" "$sh: lookup: an array with an error beside it is a failure" "$got"
+	record "lookup failed: the listing failed" "$sh: lookup: a listing that fails with no output is a failure" "$got"
 	real_cli
 done
 record 0 "the lookup removes its records file" "$(find "$tmp/t" -type f | wc -l | tr -d ' ')"
@@ -223,14 +227,17 @@ record 0 "the lookup removes its records file" "$(find "$tmp/t" -type f | wc -l 
 cat >"$tmp/pn-stub" <<'PN_EOF'
 #!/usr/bin/env bash
 printf '[%s]\n' "$@" >"$STUB_DIR/pn-args"
-case $1 in
-wake) echo delivered ;;
-antigravity) cat >"$STUB_DIR/pn-stdin"; echo agy-0000000f ;;
+printf '%s\n' "$*" >>"$STUB_DIR/pn-calls"
+case "$1 $2" in
+"wake antigravity") echo delivered ;;
+"antigravity adopt") echo "$3" ;;
+"antigravity launch") cat >"$STUB_DIR/pn-stdin"; echo agy-0000000f ;;
 *) exit 2 ;;
 esac
 PN_EOF
 chmod +x "$tmp/pn-stub"
 wake=$(extract_block "$md" 'wake antigravity <handle>' | sed 's/<handle>/agy-00000002/')
+adopt=$(printf '%s\n' "$wake" | grep 'antigravity adopt')
 launch=$(extract_block "$md" 'antigravity launch --dir')
 record yes "wake and launch snippets found" "$([ -n "$wake" ] && [ -n "$launch" ] && echo yes || echo no)"
 # The prompt line is replaced with a prompt a shell would mangle.
@@ -243,9 +250,11 @@ launch=$(printf '%s\n' "$launch" | sed 's/<context> <desc>/toolbox #26: fix it/'
 record 0 "the launch's placeholders were filled" "$(printf '%s' "$launch" | grep -cE '<context>|…prompt')"
 for sh in $shells; do
 	ln -sf "$tmp/pn-stub" "$pn_path"
+	rm -f "$STUB_DIR/pn-calls"
 	got=$(in_env "$sh" "$wake")
-	record "delivered|[wake][antigravity][agy-00000002]" "$sh: wake: its answer and arguments" \
-		"$got|$(tr -d '\n' <"$STUB_DIR/pn-args")"
+	record "agy-00000002 delivered|antigravity adopt agy-00000002 wake antigravity agy-00000002" \
+		"$sh: resume: adopt, then the wake, and their answers" \
+		"$(printf '%s' "$got" | tr '\n' ' ')|$(tr '\n' ' ' <"$STUB_DIR/pn-calls" | sed 's/ $//')"
 	rm -f "$STUB_DIR/pn-stdin"
 	got=$(in_env "$sh" "launch_dir='$tmp/launch/real'
 $launch")
@@ -255,9 +264,19 @@ $launch")
 		"$(cmp -s "$tmp/prompt" "$STUB_DIR/pn-stdin" && echo same || echo differs)"
 done
 
+# The adopt line against the real runner: the calling session becomes the
+# record's spawner, with its root, so the turn the wake starts ends by waking it.
+real_cli
+for sh in $shells; do
+	rec agy-00000002 "toolbox #26: fix it" "$launch_phys" conv-0002 2026-11-30T10:05:00Z
+	got=$(CLAUDE_CODE_SESSION_ID=00000000-0000-4000-8000-00000000000c CLAUDE_CONFIG_DIR="$tmp/root-b" in_env "$sh" "$adopt")
+	record "agy-00000002|00000000-0000-4000-8000-00000000000c|$tmp/root-b" "$sh: adopt: the calling session and its root become the spawner" \
+		"$got|$(jq -r '"\(.spawner.session_id)|\(.spawner.config_dir)"' "$agy_home/agy-00000002/record.json")"
+done
+
 # --- 4. where the owner can look ------------------------------------------------------
 where=$(extract_block "$md" "remote-control serve\$" |
-	sed 's/<handle> <handle>/agy-00000011 agy-00000012 agy-00000013 agy-00000014/')
+	sed 's/<handle> <handle>/agy-00000011 agy-00000012 agy-00000013 agy-00000014 agy-00000015/')
 record yes "where-to-look snippet found" "$([ -n "$where" ] && echo yes || echo no)"
 record 0 "the where-to-look placeholder was filled" "$(printf '%s' "$where" | grep -c '<handle>')"
 uuid=00000000-0000-4000-8000-0000000000aa
@@ -265,7 +284,10 @@ conv=0f1e2d3c-0000-4000-8000-000000000001
 rec agy-00000011 "toolbox look" "$launch_phys" "$conv" 2026-11-30T11:00:00Z
 rec agy-00000012 "toolbox look" "$launch_phys" - 2026-11-30T11:01:00Z
 rec agy-00000013 "toolbox look" "$launch_phys" 'bad](https://example.com/x' 2026-11-30T11:02:00Z
-# agy-00000014 has no record: status fails for it, which prints `?`, not `-`.
+# agy-00000014 has no record and agy-00000015's can't be read: status fails
+# for both, which prints `?`, not `-`.
+mkdir -p "$agy_home/agy-00000015"
+printf '{"handle": ' >"$agy_home/agy-00000015/record.json"
 st="$tmp/home/.gemini/antigravity-cli/antigravity_state.pbtxt"
 state_file() { # state_file <top-level uuid value>, after a nested and a longer-named field
 	cat >"$st" <<STATE_EOF
@@ -290,7 +312,7 @@ serve_up() { # the serve, as this user, with one port that errors and one that a
 }
 reset_stubs() { rm -f "$STUB_DIR"/procs "$STUB_DIR"/lsof.* "$STUB_DIR"/healthz.* "$STUB_DIR"/computername "$STUB_DIR"/hostname; }
 link="https://antigravity.google.com/r/$uuid-v2?p=c%2F$conv%3Fproject%3Ddefault-cli-project"
-rest=$(printf 'agy-00000012\t-\nagy-00000013\t-\nagy-00000014\t?')
+rest=$(printf 'agy-00000012\t-\nagy-00000013\t-\nagy-00000014\t?\nagy-00000015\t?')
 with_link=$(printf 'agy-00000011\tlink\t%s\n%s' "$link" "$rest")
 local_form() { printf 'agy-00000011\tlocal\t%s\t%s\n%s' "$1" "$conv" "$rest"; }
 real_cli
