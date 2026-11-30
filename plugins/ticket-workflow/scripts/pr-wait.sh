@@ -429,8 +429,10 @@ poll_ci() {
 	# settled, since GitHub can leave such a suite queued for good. So does a
 	# bot-named run whose suite GitHub lists no workflow run for yet (unsure),
 	# which then counts as CI. An Actions suite that completed failing with
-	# no runs of its own (a workflow file GitHub couldn't start, or a run
-	# waiting for a maintainer's approval) is a failure, not a missing check.
+	# no runs of its own (a workflow file GitHub couldn't start, a run
+	# waiting for a maintainer's approval, or one cancelled before it made
+	# any jobs) is a failure, not a missing check: the same conclusions fail
+	# it as fail a check run.
 	fresh=true
 	! settled || fresh=false
 	summary=$(j -rn --slurpfile R "$tmp/runs.json" --slurpfile S "$tmp/suites.json" --slurpfile T "$tmp/statuses.json" \
@@ -446,7 +448,7 @@ poll_ci() {
 		 + [$st[] | {name: .context, suite: null, s: (if .state == "pending" then "pending"
 		                       elif ((.state // "") | test("^(failure|error)$")) then .state else "pass" end)}]) as $c
 		| ($c | map(select(.s == "pending"))) as $p
-		| [$suites[] | select(.status == "completed" and ((.conclusion // "") | test("^(failure|timed_out|action_required|startup_failure)$")))
+		| [$suites[] | select(.status == "completed" and ((.conclusion // "") | failed))
 		   | .id as $i | select((any($botsuites[]; . == $i) or any($mine[]; .suite == $i)) | not)
 		   | "a GitHub Actions run with no jobs (check suite \($i): \(.conclusion))"] as $broken
 		| ($c | map(select(.s != "pending" and .s != "pass")) | map("\(.name) (\(.s))") | . + $broken) as $f
