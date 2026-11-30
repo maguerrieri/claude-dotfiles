@@ -244,8 +244,13 @@ cat >"$tmp/pn-stub" <<'PN_EOF'
 printf '[%s]\n' "$@" >"$STUB_DIR/pn-args"
 printf '%s\n' "$*" >>"$STUB_DIR/pn-calls"
 case "$1 $2" in
-"wake antigravity") echo delivered ;;
-"antigravity adopt") echo "$3" ;;
+"wake antigravity")
+	rc=$(cat "$STUB_DIR/wake-rc" 2>/dev/null || echo 0)
+	case $rc in 0) echo delivered ;; 75) echo queued ;; 69) echo "failed: dropped (gone): it can't be woken, so its records went" ;; *) echo "failed: busy elsewhere" ;; esac
+	exit "$rc" ;;
+"antigravity adopt")
+	[ ! -f "$STUB_DIR/adopt-fails" ] || { echo "failed: no session id"; exit 1; }
+	echo "$3" ;;
 "antigravity launch") cat >"$STUB_DIR/pn-stdin"; echo agy-0000000f ;;
 *) exit 2 ;;
 esac
@@ -253,6 +258,7 @@ PN_EOF
 chmod +x "$tmp/pn-stub"
 wake=$(extract_block "$md" 'wake antigravity <handle>' | sed 's/<handle>/agy-00000002/')
 adopt=$(printf '%s\n' "$wake" | grep 'antigravity adopt')
+wake_only=$(printf '%s\n' "$wake" | grep 'wake antigravity')
 launch=$(extract_block "$md" 'antigravity launch --dir')
 record yes "wake and launch snippets found" "$([ -n "$wake" ] && [ -n "$launch" ] && echo yes || echo no)"
 # The prompt line is replaced with a prompt a shell would mangle.
@@ -265,11 +271,22 @@ launch=$(printf '%s\n' "$launch" | sed 's/<context> <desc>/toolbox #26: fix it/'
 record 0 "the launch's placeholders were filled" "$(printf '%s' "$launch" | grep -cE '<context>|…prompt')"
 for sh in $shells; do
 	ln -sf "$tmp/pn-stub" "$pn_path"
-	rm -f "$STUB_DIR/pn-calls"
+	rm -f "$STUB_DIR/pn-calls" "$STUB_DIR/wake-rc" "$STUB_DIR/adopt-fails"
 	got=$(in_env "$sh" "$wake")
-	record "agy-00000002 delivered|antigravity adopt agy-00000002 wake antigravity agy-00000002" \
-		"$sh: resume: adopt, then the wake, and their answers" \
+	record "agy-00000002 adopt exit 0 delivered wake exit 0|antigravity adopt agy-00000002 wake antigravity agy-00000002" \
+		"$sh: resume: adopt, then the wake, each with its exit code" \
 		"$(printf '%s' "$got" | tr '\n' ' ')|$(tr '\n' ' ' <"$STUB_DIR/pn-calls" | sed 's/ $//')"
+	# The code each wake answer comes with is what the resume prints last,
+	# since the doc decides by it; a failed adopt still lets the wake run.
+	for rc in 75 69 1; do
+		echo "$rc" >"$STUB_DIR/wake-rc"
+		record "wake exit $rc" "$sh: resume: a wake answering $rc prints its code" "$(in_env "$sh" "$wake" | tail -n 1)"
+	done
+	rm -f "$STUB_DIR/wake-rc"
+	: >"$STUB_DIR/adopt-fails"
+	record "failed: no session id adopt exit 1 delivered wake exit 0" "$sh: resume: a failed adopt still wakes" \
+		"$(in_env "$sh" "$wake" | tr '\n' ' ' | sed 's/ $//')"
+	rm -f "$STUB_DIR/adopt-fails"
 	rm -f "$STUB_DIR/pn-stdin"
 	got=$(in_env "$sh" "launch_dir='$tmp/launch/real'
 $launch")
@@ -284,9 +301,23 @@ done
 real_cli
 for sh in $shells; do
 	rec agy-00000002 "toolbox #26: fix it" "$launch_phys" conv-0002 2026-11-30T10:05:00Z
-	got=$(CLAUDE_CODE_SESSION_ID=00000000-0000-4000-8000-00000000000c CLAUDE_CONFIG_DIR="$tmp/root-b" in_env "$sh" "$adopt")
-	record "agy-00000002|00000000-0000-4000-8000-00000000000c|$tmp/root-b" "$sh: adopt: the calling session and its root become the spawner" \
+	got=$(CLAUDE_CODE_SESSION_ID=00000000-0000-4000-8000-00000000000c CLAUDE_CONFIG_DIR="$tmp/root-b" in_env "$sh" "$adopt" | tr "\n" " " | sed "s/ \$//")
+	record "agy-00000002 adopt exit 0|00000000-0000-4000-8000-00000000000c|$tmp/root-b" "$sh: adopt: the calling session and its root become the spawner" \
 		"$got|$(jq -r '"\(.spawner.session_id)|\(.spawner.config_dir)"' "$agy_home/agy-00000002/record.json")"
+done
+
+# The wake line against this repo's real notifier: 69 for a unit nothing can
+# wake again (its first turn never showed a conversation id), so the doc's
+# "launch fresh" is keyed on a code the notifier gives, and 1 for a handle it
+# has no record of, which the doc reports and launches nothing for.
+for sh in $shells; do
+	rec agy-00000009 "toolbox #26: fix it" "$launch_phys" - 2026-11-30T07:00:00Z
+	wake9=$(printf '%s\n' "$wake_only" | sed 's/agy-00000002/agy-00000009/')
+	record "wake exit 69" "$sh: wake (real notifier): an unwakeable unit answers 69" \
+		"$(PR_NOTIFIER_AGY_TMP_OK=1 in_env "$sh" "$wake9" 2>/dev/null | tail -n 1)"
+	wake_none=$(printf '%s\n' "$wake_only" | sed 's/agy-00000002/agy-0000dead/')
+	record "wake exit 1" "$sh: wake (real notifier): a handle with no record answers 1" \
+		"$(PR_NOTIFIER_AGY_TMP_OK=1 in_env "$sh" "$wake_none" 2>/dev/null | tail -n 1)"
 done
 
 # --- 4. where the owner can look ------------------------------------------------------
