@@ -209,6 +209,11 @@ failed_read() { # failed_read <stderr file>
 }
 
 perl_bin=$(command -v perl 2>/dev/null) || perl_bin=
+# perl is what cuts a read off (macOS ships it, and Debian and Ubuntu count
+# it essential). Without it a read GitHub never answers isn't cut off, so
+# say so rather than promise a deadline the wait can't keep.
+[ -n "$perl_bin" ] ||
+	echo "pr-wait.sh: no perl on PATH, so a read GitHub never answers isn't cut off, and the wait can run past --timeout" >&2
 # The longest one read may take (PR_WAIT_READ_LIMIT seconds, for the tests).
 read_limit=${PR_WAIT_READ_LIMIT:-120}
 [[ $read_limit =~ ^[1-9][0-9]*$ ]] || die "PR_WAIT_READ_LIMIT '$read_limit' is not a positive number of seconds"
@@ -294,8 +299,10 @@ state=
 detail=
 
 # Has GitHub had --settle to register the head's checks? Its clock starts
-# when the PR first showed the head, not when this wait began, so a PR slow
-# to show a push doesn't use up the checks' time. The push was also at least
+# when this wait first saw the PR show the head, not when it began, so a PR
+# slow to show a push doesn't use up the checks' time. (A wait started long
+# after the push still gives a run-less Actions suite the whole window,
+# unless $age vouches for the push.) The push was also at least
 # $age seconds ago (the PR hasn't changed since). $age is GitHub's time
 # against the local clock, so trust it only past 15 more minutes, for a
 # clock that runs fast.
@@ -409,7 +416,7 @@ poll_ci() {
 	runs=$(rest_list "repos/$repo/commits/$sha/check-runs" --key check_runs) || return 1
 	printf '%s' "$runs" | j -c 'map({name, status, conclusion, suite: .check_suite.id})' >"$tmp/runs.json" || return 1
 	suites=$(rest_list "repos/$repo/commits/$sha/check-suites" --key check_suites) || return 1
-	printf '%s' "$suites" | j -c 'map(select(.app.slug == "github-actions") | {id, status})' >"$tmp/suites.json" || return 1
+	printf '%s' "$suites" | j -c 'map(select(.app.slug == "github-actions") | {id, status, conclusion})' >"$tmp/suites.json" || return 1
 	# Every page: a failing context past the first 100 would otherwise read
 	# as green.
 	statuses=$(rest_list "repos/$repo/commits/$sha/status" --key statuses) || return 1
@@ -421,7 +428,9 @@ poll_ci() {
 	# start (needs:). One with no runs yet counts only until the push has
 	# settled, since GitHub can leave such a suite queued for good. So does a
 	# bot-named run whose suite GitHub lists no workflow run for yet (unsure),
-	# which then counts as CI.
+	# which then counts as CI. An Actions suite that completed failing with
+	# no runs of its own (a workflow file GitHub couldn't start, or a run
+	# waiting for a maintainer's approval) is a failure, not a missing check.
 	fresh=true
 	! settled || fresh=false
 	summary=$(j -rn --slurpfile R "$tmp/runs.json" --slurpfile S "$tmp/suites.json" --slurpfile T "$tmp/statuses.json" \
@@ -437,7 +446,10 @@ poll_ci() {
 		 + [$st[] | {name: .context, suite: null, s: (if .state == "pending" then "pending"
 		                       elif ((.state // "") | test("^(failure|error)$")) then .state else "pass" end)}]) as $c
 		| ($c | map(select(.s == "pending"))) as $p
-		| ($c | map(select(.s != "pending" and .s != "pass")) | map("\(.name) (\(.s))")) as $f
+		| [$suites[] | select(.status == "completed" and ((.conclusion // "") | test("^(failure|timed_out|action_required|startup_failure)$")))
+		   | .id as $i | select((any($botsuites[]; . == $i) or any($mine[]; .suite == $i)) | not)
+		   | "a GitHub Actions run with no jobs (check suite \($i): \(.conclusion))"] as $broken
+		| ($c | map(select(.s != "pending" and .s != "pass")) | map("\(.name) (\(.s))") | . + $broken) as $f
 		| [$suites[] | select(.status != "completed") | .id as $i
 		   | select((any($botsuites[]; . == $i) or any($p[]; .suite == $i)) | not)
 		   | select($fresh or any($mine[]; .suite == $i))] as $waiting
@@ -641,7 +653,10 @@ while :; do
 			[ -z "$outage" ] || unavailable "a read still failing at the $(fmt "$timeout") deadline: $err"
 			# A read the deadline itself cut short says nothing new: report
 			# the last state seen instead.
-			case $err in *"cut off at the wait's deadline"*) [ -z "$last" ] || timed_out "${last#*: }" ;; esac
+			# (bounded appends its note after anything gh wrote first.)
+			if [ -n "$last" ] && grep -q "cut off at the wait's deadline" "$tmp/last-err" 2>/dev/null; then
+				timed_out "${last#*: }"
+			fi
 			timed_out "a read failing: $err"
 		fi
 		echo "pr-wait.sh: read failed (try $attempt of $budget); retrying in ${delay}s" >&2
