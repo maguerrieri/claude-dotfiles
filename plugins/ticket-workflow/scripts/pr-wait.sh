@@ -7,6 +7,7 @@
 #   pr-wait.sh review <pr> --head <sha> [--bot <bot>] [--idle <dur>] [options]
 #                                                      the bot's review of <sha>
 #   pr-wait.sh mergeable <pr> [--head <sha>] [options] GitHub's mergeability known
+#   pr-wait.sh outage-ladder                           the outage retry steps (below)
 #
 # Options, in any order:
 #   -R [<host>/]<owner>/<repo>  the PR's repo (default: the current
@@ -21,6 +22,8 @@
 #                     (neither requested nor running) before the wait ends
 #                     (default 5m)
 #   --bot <bot>       review: the engaged bot (default copilot; see BOTS)
+#   --once --state <file>
+#                     one read instead of a wait (ONE READ, below)
 # A <dur> is a whole number of seconds, or a number with s, m or h.
 # <sha> is the full 40-character sha. mergeable without --head pins the head
 # it reads first.
@@ -48,8 +51,29 @@
 #   7  GitHub looks unavailable: a read kept failing with HTTP 5xx or 429, a
 #      rate limit or a network error, through its retries or up to the
 #      deadline. Nothing to fix here: the caller tries the same wait again
-#      later, from a one-shot wake of its own (START Step 8 says how), rather
-#      than a longer wait in this one
+#      later, at each step of the outage ladder in turn (below), rather than
+#      in a longer wait in this one
+#   8  --once only: not settled yet (pending, registering, syncing, quiet or
+#      computing); read again later
+#
+# The outage ladder: after an exit 7, the same wait is tried again 15
+# minutes later, then an hour after that, then four hours after that, and an
+# outage still there after the third try is reported. `pr-wait.sh
+# outage-ladder` prints the three steps in seconds, and both callers read
+# them from it: a session waiting in-turn, from one-shot wakes of its own
+# (START Step 8), and the pr-notifier, for the waits it holds (#358), from
+# its vendored copy of this file.
+#
+# ONE READ (--once --state <file>, #358): one read of everything the
+# subcommand needs, its line, and its exit code, 8 when nothing has settled.
+# The clocks the wait keeps between reads (when it began, when the PR first
+# showed <sha>, when the bot went quiet) are kept in <file> instead, as epoch
+# seconds, so --settle and --idle mean the same over reads made minutes
+# apart by a caller that holds the wait itself (the pr-notifier's `wait`). A
+# missing <file> starts a new wait. A read that fails isn't retried: exit 7
+# when it looks like an outage, 2 otherwise, and a read cut off at --timeout
+# (this read's budget) counts as an outage. PR_WAIT_NOW fixes the clock
+# (epoch seconds) for the tests.
 #
 # ci reads the head's check runs and commit statuses as github-rest.md's CI
 # read classifies them, and counts a GitHub Actions check suite that hasn't
@@ -125,7 +149,10 @@ set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 gh_bin=${PR_WAIT_GH:-gh}
-usage="usage: pr-wait.sh ci|review|mergeable <pr> [--head <sha>] [-R [<host>/]<owner>/<repo>] [--timeout <dur>] [--interval <dur>] [--settle <dur>] [--idle <dur>] [--bot <bot>]"
+usage="usage: pr-wait.sh ci|review|mergeable <pr> [--head <sha>] [-R [<host>/]<owner>/<repo>] [--timeout <dur>] [--interval <dur>] [--settle <dur>] [--idle <dur>] [--bot <bot>] [--once --state <file>] | pr-wait.sh outage-ladder"
+
+# The outage ladder (the header): seconds from one try to the next.
+outage_ladder='900 3600 14400'
 
 # Each review bot's own check run, named once: bot_<name> reads it as the
 # bot's running signal, and ci leaves every one in bot_runs to `review`.
@@ -156,6 +183,11 @@ fmt() { # fmt <seconds>: 30m, 90s
 
 # --- arguments -------------------------------------------------------------
 
+if [ "${1:-}" = outage-ladder ]; then
+	[ $# -eq 1 ] || die "$usage"
+	echo "$outage_ladder"
+	exit 0
+fi
 [ $# -ge 2 ] || die "$usage"
 sub=$1
 pr=$2
@@ -172,9 +204,17 @@ interval=30
 settle=300
 idle=300
 bot=copilot
+once=
+state_file=
 while [ $# -gt 0 ]; do
+	if [ "$1" = --once ]; then
+		once=1
+		shift
+		continue
+	fi
 	[ $# -ge 2 ] || die "$usage"
 	case $1 in
+	--state) state_file=$2 ;;
 	--head) sha=$2 ;;
 	-R) repo=$2 ;;
 	--timeout) timeout=$(dur "$2") || die "--timeout '$2' is not a duration" ;;
@@ -206,6 +246,11 @@ if [ "$repo" != '{owner}/{repo}' ]; then
 	case $repo in */*/*) host=${repo%%/*} repo=${repo#*/} ;; esac
 	[[ $repo =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || die "-R '$repo' is not an <owner>/<repo>"
 	[ -z "$host" ] || [[ $host =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || die "'$host' is not a host name"
+fi
+if [ -n "$once" ]; then
+	[ -n "$state_file" ] || die "--once needs --state <file>, where the wait's clocks are kept between reads"
+elif [ -n "$state_file" ]; then
+	die "--state is for --once only"
 fi
 
 attempts=${PR_WAIT_ATTEMPTS:-3}
@@ -270,8 +315,9 @@ bounded() { # bounded <err file> <command...>: run it, cut off at the deadline (
 	if [ "$rc" -eq 142 ]; then
 		# A read GitHub never answers is an outage like a 5xx (transient()
 		# matches "got no answer"); one the wait's own deadline cut short is
-		# only the deadline.
-		if [ -n "$capped" ]; then
+		# only the deadline. With --once, --timeout is this one read's budget,
+		# so a read that outlasts it is one GitHub didn't answer.
+		if [ -n "$capped" ] || [ -n "$once" ]; then
 			echo "pr-wait.sh: a GitHub read got no answer in ${left}s" >>"$err"
 		else
 			echo "pr-wait.sh: a GitHub read was cut off at the wait's deadline" >>"$err"
@@ -319,6 +365,18 @@ transient() { # did the last failed read look like GitHub being briefly unavaila
 # --- the PR and its head ---------------------------------------------------
 
 start=$SECONDS
+# The clock the wait's own times (begun, seen_at, idle_since) are kept in:
+# this run's SECONDS, or, with --once, epoch seconds, since there they
+# outlive the run (ONE READ, in the header). start stays the run's own, for
+# the --timeout budget.
+if [ -n "$once" ]; then
+	now_epoch=${PR_WAIT_NOW:-$(date +%s)}
+	[[ $now_epoch =~ ^[0-9]+$ ]] || die "PR_WAIT_NOW '$now_epoch' is not epoch seconds"
+	clock() { echo "$now_epoch"; }
+else
+	clock() { echo "$SECONDS"; }
+fi
+begun=$(clock)
 head_seen=
 seen_at=
 pr_json=
@@ -334,7 +392,7 @@ detail=
 # $age seconds ago (the PR hasn't changed since). $age is GitHub's time
 # against the local clock, so trust it only past 15 more minutes, for a
 # clock that runs fast.
-settled() { [ $((SECONDS - ${seen_at:-$SECONDS})) -ge "$settle" ] || [ "$age" -ge $((settle + 900)) ]; }
+settled() { [ $(($(clock) - ${seen_at:-$(clock)})) -ge "$settle" ] || [ "$age" -ge $((settle + 900)) ]; }
 
 read_pr() { # sets pr_json and age, and state/detail when the PR or its head ends this read
 	local fields head pr_state rel
@@ -357,7 +415,7 @@ read_pr() { # sets pr_json and age, and state/detail when the PR or its head end
 		return 0
 	fi
 	if [ "$head" = "$sha" ]; then
-		[ -n "$head_seen" ] || seen_at=$SECONDS
+		[ -n "$head_seen" ] || seen_at=$(clock)
 		head_seen=1
 		return 0
 	fi
@@ -383,7 +441,7 @@ read_pr() { # sets pr_json and age, and state/detail when the PR or its head end
 	fi
 	if [ "$rel" = ahead ]; then
 		state=moved detail="the head is now $head, a later commit"
-	elif [ $((SECONDS - start)) -ge "$settle" ]; then
+	elif [ $(($(clock) - begun)) -ge "$settle" ]; then
 		# Timed from this wait's start only: right after a push the PR's own
 		# update time is the old head's.
 		state=moved detail="the head is $head, not this one, after $(fmt "$settle")"
@@ -679,8 +737,8 @@ poll_review() {
 	case $state in
 	pending) idle_since= ;;
 	idle)
-		[ -n "$idle_since" ] || idle_since=$SECONDS
-		if [ $((SECONDS - idle_since)) -lt "$idle" ]; then
+		[ -n "$idle_since" ] || idle_since=$(clock)
+		if [ $(($(clock) - idle_since)) -lt "$idle" ]; then
 			state=quiet detail="$detail; waiting up to $(fmt "$idle") for $bot to start"
 		else
 			detail="$detail, for $(fmt "$idle")"
@@ -746,6 +804,61 @@ unavailable() { # unavailable <what failed>: exit 7, GitHub looks unavailable
 	emit >&2
 	exit 7
 }
+
+# --once: the wait's clocks come from --state and go back to it (ONE READ, in
+# the header). A file that isn't a wait's state is an error, never a new wait.
+if [ -n "$once" ] && [ -s "$state_file" ]; then
+	clocks=$(jq -r 'if type == "object" then [.start, .seen_at, .idle_since] | map(if . == null then "" else tostring end) | join("\u001f")
+		else error("not an object") end' "$state_file" 2>/dev/null) || die "--state '$state_file' isn't a wait's state"
+	IFS=$sep read -r s_start s_seen s_idle <<<"$clocks"
+	for v in "$s_start" "$s_seen" "$s_idle"; do
+		[ -z "$v" ] || [[ $v =~ ^[0-9]+$ ]] || die "--state '$state_file' isn't a wait's state"
+	done
+	[ -n "$s_start" ] || die "--state '$state_file' isn't a wait's state"
+	begun=$s_start
+	if [ -n "$s_seen" ]; then
+		seen_at=$s_seen
+		head_seen=1
+	fi
+	idle_since=$s_idle
+fi
+
+save_state() {
+	[ -n "$once" ] || return 0
+	jq -n --argjson b "$begun" --arg s "${seen_at:-}" --arg i "${idle_since:-}" \
+		'{start: $b, seen_at: (if $s == "" then null else ($s | tonumber) end), idle_since: (if $i == "" then null else ($i | tonumber) end)}' \
+		>"$state_file.new.$$" 2>/dev/null && mv -f "$state_file.new.$$" "$state_file" || {
+		rm -f "$state_file.new.$$"
+		die "can't write --state '$state_file'"
+	}
+}
+
+if [ -n "$once" ]; then
+	rm -f "$tmp/last-err"
+	if ! poll; then
+		err=$(head -n 1 "$tmp/last-err" 2>/dev/null)
+		save_state
+		if transient; then
+			state=unavailable detail="GitHub looks unavailable ($err)"
+			emit
+			exit 7
+		fi
+		state=error detail="a read failed: $err"
+		emit
+		emit >&2
+		exit 2
+	fi
+	save_state
+	emit
+	case $state in
+	green | clean | mergeable) exit 0 ;;
+	failed | findings | conflicting) exit 1 ;;
+	moved) exit 3 ;;
+	none | idle | unable) exit 5 ;;
+	merged | closed) exit 6 ;;
+	esac
+	exit 8
+fi
 
 # The wait keeps to its own deadline, retries included, so a caller's outer
 # limit set a little past --timeout (Monitor's, say) always sees its last line.

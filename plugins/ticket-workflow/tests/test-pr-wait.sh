@@ -812,6 +812,89 @@ record 'exit 2+msg' 'usage: an unknown bot' "$(usage review 7 --head "$A" --bot 
 record 1 'usage: an unknown bot names the known ones' "$(grep -c 'known: copilot' "$tmp/err")"
 record 0 'usage: and reads nothing' "$(calls)"
 
+record 'exit 2+msg' 'usage: --once needs --state' "$(usage ci 7 --head "$A" --once)"
+record 'exit 2+msg' 'usage: --state is for --once' "$(usage ci 7 --head "$A" --state "$tmp/st")"
+record 'exit 2+msg' 'usage: outage-ladder takes nothing' "$(PR_WAIT_GH="$tmp/gh" bash "$script" outage-ladder 7 2>"$tmp/err" >/dev/null; printf 'exit %s%s' "$?" "$([ -s "$tmp/err" ] && printf '+msg')")"
+
+# --- one read (--once, #358) -------------------------------------------------
+
+record '900 3600 14400' 'outage-ladder: the three steps, in seconds' "$(bash "$script" outage-ladder)"
+
+st=$tmp/wait-state.json
+once() { # once <now> <args...>: one read at that clock, against the state file $st
+	local t=$1
+	shift
+	PR_WAIT_NOW=$t run "$@" --once --state "$st"
+}
+clocks() { jq -c '[.start, .seen_at, .idle_since]' "$st"; }
+
+reset
+rm -f "$st"
+fx pulls_7 "$(pr "$A")"
+fx "commits_${A}_check-runs" "$(runs hooks:completed:success)"
+fx "commits_${A}_status" "$(statuses)"
+record "ci #7 aaaaaaaaaaaa: green 1 passed|exit 0" 'once: a settled read exits as the wait would' "$(once 1000 ci 7 --head "$A")"
+record '[1000,1000,null]' 'once: and starts the state file' "$(clocks)"
+
+rm -f "$st"
+fx "commits_${A}_check-runs" "$(runs hooks:completed:success test:in_progress:)"
+record "ci #7 aaaaaaaaaaaa: pending 1 of 2 running: test|exit 8" 'once: nothing settled yet is exit 8' "$(once 1000 ci 7 --head "$A")"
+record 1 'once: one read of the PR, no loop' "$(calls pulls/7)"
+
+# The settle clock carries over between reads: no check at the first read is
+# still registering, and none past --settle of the PR showing the head is none.
+rm -f "$st"
+fx "commits_${A}_check-runs" "$(runs)"
+record "ci #7 aaaaaaaaaaaa: registering no checks reported yet|exit 8" 'once: no checks yet, inside --settle' "$(once 1000 ci 7 --head "$A")"
+record "ci #7 aaaaaaaaaaaa: registering no checks reported yet|exit 8" 'once: still inside it a little later' "$(once 1290 ci 7 --head "$A")"
+record '[1000,1000,null]' 'once: the first sighting stays the clock' "$(clocks)"
+record "ci #7 aaaaaaaaaaaa: none no check registered within 5m of the push|exit 5" 'once: past --settle, from the state file' "$(once 1300 ci 7 --head "$A")"
+
+# A PR that hasn't shown the head yet: syncing, then moved once --settle has
+# passed since the wait began (the state file's start).
+rm -f "$st"
+fx pulls_7 "$(pr "$B")"
+record "ci #7 aaaaaaaaaaaa: syncing the PR still shows $B|exit 8" 'once: the PR still shows the old head' "$(once 1000 ci 7 --head "$A")"
+record '[1000,null,null]' 'once: no sighting recorded' "$(clocks)"
+record "ci #7 aaaaaaaaaaaa: moved the head is $B, not this one, after 5m|exit 3" 'once: never shown within --settle' "$(once 1301 ci 7 --head "$A")"
+
+# Seen, then moved: the sighting in the state file makes a new head a move.
+printf '{"start":1000,"seen_at":1000,"idle_since":null}' >"$st"
+record "ci #7 aaaaaaaaaaaa: moved the head is now $B|exit 3" 'once: a head seen before, then moved' "$(once 1010 ci 7 --head "$A")"
+
+rm -f "$st"
+fx pulls_7 "$(pr "$A" '' null unknown closed '"2026-11-19T00:00:00Z"')"
+record "ci #7 aaaaaaaaaaaa: merged|exit 6" 'once: merged' "$(once 1000 ci 7 --head "$A")"
+
+# The idle clock carries over too.
+rm -f "$st"
+fx pulls_7 "$(pr "$A")"
+fx pulls_7_reviews '[]'
+fx "commits_${A}_check-runs" "$(runs hooks:completed:success)"
+record "review #7 aaaaaaaaaaaa: quiet Copilot is neither requested nor running; waiting up to 5m for copilot to start|exit 8" \
+	'once: review, quiet at first' "$(once 1000 review 7 --head "$A")"
+record '[1000,1000,1000]' 'once: the quiet clock starts' "$(clocks)"
+record "review #7 aaaaaaaaaaaa: idle Copilot is neither requested nor running, for 5m|exit 5" 'once: idle past --idle' "$(once 1300 review 7 --head "$A")"
+fx pulls_7 "$(pr "$A" Copilot)"
+printf '{"start":1000,"seen_at":1000,"idle_since":1000}' >"$st"
+record "review #7 aaaaaaaaaaaa: pending requested or running|exit 8" 'once: pending clears the quiet clock' "$(once 1300 review 7 --head "$A")"
+record '[1000,1000,null]' 'once: and saves it cleared' "$(clocks)"
+
+# A failed read isn't retried: an outage is 7, anything else 2.
+rm -f "$st"
+fx pulls_7 "$(pr "$A")"
+record "ci #7 aaaaaaaaaaaa: unavailable GitHub looks unavailable (HTTP 502: Bad Gateway)|exit 7" 'once: an outage-like failure is 7' \
+	"$(STUB_FAIL='HTTP 502: Bad Gateway' once 1000 ci 7 --head "$A")"
+record 1 'once: tried once' "$(calls)"
+record "ci #7 aaaaaaaaaaaa: error a read failed: no stub|exit 2" 'once: any other failure is 2' "$(STUB_FAIL='no stub' once 1000 ci 7 --head "$A")"
+printf 'not json' >"$st"
+record 'exit 2+msg' "once: a state file that isn't one is an error" "$(usage ci 7 --head "$A" --once --state "$st")"
+printf '{"start":"soon"}' >"$st"
+record 'exit 2+msg' 'once: so is one with a bad clock' "$(usage ci 7 --head "$A" --once --state "$st")"
+
+# The -R cases below read a mergeable PR and stop at once.
+reset
+fx pulls_7 "$(pr "$A" '' true clean)"
 : >"$stub/calls"
 PR_WAIT_GH="$tmp/gh" STUB_DIR="$stub" PR_WAIT_FAST=1 bash "$script" mergeable 7 -R ghe.example.com/o/r --interval 0 >/dev/null 2>&1
 record 'api repos/o/r/pulls/7 --hostname ghe.example.com' '-R: a host goes to gh as --hostname' "$(head -n 1 "$stub/calls")"
