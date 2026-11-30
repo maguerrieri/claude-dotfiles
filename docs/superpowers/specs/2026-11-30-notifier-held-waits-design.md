@@ -27,7 +27,9 @@ pr-notifier status [--json]
 - `<dur>` is `pr-wait.sh`'s: seconds, or a number with `s`, `m` or `h`. The default
   timeout is 30 minutes, the most 6 hours.
 - **One open wait per session, PR and kind.** A new `wait` replaces the old one (a push
-  moved the head, say).
+  moved the head, say), and drops an outcome of that kind still held for the session,
+  which the new head supersedes, but never a review's `findings`, whose threads stay on
+  the PR to answer.
 - **Exit 0 means registered, and anything else means wait in-turn.** `wait` refuses (exit
   1, the reason on stderr) when it can't promise a wake: a harness with no delivery, or a
   `check` job that hasn't run for two minutes (state.json's new `checked_at`). That last
@@ -75,15 +77,29 @@ the waits it holds, and the self-scheduled wakes stay only on the fallback path.
 - **When an outage starts.** The in-turn script calls GitHub unavailable once its reads
   have failed transiently for about four minutes. The notifier uses the same window
   (`outage_window`, 240 seconds): a wait whose reads have all exited 7 for that long is in
-  an outage. Its deadline doesn't fire meanwhile, since a timeout means GitHub answered
-  and the state was still pending.
+  an outage. No deadline is judged on an exit 7, since a timeout means GitHub answered
+  and the state was still pending; a shorter run of them doesn't move the deadline,
+  as the in-turn script's own retries count against its timeout.
 - **The tries.** The wait isn't read again until the ladder's first step has passed. Each
   try then reads as usual for up to `outage_window`: a settled state ends the wait with
-  that outcome; a pending one ends the outage, and the wait carries on with a fresh
-  deadline, as an in-turn re-run gets a fresh timeout; reads still failing make the try a
+  that outcome; a pending one ends the outage; reads still failing make the try a
   failure, and the next step starts. After the last step fails, the wait ends with
   `outcome=unavailable`, and the session reports `blocked:` as the in-turn path does after
   its third 7.
+- **The clocks: restarted, not moved.** One rule, which every read goes through before
+  anything is judged: after a read that looked like an outage, or while a ladder is
+  under way, the wait starts its `--settle` and `--idle` clocks afresh (its clock file
+  rewritten as a new wait's), as an in-turn re-run after an exit 7 does, and reads with
+  `--no-age` from then on, so the PR's age can't stand in for `--settle`. Each ladder
+  try's first read renews the deadline to that moment plus the timeout, as the in-turn
+  re-run gets a fresh timeout, capped at the **hard end** (registration plus the timeout
+  plus six hours); a timeout there says `cause=outages`. The hard end only caps renewals:
+  a wait past it is still read and ends on what GitHub shows. Restarting only ever makes
+  a wait wait longer, never end early, and it is idempotent across a crash. Moving the
+  clocks by the outage's length, the first design, kept the progress made before an
+  outage but needed the time of the last read, and broke three ways in review: applied
+  twice after a crash, bypassed by `pr-wait.sh`'s age shortcut, and skipped by a branch
+  that cleared the outage first.
 - So a session parked on the notifier sets no wakes of its own for an outage: the
   notifier's single wake brings it the eventual outcome or the outage.
 

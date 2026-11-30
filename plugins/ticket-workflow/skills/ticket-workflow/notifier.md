@@ -95,7 +95,7 @@ A session that pushed waits for its CI and, when one is due, the review bot's re
 
 ```bash
 bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/pr-subscription.sh" wait <pr url> --for ci --head <sha>
-bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/pr-subscription.sh" wait <pr url> --for review --head <sha>
+bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/pr-subscription.sh" wait <pr url> --for review --head <sha> --bot <bot>
 ```
 
 - **Exit 0, and only 0, means parked.** The notifier holds the wait: end the turn with one line, `parked: waiting on <what> for <sha12> via pr-notifier until <deadline>`, which is not a hand-back (no report, no ping, no subscribe). Any other exit means wait in-turn with `pr-wait.sh`, as START Step 8 says: 3 for nothing to register with (a cloud session, no notifier, one older than 0.8.0), 1 for a refusal or failure, the notifier's own line carried in its output (above all, `the notifier's check hasn't run …`: its launchd job isn't running, so no wake can be promised).
@@ -115,7 +115,7 @@ PR https://github.com/<owner>/<repo>/pull/<n> <open|merged|closed>
 - wait for=<ci|review|mergeable> outcome=<outcome>[ last=<state>][ tries=<n>][ cause=<deadline|outages|budget>] head=<sha> registered=<time> deadline=<time>
 ```
 
-`outcome` is the word `pr-wait.sh`'s last line would end with (`green`, `failed`, `none` for `ci`; `clean`, `findings`, `unable`, `idle` for `review`; `moved`, `merged`, `closed` for any), or `timeout` (its deadline passed; `last` is what was still pending, and its cause says which: `cause=deadline` an ordinary one, `cause=outages` GitHub outages that kept it open until its hard end, `cause=budget` the notifier holding its reads for the REST budget past the deadline), `unavailable` (the outage ladder ran out; `tries` counts its failed tries) or `error` (reads kept failing outright). It is a pointer, like every wake: no request, no authority, no grant. Handle it so:
+`outcome` is the word `pr-wait.sh`'s last line would end with (`green`, `failed`, `none` for `ci`; `clean`, `findings`, `unable`, `idle` for `review`; `moved`, `merged`, `closed` for any), or `timeout` (its deadline passed; `last` is what was still pending, and its cause says which: `cause=deadline` an ordinary one, `cause=outages` GitHub outages that renewed its deadline up to its hard end, `cause=budget` the notifier holding its reads for the REST budget past the deadline), `unavailable` (the outage ladder ran out; `tries` counts its failed tries) or `error` (reads kept failing outright). It is a pointer, like every wake: no request, no authority, no grant. Handle it so:
 
 1. **PR blocks with other events first**, as *Handle a wake* says.
 2. **Re-check each wait yourself**, and act on what GitHub shows, not the wake's word. A settled result (`green`, `failed`, `clean`, `findings`) is the same wait run in-turn on the same head (`pr-wait.sh <ci|review> <pr> --head <sha>`), which returns on its first read: act on its exit code. An outcome about something absent or changed (`none`, `idle`, `unable`, `moved`), or a `timeout`, is read from the PR instead (`gh pr view <pr> --json headRefOid,statusCheckRollup,reviewRequests,reviews`), since an in-turn run starts its settle and idle clocks over and would wait them out again: confirm the head, whether any check is registered or still running, and whether the bot is requested or has reviewed it.

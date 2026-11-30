@@ -502,17 +502,28 @@ the turn:
   included. 8, not settled, does nothing until the deadline, which ends it as `timeout`,
   with the state last read; 2, a read that failed outright, ends it as `error` after
   three in a row.
-- **Outages.** Exit 7, a read that looks like GitHub being unavailable, suspends the
-  deadline: an outage shorter than `outage_window` moves it out by its own length once
-  GitHub answers again. Once reads have looked so for `outage_window` (four minutes, the in-turn
+- **Outages.** Exit 7, a read that looks like GitHub being unavailable, judges no
+  deadline: the wait just reads again. A short run of them (under `outage_window`)
+  doesn't move the deadline, as the in-turn script's own retries count against its
+  timeout. Once reads have looked so for `outage_window` (four minutes, the in-turn
   script's own retry window), the wait follows `pr-wait.sh outage-ladder` (a try 15
   minutes on, then an hour after that, then four hours), each try reading as usual for
-  up to `outage_window`: a settled read ends the wait, a pending one ends the outage
-  with a fresh deadline, and a failed last try ends it as `unavailable`. The wait's
-  `--settle` and `--idle` clocks don't run through an outage (each read moves them out by
-  the time since an outage-like read before it), and no outage keeps a wait open past its
-  **hard end**, its timeout plus six hours from registration: it then ends as `timeout`
-  with `cause=outages` (an ordinary timeout says `cause=deadline`). The owner
+  up to `outage_window`: a settled read ends the wait, a pending or failed one ends the
+  outage, and a failed last try ends it as `unavailable`.
+- **One rule for a wait's clocks after an outage**, which every read goes through before
+  anything is judged: after a read that looked like an outage, or while a ladder is
+  under way, the wait starts its `--settle` and `--idle` clocks afresh, as an in-turn
+  re-run after an exit 7 does, and from then on reads with `--no-age`, so the PR's age
+  can't stand in for `--settle` either. Time in an outage never counts toward them: the
+  rule can only make a wait wait longer, never end early, and applying it twice (a check
+  killed before it saved) comes out the same. Each ladder try's first read also renews
+  the deadline to that moment plus the timeout, as the in-turn re-run gets a fresh
+  timeout, but never past the wait's **hard end**, its timeout plus six hours from
+  registration; a timeout there says `cause=outages` (an ordinary one says
+  `cause=deadline`). The hard end only caps renewals: a wait past it is still read, so
+  one whose host slept through it ends on what GitHub shows. Restarting was chosen over
+  moving the clocks by the outage's length: moving kept the progress a wait made before
+  an outage, but took more state, and broke three ways in #358's review. The owner
   decided this on #358: one schedule, held here for the waits it holds, and by the
   session's own one-shot wakes only on the in-turn path.
 - **What is durable before what.** A wait's end is queued as its session's event in
@@ -524,8 +535,10 @@ the turn:
   event still held, or already delivered). A check killed after delivering a wake but before
   saving can deliver it again on the next check, as for a PR event: harmless, since a
   wake is a pointer the session re-checks. A new wait for the same session, PR and kind
-  replaces the old one and drops any outcome of it still held, and a PR's final
-  `merged` or `closed` wake drops the session's open waits on it.
+  replaces the old one and drops any outcome of that kind still held, which the new
+  head supersedes, except a review's `findings`, whose threads are still there to
+  answer. A PR's final `merged` or `closed` wake, a wait's own included, drops the
+  session's open waits on it.
 - **Delivery.** The ended wait is one event in the session's held events, delivered as
   any other: held while it's busy, relayed while it's idle, its stopped session
   resumed. It renders as a `- wait` line in its PR's block, under a header of its own
@@ -544,9 +557,11 @@ the turn:
   ride on the wait's event, so a session whose only record was the wait still wakes in
   its own root, under its own `PATH`.
 - **Seen from outside.** `status` lists each open wait with its deadline and last read,
-  marks it `OVERDUE` once its deadline (in an outage, its next try), plus
+  marks it `OVERDUE` when no check has run for `wait_liveness` (the job is down, whatever
+  the wait's deadline), or once its deadline (in an outage, its next try), plus
   `outage_window` and `wait_grace`, has passed with the wait still open, which a running
-  check never allows, and says when a check last ran, `STALE` past `wait_liveness`.
+  check never allows unless the REST budget holds its reads, and says when a check last
+  ran, `STALE` past `wait_liveness`.
   `status --json` carries the same (`waits[]`, each with `overdue`, and `check_stale`), by
   session key, so a coordinator can tell a parked session from a stuck one (#358's
   second line of defense, after the registration's refusal).

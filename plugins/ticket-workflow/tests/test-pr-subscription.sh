@@ -275,6 +275,19 @@ for bad in "--for lint --head $A" "--head $A" "--for ci" "--for ci --head aaaa" 
 done
 run CLAUDE_CODE_SESSION_ID=$sid -- subscribe o/r#7 --for ci
 record 2 "--for is for wait only" "$rc"
+# --bot names the engaged review bot, and the notifier judges it: a bot
+# pr-wait.sh can't read (Codex, until #260) is refused, to be waited in-turn.
+run CLAUDE_CODE_SESSION_ID=$sid -- wait o/r#7 --for review --head "$A" --bot codex
+record "wait o/r#7 --for review --head $A --bot codex sid=$sid" "wait: passes --bot" "$calls"
+run CLAUDE_CODE_SESSION_ID=$sid STUB_RC=1 STUB_OUT="pr-notifier: pr-wait.sh has no wait for the bot 'codex', so its review can't be held; wait in-turn instead" \
+	-- wait o/r#7 --for review --head "$A" --bot codex
+case $out in *"has no wait for the bot 'codex'"*"wait in-turn with pr-wait.sh") said=yes ;; *) said=no ;; esac
+record "1 yes" "wait: a bot the notifier can't hold is exit 1, and says to wait in-turn" "$rc $said"
+for bad in "--for ci --head $A --bot copilot" "--for review --head $A --bot Codex!" "--for review --head $A --bot"; do
+	# shellcheck disable=SC2086
+	run CLAUDE_CODE_SESSION_ID=$sid -- wait o/r#7 $bad
+	record "2 0" "wait: rejects '$bad'" "$rc $(lines "$calls")"
+done
 
 # --- the docs' one-liners --------------------------------------------------
 
@@ -294,7 +307,7 @@ run_doc() { # run_doc <file> <text> [VAR=value ...]
 	local file=$1 text=$2 line
 	shift 2
 	line=$(fenced_line_ending "$file" "$text" |
-		sed -e 's|<pr url>|https://github.com/o/r/pull/5|g' -e "s|<session id>|$other_sid|g" -e "s|<sha>|$A|g")
+		sed -e 's|<pr url>|https://github.com/o/r/pull/5|g' -e "s|<session id>|$other_sid|g" -e "s|<sha>|$A|g" -e 's|<bot>|copilot|g')
 	record yes "doc line found: $text in ${file#"$skill"/}" "$([ -n "$line" ] && echo yes || echo no)"
 	: >"$STUB_ARGS"
 	env -i PATH="$PATH" HOME="$tmp/home" STUB_ARGS="$STUB_ARGS" CLAUDE_TICKET_WORKFLOW_ROOT="$plugin" \
@@ -320,8 +333,8 @@ run_doc "$skill/SKILL.md" 'wait <pr url> --for ci --head "$(git rev-parse HEAD)"
 record "wait o/r#5 --for ci --head $head_now sid=$sid" "START Step 8's park on CI runs as documented" "$calls"
 run_doc "$skill/notifier.md" 'pr-subscription.sh" wait <pr url> --for ci --head <sha>' CLAUDE_CODE_SESSION_ID=$sid
 record "wait o/r#5 --for ci --head $A sid=$sid" "notifier.md's park on CI runs as documented" "$calls"
-run_doc "$skill/notifier.md" 'pr-subscription.sh" wait <pr url> --for review --head <sha>' CLAUDE_CODE_SESSION_ID=$sid
-record "wait o/r#5 --for review --head $A sid=$sid" "notifier.md's park on a review runs as documented" "$calls"
+run_doc "$skill/notifier.md" 'pr-subscription.sh" wait <pr url> --for review --head <sha> --bot <bot>' CLAUDE_CODE_SESSION_ID=$sid
+record "wait o/r#5 --for review --head $A --bot copilot sid=$sid" "notifier.md's park on a review runs as documented" "$calls"
 run_doc "$skill/notifier.md" 'pr-subscription.sh" usage-unwatch --session <session id>' CLAUDE_CODE_SESSION_ID=$sid
 record "usage-unwatch --session $other_sid sid=$sid" "notifier.md's usage-unwatch --session runs as documented" "$calls"
 

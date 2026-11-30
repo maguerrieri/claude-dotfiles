@@ -24,6 +24,10 @@
 #   --bot <bot>       review: the engaged bot (default copilot; see BOTS)
 #   --once --state <file>
 #                     one read instead of a wait (ONE READ, below)
+#   --no-age          don't let the PR's own age stand in for --settle: the
+#                     settle clock counts only from when this wait saw the
+#                     head (for a caller that started the wait's clocks
+#                     afresh, the pr-notifier after an outage)
 # A <dur> is a whole number of seconds, or a number with s, m or h.
 # <sha> is the full 40-character sha. mergeable without --head pins the head
 # it reads first.
@@ -72,8 +76,10 @@
 # apart by a caller that holds the wait itself (the pr-notifier's `wait`). A
 # missing <file> starts a new wait. A read that fails isn't retried: exit 7
 # when it looks like an outage, 2 otherwise, and a read cut off at --timeout
-# (this read's budget) counts as an outage. PR_WAIT_NOW fixes the clock
-# (epoch seconds) for the tests.
+# (this read's budget) counts as an outage. It needs --head, since nothing
+# else pins the head across reads, and every time it judges, the PR's age
+# included, is the run's own clock. PR_WAIT_NOW fixes that clock (epoch
+# seconds) for the tests.
 #
 # ci reads the head's check runs and commit statuses as github-rest.md's CI
 # read classifies them, and counts a GitHub Actions check suite that hasn't
@@ -149,7 +155,7 @@ set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 gh_bin=${PR_WAIT_GH:-gh}
-usage="usage: pr-wait.sh ci|review|mergeable <pr> [--head <sha>] [-R [<host>/]<owner>/<repo>] [--timeout <dur>] [--interval <dur>] [--settle <dur>] [--idle <dur>] [--bot <bot>] [--once --state <file>] | pr-wait.sh outage-ladder"
+usage="usage: pr-wait.sh ci|review|mergeable <pr> [--head <sha>] [-R [<host>/]<owner>/<repo>] [--timeout <dur>] [--interval <dur>] [--settle <dur>] [--idle <dur>] [--bot <bot>] [--no-age] [--once --state <file>] | pr-wait.sh outage-ladder"
 
 # The outage ladder (the header): seconds from one try to the next.
 outage_ladder='900 3600 14400'
@@ -206,9 +212,15 @@ idle=300
 bot=copilot
 once=
 state_file=
+no_age=
 while [ $# -gt 0 ]; do
 	if [ "$1" = --once ]; then
 		once=1
+		shift
+		continue
+	fi
+	if [ "$1" = --no-age ]; then
+		no_age=1
 		shift
 		continue
 	fi
@@ -249,6 +261,7 @@ if [ "$repo" != '{owner}/{repo}' ]; then
 fi
 if [ -n "$once" ]; then
 	[ -n "$state_file" ] || die "--once needs --state <file>, where the wait's clocks are kept between reads"
+	[ -n "$sha" ] || die "--once needs --head <sha>, the commit the wait's reads are pinned to"
 elif [ -n "$state_file" ]; then
 	die "--state is for --once only"
 fi
@@ -391,17 +404,21 @@ detail=
 # unless $age vouches for the push.) The push was also at least
 # $age seconds ago (the PR hasn't changed since). $age is GitHub's time
 # against the local clock, so trust it only past 15 more minutes, for a
-# clock that runs fast.
-settled() { [ $(($(clock) - ${seen_at:-$(clock)})) -ge "$settle" ] || [ "$age" -ge $((settle + 900)) ]; }
+# clock that runs fast. --no-age leaves $age out.
+settled() {
+	[ $(($(clock) - ${seen_at:-$(clock)})) -ge "$settle" ] || { [ -z "$no_age" ] && [ "$age" -ge $((settle + 900)) ]; }
+}
 
 read_pr() { # sets pr_json and age, and state/detail when the PR or its head ends this read
 	local fields head pr_state rel
 	pr_json=$(api "repos/$repo/pulls/$pr") || return 1
 	# age: seconds since the PR last changed (a push changes it), 0 when
 	# GitHub doesn't say, which only ever makes the wait longer.
-	fields=$(printf '%s' "$pr_json" | j -r '[(.head.sha // ""),
+	# The age is against the run's own clock: --once's PR_WAIT_NOW when set.
+	fields=$(printf '%s' "$pr_json" | j -r --argjson t "${now_epoch:-null}" '($t // now) as $now
+		| [(.head.sha // ""),
 		(if .merged_at then "merged" else (.state // "") end),
-		(if .updated_at then ([now - (.updated_at | fromdateiso8601), 0] | max | floor) else 0 end)]
+		(if .updated_at then ([$now - (.updated_at | fromdateiso8601), 0] | max | floor) else 0 end)]
 		| map(tostring) | join("\u001f")') || return 1
 	IFS=$sep read -r head pr_state age <<<"$fields"
 	if [ -z "$head" ] || [ -z "$pr_state" ]; then

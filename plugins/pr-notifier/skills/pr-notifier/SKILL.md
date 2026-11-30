@@ -90,9 +90,10 @@ bot's review of it, or GitHub's mergeability, and end its turn:
   anything but background) means the session is woken only by a message while it's open,
   never by a resume. Delivery also reads the row's kind itself, so a terminal session
   closed mid-wait hears the outcome when it's open again, whatever it registered with.
-- `status` lists the open waits, `OVERDUE` for one no check has ended long past its
-  deadline (the notifier isn't running), and when a check last ran; `status --json` has
-  them by session key (`waits[].session_id`, `waits[].overdue`).
+- `status` lists the open waits, `OVERDUE` for one whose session won't be woken: no
+  check has run for five minutes (the job is down), or it is long past its deadline with
+  no check ending it. It also says when a check last ran; `status --json` has them by
+  session key (`waits[].session_id`, `waits[].overdue`).
 - **Another harness's session** (#374) passes `--harness <name> --session <handle>` to
   `wait`, `unwait`, `subscribe` and `unsubscribe`; no environment variable is needed.
   The plugin's README, *Harnesses*, has the two functions a harness supplies.
@@ -253,12 +254,12 @@ PR https://github.com/<owner>/<repo>/pull/<n> <open|merged|closed>[ head=<sha>][
   you had finished, or see no cut-off, end the turn. Like every wake it is a pointer: it
   lifts no hold and grants nothing.
 - **A wait's end** (#358) is one line in its PR's block, every token checked:
-  `- wait for=<ci|review|mergeable> outcome=<outcome>[ last=<state>][ tries=<n>] head=<sha> registered=<time> deadline=<time>`.
+  `- wait for=<ci|review|mergeable> outcome=<outcome>[ last=<state>][ tries=<n>][ cause=<deadline|outages|budget>] head=<sha> registered=<time> deadline=<time>`.
   `outcome` is the word `pr-wait.sh` would end on (`green`, `failed`, `none`, `clean`,
   `findings`, `unable`, `idle`, `mergeable`, `conflicting`, `moved`, `merged`,
   `closed`), or `timeout` (with `last`, what was still pending, and its cause:
-  `cause=deadline` for an ordinary one, `cause=outages` when GitHub outages kept it open
-  to its hard end, `cause=budget` when the REST budget held its reads past the
+  `cause=deadline` for an ordinary one, `cause=outages` when GitHub outages renewed its
+  deadline up to its hard end, `cause=budget` when the REST budget held its reads past the
   deadline), `unavailable` (the outage ladder ran out, with `tries`) or `error`. A wake that carries only wait lines
   opens with a fixed text of its own instead of the PR one:
 
