@@ -47,14 +47,19 @@ cat >"$tmp/bin/agy" <<'AGY_EOF'
 #!/usr/bin/env bash
 n=$(($(cat "$STUB/agy.turns" 2>/dev/null || echo 0) + 1))
 echo "$n" >"$STUB/agy.turns"
-prompt= conv= args=
+prompt= conv= args= all="$*" stream_in=
 while [ $# -gt 0 ]; do
 	case $1 in
 	-p) prompt=$2; shift 2 ;;
 	--conversation) conv=$2; shift 2 ;;
+	--input-format) [ "$2" != stream-json ] || stream_in=1; args="$args $1 $2"; shift 2 ;;
 	*) args="$args $1"; shift ;;
 	esac
 done
+# Its whole command line, as ps shows it.
+printf '%s\n' "$all" >"$STUB/agy.argv.$n"
+# With --input-format stream-json, the prompt is stdin's one user message.
+[ -z "$stream_in" ] || prompt=$(head -n 1 | jq -r 'select(.event == "user") | .message.content')
 printf '%s' "$prompt" >"$STUB/agy.prompt.$n"
 printf '%s\n' "$args" >"$STUB/agy.args.$n"
 printf '%s\n' "$conv" >"$STUB/agy.conv.$n"
@@ -82,6 +87,12 @@ rc=$(cat "$STUB/agy.rc" 2>/dev/null || echo 0)
 if [ -f "$STUB/agy.liar" ]; then
 	if [ "$rc" = 0 ]; then st=ERROR; else st=SUCCESS; fi
 	printf '{"event":"result","result":{"conversation_id":"%s","status":"%s"}}\n' "$conv" "$st"
+elif [ -f "$STUB/agy.denied" ]; then
+	# Print mode cut the turn off: a call auto-denied, and still exit 0 (#418).
+	printf '{"event":"result","result":{"conversation_id":"%s","status":"SUCCESS","response":"","denied_actions":[{"action":"command","display_name":"Bash"}]}}\n' "$conv"
+elif [ -f "$STUB/agy.text-denied" ]; then
+	# A response that merely mentions the field, as text: no cut-off.
+	printf '{"event":"result","result":{"conversation_id":"%s","status":"SUCCESS","response":"\\"event\\":\\"result\\" denied_actions","denied_actions":null}}\n' "$conv"
 else
 	printf '{"event":"result","result":{"conversation_id":"%s","status":"SUCCESS"}}\n' "$conv"
 fi
@@ -174,9 +185,16 @@ record "first prompt
 
 Harness: antigravity
 Session handle: $h" 'the first turn gets the prompt from stdin, then the two lines naming the session' "$(cat "$STUB/agy.prompt.1")"
+record no "and never in agy's command line, which any local user's ps shows" \
+	"$(grep -q -e 'first prompt' -e 'Session handle' "$STUB/agy.argv.1" && echo yes || echo no)"
+record yes "which takes it as stream-json, with -p empty" \
+	"$(grep -q -- "^-p  --input-format stream-json --output-format stream-json" "$STUB/agy.argv.1" && echo yes || echo no)"
 record "$ws" 'and runs in the launch directory' "$(cat "$STUB/agy.cwd.1")"
-record yes 'with stream-json, a print timeout and a settings allow list' \
-	"$(grep -q -- '--output-format stream-json --print-timeout 3600s --settings {"permissions":{"allow":\["command(gh)","command(git)"\]}}' "$STUB/agy.args.1" && echo yes || echo no)"
+record yes 'with stream-json and a print timeout' \
+	"$(grep -q -- '--output-format stream-json --print-timeout 3600s --settings ' "$STUB/agy.args.1" && echo yes || echo no)"
+record "[\"command($HOME/.local/bin/pr-notifier)\",\"command(gh)\",\"command(git)\"]" \
+	"and a settings allow list: git, gh and the notifier's stable path" \
+	"$(sed 's/.*--settings //' "$STUB/agy.args.1" | jq -c '.permissions.allow')"
 record '' 'and no --conversation on the first turn' "$(cat "$STUB/agy.conv.1")"
 record true 'running while its turn is' "$(bash "$runner" status "$h" | jq '.running')"
 release 1
@@ -413,6 +431,46 @@ release 1
 settled "$h" 1
 record 'none|check|<unset>' 'no spawner: no turn-end wake, and a pending wake goes to a check' \
 	"$(rec "$h" '.last.spawner_wake')|$(cut -d'|' -f1 "$STUB/cli.log")|$(sed 's/.*cfg=\([^|]*\)|.*/\1/' "$STUB/cli.log")"
+
+# --- a turn print mode cut off (#418) -----------------------------------------------
+
+reset
+h=$(launch --spawner "$SID")
+: >"$STUB/agy.denied"
+release 1
+settled "$h" 1
+rm -f "$STUB/agy.denied"
+record 'cutoff|0|1' 'exit 0 with a denied action in the result event: cutoff, not ok' "$(rec "$h" '"\(.last.result)|\(.last.rc)|\(.last.denied)"')"
+record "wake claude $SID --turn-ended antigravity:$h --result cutoff" 'and the turn-end wake says so' "$(cut -d'|' -f1 "$STUB/cli.log")"
+: >"$STUB/agy.text-denied"
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+release 2
+settled "$h" 2
+rm -f "$STUB/agy.text-denied"
+record 'ok|0' "a response that only mentions the field, with denied_actions null: ok" "$(rec "$h" '"\(.last.result)|\(.last.denied)"')"
+record no 'and still no message content kept' "$(grep -rq -e SECRET-RESPONSE-TEXT -e 'denied_actions' "$state" && echo yes || echo no)"
+
+# --- the workflow's own scripts (#417) -------------------------------------------------
+
+reset
+mkdir -p "$PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/scripts" "$ws/.agents/plugins/ticket-workflow/scripts" "$tmp/tw2/scripts"
+: >"$PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/scripts/role-marker.sh"
+: >"$ws/.agents/plugins/ticket-workflow/scripts/pr-wait.sh"
+: >"$tmp/tw2/scripts/owner-review.sh"
+: >"$tmp/tw2/scripts/README.md"
+h=$(CLAUDE_TICKET_WORKFLOW_ROOT=$tmp/tw2 launch --spawner "$SID")
+allow=$(sed 's/.*--settings //' "$STUB/agy.args.1" | jq -c '.permissions.allow')
+record 'yes|no|yes|no' "a rule for each script in agy's install and the spawner's copy, none for the workspace's (the agent writes there unreviewed), none for other files" \
+	"$(jq -r --arg r "command(bash $PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/scripts/role-marker.sh)" 'index($r) != null' <<<"$allow" | sed 's/true/yes/;s/false/no/')|$(jq -r --arg r "command(bash $ws/.agents/plugins/ticket-workflow/scripts/pr-wait.sh)" 'index($r) != null' <<<"$allow" | sed 's/true/yes/;s/false/no/')|$(jq -r --arg r "command(bash $tmp/tw2/scripts/owner-review.sh)" 'index($r) != null' <<<"$allow" | sed 's/true/yes/;s/false/no/')|$(jq -r 'any(.[]; test("README"))' <<<"$allow" | sed 's/true/yes/;s/false/no/')"
+record '["command(gh)","command(git)"]' 'and the record keeps only its own list: the script rules are built each turn' "$(rec "$h" '.allow | tojson')"
+release 1
+settled "$h" 1
+: >"$tmp/tw2/scripts/handback-header.sh"
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+record yes "a script added since launch gets its rule on the next turn" \
+	"$(sed 's/.*--settings //' "$STUB/agy.args.2" | jq -r --arg r "command(bash $tmp/tw2/scripts/handback-header.sh)" '.permissions.allow | index($r) != null' | sed 's/true/yes/;s/false/no/')"
+release 2
+settled "$h" 2
 
 # --- the installed plugin ------------------------------------------------------------
 

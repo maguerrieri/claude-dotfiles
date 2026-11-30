@@ -187,6 +187,36 @@ check_plugin() { # check_plugin <handle>: records the installed ticket-workflow'
 		            current: (if $c == "" then null else $c end), state: $s, checked_at: $at}'
 }
 
+script_rules() { # script_rules <handle>: an allow rule per ticket-workflow script the child may run, one a line
+	# START runs the workflow's own scripts as `bash <root>/scripts/<name>.sh`,
+	# which `command(git)` and `command(gh)` don't match, so each went to
+	# agy's reviewers, whose refusal cuts the turn off (#417). A rule matches
+	# a call's leading tokens, a quoted path included (tested), but a token is
+	# a whole path, so each script gets a rule of its own, from the copies
+	# the child may run outside its own workspace: agy's global install (the
+	# owner's choice on #374) and the spawner's own (plugin_root). Never a
+	# copy inside the launch directory (.agents/plugins/), which the agent
+	# can write without review: a script it put there would run unreviewed
+	# on the next turn. Built each turn, so a plugin update's new scripts are
+	# covered. A root with whitespace in it can't be one token, so it gets
+	# none. And the notifier's stable path, for the child's own waits and
+	# subscriptions.
+	local h=$1 root real f seen=
+	for root in "$agy_config/plugins/ticket-workflow" "$(jq -r '.plugin_root // empty' "$(record "$h")")"; do
+		[ -n "$root" ] && [ -d "$root/scripts" ] || continue
+		real=$(cd -P "$root" 2>/dev/null && pwd -P) || real=$root
+		for root in "$root" "$real"; do
+			case $root in *[[:space:]]*) continue ;; esac
+			case " $seen " in *" $root "*) continue ;; esac
+			seen="$seen $root"
+			for f in "$root"/scripts/*.sh; do
+				[ -f "$f" ] && echo "command(bash $f)"
+			done
+		done
+	done
+	echo "command($HOME/.local/bin/pr-notifier)"
+}
+
 # --- starting a turn -------------------------------------------------------------
 
 detach_turn() { # detach_turn <handle>: starts `turn <handle>` in a session of its own, stdin passed on; prints its pid
@@ -380,23 +410,53 @@ Session handle: $h"
 	[ -z "$conv" ] || [[ $conv =~ $conv_re ]] || { log "$h" "turn-refused reason=bad-conversation-id"; exit 1; }
 	dir=$(jq -r '.dir' "$(record "$h")")
 	pt=$(jq -r '.print_timeout // 3600' "$(record "$h")")
-	settings=$(jq -c '{permissions: {allow: .allow}}' "$(record "$h")")
+	settings=$(script_rules "$h" | jq -ncR --slurpfile r "$(record "$h")" \
+		'[inputs] as $s | {permissions: {allow: ($r[0].allow + $s | unique)}}')
 	started=$(now_iso)
 	edit_record "$h" --arg at "$started" '.turns = ((.turns // 0) + 1) | .turn = {n: .turns, started_at: $at, init_at: null}'
 	n=$(jq -r '.turn.n' "$(record "$h")")
 	log "$h" "turn-start n=$n conversation=${conv:-new}"
-	args=(-p "$prompt" --output-format stream-json --print-timeout "${pt}s" --settings "$settings")
+	# The prompt never goes in a command line, where any local user's ps
+	# would show it for the whole turn: agy takes it on stdin, as one
+	# stream-json message ({"event":"user","message":{"role":"user",
+	# "content":…}}, with -p '' and --input-format stream-json; tested on
+	# 1.5.20, a resumed conversation included). It reaches perl through the
+	# environment (this user's alone to read), and perl writes it into a
+	# pipe from a forked child, drops it from the environment, and execs agy
+	# with the pipe as stdin.
+	args=(-p '' --input-format stream-json --output-format stream-json --print-timeout "${pt}s" --settings "$settings")
 	[ -z "$conv" ] || args+=(--conversation "$conv")
-	local env_cmd=(env) v
+	local env_cmd=(env) v input
 	for v in "${session_vars[@]}"; do env_cmd+=(-u "$v"); done
+	input=$(jq -cn --arg m "$prompt" '{event: "user", message: {role: "user", content: $m}}')
 	# agy's own print timeout ends the turn; a hard stop five minutes past it
 	# keeps a hung agy from holding the conversation for good. Every step
 	# execs, so the pid sh writes to the lock is agy's own (holder_live).
-	(cd "$dir" && exec sh -c 'echo $$ >"$1"; shift; exec "$@"' sh "$d/lock/agy-pid" \
-		"${env_cmd[@]}" perl -e 'alarm shift; exec @ARGV or die "exec: $!\n"' $((pt + 300)) \
-		"$agy_bin" "${args[@]}" </dev/null 2>"$d/turn.err") | watch_init "$h"
+	(cd "$dir" && export AGY_RUNNER_INPUT="$input" && exec sh -c 'echo $$ >"$1"; shift; exec "$@"' sh "$d/lock/agy-pid" \
+		"${env_cmd[@]}" perl -e '
+			my $t = shift;
+			pipe(my $r, my $w) or die "pipe: $!\n";
+			my $p = fork;
+			defined $p or die "fork: $!\n";
+			if ($p == 0) { close $r; print $w $ENV{AGY_RUNNER_INPUT}, "\n"; close $w; exit 0 }
+			close $w;
+			open(STDIN, "<&", $r) or die "stdin: $!\n";
+			close $r;
+			delete $ENV{AGY_RUNNER_INPUT};
+			alarm $t;
+			exec @ARGV or die "exec: $!\n";' $((pt + 300)) \
+		"$agy_bin" "${args[@]}" 2>"$d/turn.err") | watch_init "$h"
 	rc=${PIPESTATUS[0]}
-	case $rc in 0) result=ok ;; 3) result=timeout ;; *) result=failed ;; esac
+	# The exit code decides, except that 0 can't tell a finished turn from
+	# one print mode cut off (#418): there the result event's denied_actions
+	# does (watch_init), and the turn is cutoff.
+	case $rc in
+	0)
+		if [ "$(jq -r '.turn.denied // 0' "$(record "$h")")" -gt 0 ]; then result=cutoff; else result=ok; fi
+		;;
+	3) result=timeout ;;
+	*) result=failed ;;
+	esac
 	# For people to read, never for a decision: agy's error line (it can print
 	# warnings first), else its last line.
 	err=
@@ -437,21 +497,32 @@ Session handle: $h"
 	log "$h" "turn-end n=$n rc=$rc result=$result pending=$pending spawner-wake=$word"
 }
 
-watch_init() { # watch_init <handle>: reads agy's stream-json, records the conversation id and the turn's start from its init event, and drops the rest unread
-	# init is agy's first event, but any line before it is skipped, not
-	# counted against it: a cheap match first, jq only on a likely line.
-	local h=$1 line id
+watch_init() { # watch_init <handle>: reads agy's stream-json for two structured fields, and drops the rest unread
+	# The init event's conversation id, and the moment the turn started. And
+	# the result event's denied_actions: how many calls print mode refused for
+	# want of a confirmation it can't ask for, which ends the turn there
+	# (CancelCascadeInvocation) while agy still exits 0 (#418). A refusal by a
+	# deny rule leaves it null and the turn goes on. Neither is message text:
+	# a cheap match picks the line, and jq reads one field of it. A quote
+	# inside a text value is escaped, so the match can't come from one.
+	local h=$1 line id n
 	while IFS= read -r line; do
-		case $line in *'"init"'*) ;; *) continue ;; esac
-		jq -e '.event == "init"' <<<"$line" >/dev/null 2>&1 || continue
-		id=$(jq -r '.conversation_id // empty' <<<"$line" 2>/dev/null)
-		[[ $id =~ $conv_re ]] || id=
-		edit_record "$h" --arg id "$id" --arg at "$(now_iso)" '
-			(if .conversation_id == null and $id != "" then .conversation_id = $id else . end)
-			| .turn.init_at = $at'
-		break
+		case $line in
+		*'"event":"init"'*)
+			jq -e '.event == "init"' <<<"$line" >/dev/null 2>&1 || continue
+			id=$(jq -r '.conversation_id // empty' <<<"$line" 2>/dev/null)
+			[[ $id =~ $conv_re ]] || id=
+			edit_record "$h" --arg id "$id" --arg at "$(now_iso)" '
+				(if .conversation_id == null and $id != "" then .conversation_id = $id else . end)
+				| .turn.init_at = $at'
+			;;
+		*'"event":"result"'*)
+			n=$(jq -r 'select(.event == "result") | .result.denied_actions | if type == "array" then length else 0 end' <<<"$line" 2>/dev/null)
+			[[ $n =~ ^[0-9]+$ ]] || continue
+			edit_record "$h" --argjson n "$n" '.turn.denied = $n'
+			;;
+		esac
 	done
-	cat >/dev/null
 }
 
 run_cli() { # run_cli <config dir or ""> <pr-notifier args...>: as the spawner's root says, and as no Claude session
