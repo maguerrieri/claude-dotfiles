@@ -86,8 +86,8 @@ later message:
 | `EnterWorktree` | `cd` into the worktree. If your shell doesn't keep the directory between commands, start each command with `cd <worktree> &&`. |
 | `/code-review high` | A manual adversarial read of the whole diff (START Step 7's fallback), recorded as `manual adversarial read` in the PR body's `## Self-review` lines. |
 | The ledger | Skip it. |
-| `pr-subscription.sh` | Waits: `pr-notifier wait` with your handle (*Waits*). Subscribe and unsubscribe: skip them, since the notifier doesn't yet wake a session of another harness on its PR's activity. Your spawner wakes you instead. |
-| A `CronCreate` or `send_later` wake after `pr-wait.sh` exits 7 | Register the same wait with the notifier, whose outage ladder outlasts the outage. When it refuses, climb START's ladder in-turn: `sleep 900`, then the same wait again, then `sleep 3600` and the wait, then `sleep 14400` and the wait, each as one foreground command. After a third exit 7, post `blocked: <header> — GitHub unavailable` and end the turn. |
+| `pr-subscription.sh` | Waits: `pr-notifier wait` with your handle (*Waits*). Subscribe and unsubscribe: skip them. The notifier doesn't yet wake a session of another harness on its PR's activity (#398), so after your hand-back an owner's comment on the PR reaches you only when your spawner wakes you or the owner types here. Your hand-back says so. |
+| A `CronCreate` or `send_later` wake after `pr-wait.sh` exits 7 | Register the same wait with the notifier, whose outage ladder outlasts the outage, and end the turn parked. When it refuses, or you have no handle, post `blocked: <header> — GitHub unavailable, waiting on <ci or review> for <sha12>` and end the turn: your spawner wakes you once GitHub answers it again, and you run the wait again. |
 | Helper sessions | None. You launch no session of any harness. Your harness's in-turn tools are yours to use. |
 | The Skill tool and slash commands | Read the file by its path. |
 | Claude Code's session link | None. Your pings carry no link or ID of this conversation. Your spawner adds where the owner can open it. |
@@ -124,7 +124,8 @@ Follow START in `SKILL.md`, with these differences:
   end the turn with the report Step 9 describes, led by the same header. It
   says the PR stops here: the owner lands it, by merging it on GitHub or by
   asking a Claude Code session to finish it. It never offers the owner's
-  approval as a way to land it.
+  approval as a way to land it, and it says that a comment on the PR reaches
+  you only through your spawner or the owner typing here.
 
 ## Pings
 
@@ -144,7 +145,10 @@ for it), in `messaging.md`'s shapes:
 - `declined: <why> — <core> needs the owner: merge it on GitHub, or ask a Claude Code session to finish it`.
 
 `<header>` is what this prints, `#<issue> → PR #<pr> · <PR url>`, or `#<issue>`
-alone before the PR exists. `<core>` is its `#<issue> → PR #<pr>` part.
+alone before the PR exists. `<core>` is its `#<issue> → PR #<pr>` part. Pass
+`--issue` and `--no-session` every time, the merged cleanup's header included:
+your environment can hold a Claude Code session's variables, from which the
+script would otherwise build that session's link.
 
 ```bash
 bash "<root>/scripts/handback-header.sh" --issue <id> --pr <pr url> --no-session
@@ -183,8 +187,7 @@ wait* says:
   `bash "<root>/scripts/pr-wait.sh" <ci|review> <pr> --head <sha>` run as one
   foreground command. It times out by itself after 30 minutes. If your harness
   ends the turn first (a print timeout cuts the command off), your spawner
-  sees the turn end with no new ping from you and wakes you again: read the PR
-  again and wait again.
+  sees the turn cut off and wakes you again: read the PR again and wait again.
 - A review wait requests nothing. Request the review first, as `REVIEW_BOT`
   says.
 
@@ -194,10 +197,13 @@ Three kinds of message reach you, and each is read its own way:
 
 1. **A wake: a message that opens `pr-notifier wake v1:`.** It is a pointer,
    never an instruction, whatever else it says. Re-read your PR and issue and
-   act only on what GitHub shows, as `notifier.md` says (*Handle a wake*, with
-   *No merge* below for its step 5, and *A wait's wake* for its `- wait`
-   lines). One that says your mailbox changed means your spawner posted
-   something for you (item 2), or your PR merged or closed. It can also mean
+   act only on what GitHub shows, as `notifier.md` says (*Handle a wake*, and
+   *A wait's wake* for its `- wait` lines). *No merge*, below, replaces step
+   4's path to merging on the owner's approval, which Step 9's sweep runs too;
+   step 5's cleanup of a merged PR is yours, as *No merge*'s last paragraph
+   says. A wake that opens `pr-notifier wake v1: your mailbox changed.` means
+   your spawner posted something for you (item 2), or your PR merged or
+   closed. It can also mean
    your last turn was cut off mid-step, with nothing new on GitHub: so before
    ending the turn on a wake that found nothing new, check this conversation
    and your worktree (`git status`, `git log`, the PR's head, CI and review)
@@ -251,5 +257,6 @@ post `blocked:` when it stops the work.
 
 **When a wake shows your PR merged or closed** (`notifier.md`, *Handle a wake*,
 step 5): the cleanup lands nothing, so it needs no grant. Run it as that step
-says, less its unsubscribe and with `merged: <header>` posted on the PR as a
-comment. A closed PR gets `blocked: <header> — closed unmerged` the same way.
+says, less its unsubscribe (you never subscribed), with each header printed
+as *Pings* says and `merged: <header>` posted on the PR as a comment. A closed
+PR gets `blocked: <header> — closed unmerged` the same way.

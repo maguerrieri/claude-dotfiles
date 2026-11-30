@@ -148,10 +148,10 @@ plugin's skills natively: `agy plugin install` converts this plugin, and
 `codex plugin marketplace add` reads this marketplace (#383's spike). The
 spawner's side, reading those pings from the tree's own login and waking the
 child through the notifier, is `messaging.md`'s *A child on another
-harness*. On this machine the plugin goes into bot's real Antigravity config,
-since `agy` has no per-run config switch, and while any plugin is installed
-there PR #388's local Antigravity reviewer refuses to run, until its check
-allows this one. A test can keep that window to seconds: install, copy the
+harness*. The plugin goes into the Antigravity config of the user the sessions
+run as, since `agy` has no per-run config switch, and while any plugin is
+installed there PR #388's local Antigravity reviewer refuses to run, until its
+check allows this one. A test can keep that window to seconds: install, copy the
 converted plugin (`~/.gemini/config/plugins/ticket-workflow`) into a scratch
 folder's `.agents/plugins/ticket-workflow/`, uninstall at once (and delete the
 `import_manifest.json` the install leaves), then run `agy -p` from that folder.
