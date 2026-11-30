@@ -4,7 +4,7 @@ Read from `SKILL.md`'s FINISH index after its Step 0, from EPIC Step 7 (whose cl
 
 Assumes the user has already reviewed and approved the PR. Preconditions: PR open, CI green, review threads resolved, user has reviewed. START produces this state by default.
 
-**Branch names.** Every branch name FINISH puts into a command passes START Step 2's *Branch names* check (`scripts/branch-name.sh`) first. This session's own `<branch>` and `<base_branch>` passed it in START, but a name read here has not: a PR's `headRefName` or `baseRefName` from GitHub (another session's PR checked out below, an actual base adopted in Step 1, a dependent's head in Step 2's walk) or a `restack:` line's. A merge never guesses a branch, so a name that fails stops FINISH for that PR: report it and merge nothing.
+**Branch names.** Every branch name FINISH puts into a command passes START Step 2's *Branch names* check (`scripts/branch-name.sh`) first. This session's own `<branch>` and `<base_branch>` passed it in START, but a name read here has not: a PR's `headRefName` or `baseRefName` from GitHub (another session's PR checked out below, an actual base adopted in Step 1, a dependent's head in Step 2's walk) or a `restack:` line's. A merge never guesses a branch, so a name that fails stops FINISH for that PR: report it and merge nothing. A dependent's head is checked only once START Step 7's walk rule counts that PR as a layer (a trusted author's, from this repository), so a PR anyone else opens on this branch can't stop the merge with its name: it is no layer, and skipped.
 
 **Invoking FINISH is the merge authorization.** A `/finish-ticket` (or a finish request in the user's own words) is the user's direct, present instruction to merge this reviewed PR, and a valid `finish:` clearance (below) carries that instruction down to a spawned child. It **supersedes** any earlier "do not merge / stop at a reviewed PR and report back" hold from a START briefing or the profile's `SPAWN_CAP` — those caps bound the *unattended* START/SPAWN phases and expire the moment the user invokes FINISH, a valid clearance arrives, or the owner's approval grants it (*The owner's approval*, below). Don't treat them as a standing boundary, don't refuse the merge on their account, and don't count them as one of Step 1's hold-markers (they live in the session context, not in the PR or its commits). One honest caveat: a harness-level permission classifier may still weigh the stale cap and block the merge — this paragraph is best-effort context-shaping, not a guarantee; Step 2 covers what to do on a block.
 
@@ -79,7 +79,7 @@ On that check, any structural defect, inaccurate subject, or marker → **report
 **First, check for dependents** — open PRs stacked on this branch — so a solo finish never strands them (this is what makes two dependent implementers land correctly without an epic coordinator):
 
 ```bash
-gh pr list --state open --base '<branch>' -L 500 --json number,headRefName,isDraft   # -L: gh pr list defaults to 30
+gh pr list --state open --base '<branch>' -L 500 --json number,headRefName,isDraft,author,isCrossRepository   # -L: gh pr list defaults to 30
 ```
 
 - **A restack is pending on this PR** — a `restack:` request on it passes START Step 8's *Restack on request* verification but isn't met yet, by that paragraph's test: **stop and report; do not merge.** GitHub may already have retargeted the PR, so it looks unstacked, but its branch still carries its parent's pre-merge commits. Its own session restacks it first. If that's this session, restack it there, take it back through review and CI, and hand back: the new head needs the owner's review before a fresh finish.
@@ -190,7 +190,7 @@ If START Step 3 took its already-checked-out path (b) — the work happened in t
 ```bash
 cd /path/to/<repo>
 git worktree list
-git worktree remove --force '<worktree_dir>/<branch>'   # <worktree_dir> as resolved in START Step 3 (default: [repo]/.claude/worktrees)
+git worktree remove --force <worktree_dir>/'<branch>'   # <worktree_dir> as resolved in START Step 3 (default: [repo]/.claude/worktrees)
 ```
 
 ## Step 4 — Delete the local branch

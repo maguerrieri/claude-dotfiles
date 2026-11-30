@@ -105,9 +105,14 @@ for sh in "${shells[@]}"; do
 	done
 done
 
+# The heredoc holds only while the pasted value is one line: a line break then
+# the delimiter would close it and run what follows. The docs say so.
+grep -qF 'A value with a line break in it is no name' "$skill/SKILL.md" && got=yes || got=no
+record yes 'SKILL.md says a value with a line break is never pasted' "$got"
+
 # Every block in the skill that runs the script feeds it the name on stdin,
 # never as an argument.
-bad=$(grep -rnE 'branch-name\.sh"( +[^< ]|$)' "$plugin/skills" --include='*.md' || true)
+bad=$(grep -rnE "branch-name\.sh[\"']?( +[^< ]|\$)" "$plugin/skills" --include='*.md' || true)
 record '' 'no doc passes the name as an argument' "$bad"
 uses=$(grep -rlF 'branch-name.sh" <<' "$plugin/skills" --include='*.md' | wc -l | tr -d ' ')
 [ "$uses" -ge 1 ] && got=yes || got=no
