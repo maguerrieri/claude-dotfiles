@@ -337,16 +337,24 @@ says what was tested and what wasn't.
    status <handle>` shows `plugin.state`, `match`, `mismatch` (a stale install, running
    old skill text), `not-installed` or `unknown`. It compares versions only, so an install
    from a branch whose plugin changed without a version bump still reads `match`.
-7. **The alternative, which #397's run used:** a copy of `plugins/ticket-workflow/` in the
-   launch directory's `.agents/plugins/ticket-workflow/`. `agy` loads a workspace's plugins
-   (skills and hooks) with no install, and `agy plugin list` there still says `No plugins
-   installed`, so the reviewer stays on. But SPAWN and EPIC write a prompt that names the
-   global install's `SKILL.md`, so this works only for a launch written by hand whose prompt
-   names the copy's. Put the copy in a throwaway launch directory (#397 used a detached
-   worktree in the spawner's scratch directory), not the shared checkout, where it would sit
-   as untracked files every session sees. The runner's plugin check then reads
-   `not-installed`, since it checks only the global install. The owner chose the global
-   install for normal use; this is noted, not reopened.
+
+   `agy plugin list --json` (agy 1.5.20) then prints an array with one object per plugin:
+   `name`, `enabled`, `version` (from its `.claude-plugin/plugin.json`), `source`
+   (`"antigravity"`), `path` (the install directory above), `skills` (the nine skill names)
+   and `hooks` (`["ticket-workflow"]`). With nothing installed it prints `[]`, and `agy
+   plugin list` prints `No plugins installed.` (#397's run 2).
+7. **The alternative, for a test only:** a copy of `plugins/ticket-workflow/` in the launch
+   directory's `.agents/plugins/ticket-workflow/`, which #397's run 1 used. `agy` loads a
+   workspace's plugins (skills and hooks) with no install, and `agy plugin list` there still
+   says `No plugins installed`, so the reviewer stays on. But SPAWN and EPIC write a prompt
+   that names the global install's `SKILL.md`, so this works only for a launch written by
+   hand whose prompt names the copy's. And the runner gives no script rule to a copy under
+   the launch directory, which the agent could edit without review, so every one of the
+   child's script calls goes to `agy`'s reviewers. Put the copy in a throwaway launch
+   directory (#397 used a detached worktree in the spawner's scratch directory), not the
+   shared checkout, where it would sit as untracked files every session sees. The runner's
+   plugin check reads `not-installed` for it, since it checks only the global install. The
+   owner chose the global install for normal use; this is noted, not reopened.
 
 **maguerrieri/config:**
 

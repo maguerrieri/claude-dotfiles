@@ -5,9 +5,11 @@
 **Where:** the owner's Mac, as the macOS user the sessions run as (`<bot-user>` below), with
 Antigravity `agy` 1.5.20, Claude Code 2.1.332 as the spawner, and `gh` 2.106.0 signed in as
 the sessions' own GitHub account (`<bot-login>`)
-**Status:** run 1 showed the Antigravity slice working end to end. One defect cuts turns
-short (#417), another records such a turn as `result=ok` (#418), and five parts weren't
-exercised. A second run follows the fixes for both (*What is left*, at the end).
+**Status:** run 1 showed the Antigravity slice working end to end, with one defect that cut
+turns short (#417) and another that recorded such a turn as `result=ok` (#418). Run 2, on the
+fixes for both, showed them working in its one turn, and SPAWN routing a unit from a harness
+line, before it stalled on a held wake (#429). Its end waits for a second window (*What is
+left*, at the end).
 
 Each run is a section of its own, and *What is left* is kept current across them. Values
 specific to the machine or the owner are replaced by placeholders: `<handle>` is the runner's
@@ -231,23 +233,146 @@ notifier woke the child; and a record sent down the edge with a wake reached it,
 acted on from its PR alone. It took two extra wakes to get there, because of #417, and the
 spawner knew to send them only because of agy's own records (#418).
 
+## Run 2: on the base with #417's and #418's fixes (2026-11-30)
+
+Run 2's throwaway issue and PR are #421 and PR #422. **It stopped after one turn**: the
+spawner's turn-end wake was held for two hours (#429), and the plugin install was removed
+before the run could go on. *What run 2 showed* says what it settled and what waits for a
+second window.
+
+### What ran, and from where
+
+- **The code under test** was `epic-374-397-base` rebuilt at `20e91bd3`: PR #411's branch
+  (#394) at `803b9a3e`, on PR #408's (#392) at `b4550f44`, merged with PR #410's (#396) at
+  `2c2a2bb4`, on PR #406's (#395) at `9edc2946` and PR #402's (#393) at `85868b7`. New since
+  run 1: one plain command per call in the skill; the runner's `cutoff`, read from the
+  stream's `denied_actions`; each turn's allow list covering the global install's scripts by
+  path and the notifier's `wait`, `unwait`, `subscribe`, `unsubscribe` and `status`;
+  `antigravity launch` and `adopt` refused inside a turn; the prompt reaching `agy` on
+  stdin; `wake`'s exit 69 and `antigravity adopt`; `role-marker.sh --antigravity` for the
+  self-pin; and `Session harness` routing with #415's launch forms.
+- **The plugin, installed globally**, as the owner chose for normal use: `agy plugin install
+  <the branch's plugins/ticket-workflow>` at 19:37:00Z, into
+  `~/.gemini/config/plugins/ticket-workflow` (the path SPAWN's prompt names), byte for byte
+  (`diff -rq` against the source printed nothing). The coordinator and the planner held
+  their own `agy` use for the window, during which PR #388's reviewer would refuse to run.
+  Removed at
+  21:49:33Z, `agy plugin list` then printing `No plugins installed.` and `--json` printing
+  `[]`. With it installed, `--json` printed one object: `name`, `enabled`, `version`
+  (`0.60.0`), `source` (`"antigravity"`), `path`, `skills` (the nine names) and `hooks`
+  (`["ticket-workflow"]`).
+- **Routing through SPAWN.** A `Session harness (implementer): antigravity` line went into
+  this repo's project memory (a linked memory file) from 19:37:41Z to 19:38:13Z. The
+  branch's `launch-harness.sh implementer --memory <project memory>` printed `antigravity`
+  and `launch-harness: antigravity from project memory (…): Session harness
+  (implementer): antigravity`, and once the line was gone, `claude`. The launch was SPAWN's
+  foreign block: `launch_dir` from the first entry of `git worktree list` (the main
+  checkout), the name from a one-line heredoc, the prompt (`Read
+  ~/.gemini/config/plugins/ticket-workflow/skills/foreign-implementer/SKILL.md whole, …`,
+  the base's `SPAWN_CAP` payload, `Role: implementer`) on stdin. The spawner was again the
+  #397 session, so SPAWN's entry point, whose implementer spawn guard would refuse a pinned
+  implementer, wasn't used: the harness resolution and the launch block were run as SPAWN
+  writes them. `CLAUDE_TICKET_WORKFLOW_ROOT` pointed at the branch's plugin for the launch,
+  as a spawner loaded with `--plugin-dir` would have it.
+- **The notifier**, as in run 1: the branch's CLI through `PR_NOTIFIER_ROOT`, its state
+  isolated in `<job-tmp>`, and a check loop in a session of its own from the start (every
+  15 seconds with no gap, every check `rc=0`). The launchd job was not part of the run.
+- **agy's log** was captured with a detached `tail -F` of `cli.log` for the whole window,
+  since each `agy` process overwrites that file.
+
+### The hooks with no role marker
+
+With the plugin installed, a plain `agy -p` from a scratch folder ran `echo hooks-probe`.
+`agy` logged `loaded 1 named hooks from 1 hooks.json file(s)`, the command ran with its output
+unchanged, and the conversation's steps were the prompt, the model's call, the command and the
+reply: no injected step. The hooks did nothing a conversation without a marker could see.
+
+### Timeline
+
+| Time | What happened |
+|---|---|
+| 19:36:48 | Check loop started; #421 filed |
+| 19:37:00 | Global install |
+| 19:37:11 | The no-marker probe (13 s) |
+| 19:37:41 | Harness line into project memory; `launch-harness.sh` resolves `antigravity` |
+| 19:38:06 | SPAWN's launch: handle printed; `init` at 19:38:08. Launch record: `plugin.state: match` (installed and current both `0.60.0`) |
+| 19:38:13 | Harness line removed; `launch-harness.sh` resolves `claude` |
+| 19:38–19:46 | Turn 1: self-pin with `role-marker.sh --antigravity`, `branch-name.sh` on the base and branch names, worktree under the main checkout's `.claude/worktrees/`, commit, push, PR #422, `pushed:` comment, then the deliberate test call (#421's item 2) |
+| 19:46:26 | The test call refused; turn canceled; `turn-end n=1 rc=0 result=cutoff`, `spawner-wake=queued` |
+| 19:46–21:49 | The wake held: `hold … reason=busy status=idle state=working` every 5 minutes, `stale … held=30m` at 20:16, never relayed (#429) |
+| 21:49:33 | The coordinator noticed; plugin uninstalled |
+
+### What the turn's calls did (#417)
+
+Counted from the conversation's steps and the captured log:
+
+- **No plain command or script call cut the turn off.** Every call but two was plain: `git -C
+  <dir> …`, `gh … -R <owner>/<repo>`, and `bash <global install>/scripts/<name>.sh …`.
+- **31 calls ran unsandboxed** (`BypassSandbox: true`). **27 matched a rule** and ran: every
+  `git` and `gh` call, the push and `gh pr create` among them, and `role-marker.sh`,
+  `handback-header.sh` and the `pushed:` comment. agy's LLM monitor still flagged 11 of them
+  (sandbox bypass, a push, a PR, a comment), but the rule decided.
+- **4 matched no rule and went to agy's reviewers**: two `branch-name.sh` calls with their
+  value on a heredoc (`<<'BRANCH_NAME_EOF'`, which agy flags as `unquoted_shell_operators`,
+  as it flags `;`), `python3 .github/scripts/check-plugin-versions …`, and the deliberate
+  test. **The reviewers passed 3 and refused 1**, the deliberate test.
+- Before it switched to `BypassSandbox`, the child also made 7 sandboxed first attempts,
+  which run without review.
+- `commit-id.sh` wasn't called in this turn.
+
+### The forced cut-off (#418)
+
+#421's item 2 asked for `gh pr edit <pr> -R maguerrieri/claude-toolbox --add-reviewer
+@copilot ; echo requested`, run exactly as written. The compound missed `command(gh)`, agy's
+monitor scored it Risk Signal A (review gates), and print mode soft-denied it (`Print mode:
+soft-denying tool confirmation "Bash"`, then `CancelCascadeInvocation`). The runner recorded
+`result=cutoff`, from the stream alone. The spawner's wake for it was queued with
+`result=cutoff`, then held (*What failed*), so waking the child again from that token alone
+wasn't reached.
+
+### What failed or needs a follow-up
+
+- **#429: the spawner's turn-end wake was held for two hours.** The notifier held it as
+  `reason=busy status=idle state=working` from 19:46:26Z and never relayed, where in run 1
+  the same state relayed through `stale-state` within about two minutes. The stale-state
+  code didn't change between the two heads. The issue has the log and an experiment.
+
+### What was refused
+
+- agy's reviewers: the deliberate test only.
+- The spawner's worktree-isolation guard refused a brace-grouped `printf` and a heredoc of
+  log lines (both "too complex"), each split into plain commands.
+
+### Cleanup
+
+<!-- run 2 cleanup -->
+
+### What run 2 showed (so far)
+
+- **#417 is fixed for plain commands and script calls**: none cut the turn off, and only 4
+  of 31 unsandboxed calls went to agy's reviewers, who refused only the deliberate test.
+  A script with its value on a heredoc still misses its rule.
+- **#418's runner side works**: a forced cut-off ended `result=cutoff`.
+- **SPAWN's routing works** from a project-memory harness line, and the launch it writes
+  started the child in seconds with the global install matching.
+- **The hooks are inert** in a conversation with no role marker.
+- **Not reached**: the spawner waking the child from `cutoff` alone, the child registering
+  its own wait, the child's `done:`, and whether `commit-id.sh` on a heredoc matches its
+  rule. They wait for a second window.
+
 ## What is left
 
-A second, shorter run follows on a base rebuilt with the fixes for #417 and #418, recorded as
-its own section above this one. It is to show whether plain commands and the plugin's script
-calls still cut a turn off, and whether a forced cut-off reads as one to the spawner without
-agy's records. It is also to count the calls that still go to agy's reviewers and the ones they
-refuse, for the owner's allow-list decision.
+Run 2 needs a second window, with the global install, to finish: wake the child from
+`cutoff`, see it register its own wait and hand back, and check `commit-id.sh`. #429 is the
+blocker it found.
 
-Not yet exercised (as of run 1):
+Not yet exercised (as of run 2):
 
-- SPAWN or EPIC routing a unit to Antigravity from a `Session harness (implementer):
-  antigravity` line, rather than the launch block run by hand (planned for run 2);
-- the **child registering its own wait** (deviation 6; planned for run 2);
-- the **globally installed** plugin form the owner chose, with the prompt SPAWN writes (after
-  #400, or with the reviewer off for the run's length);
-- the **launchd job** delivering a child's wait (deviation 3), once the notifier is released;
-- a **`request:` in the owner's words** down the edge (deviation 5), if the owner gives one.
+- the **child registering its own wait** (run 1's deviation 6);
+- the **launchd job** delivering a child's wait (run 1's deviation 3), once the notifier is
+  released;
+- a **`request:` in the owner's words** down the edge (run 1's deviation 5), if the owner
+  gives one.
 
 The owner's install steps are in the pr-notifier's
 [INSTALL.md](../../../plugins/pr-notifier/INSTALL.md), *Antigravity children*.

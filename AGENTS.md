@@ -228,29 +228,36 @@ and `agy plugin list` run there reports no plugins. An uninstall leaves
 with every other import, so leave it in place (all tested on agy 1.5.20, #393
 and #395).
 
-#397 ran one issue end to end on Antigravity under a Claude Code spawner; its
-record is `docs/superpowers/specs/2026-11-30-antigravity-live-run.md`. A foreign
-launch needs the pr-notifier with its runner, `wake` and waits, and its launchd
-job running; `agy` on `PATH`, signed in as the sessions' user; and the plugin
-where the launch prompt points. The pr-notifier README's *What an Antigravity
+#397 ran issues end to end on Antigravity under a Claude Code spawner; its
+record, one section per run, is
+`docs/superpowers/specs/2026-11-30-antigravity-live-run.md`. A foreign launch
+needs the pr-notifier with its runner, `wake` and waits, and its launchd job
+running; `agy` on `PATH`, signed in as the sessions' user; and the plugin
+installed in `agy`'s global config, where SPAWN's prompt points and where the
+runner's script rules look. The pr-notifier README's *What an Antigravity
 launch needs, and how to tell it works* lists what shows it working, and its
-INSTALL.md's *Antigravity children* is the owner's install list. Two lessons
-from the run bear on every foreign child:
+INSTALL.md's *Antigravity children* is the owner's install list. Three lessons
+from the runs bear on every foreign child:
 
-- **Only a plain `git` or `gh` call skips `agy`'s reviewers.** The runner's
-  allow rules (`command(git)`, `command(gh)`) match a command's leading
-  tokens, so only a single command that starts with `git` or `gh` (or one an
-  `--allow` rule names) runs unreviewed. A compound command (`cd <worktree> &&
-  git …`, `gh … ; echo $?`) misses them, and so does every call of the
-  plugin's own scripts (`bash <root>/scripts/<name>.sh`), whatever its form.
-  `agy` sends those to its own LLM reviewers, which can refuse anything that
-  looks like a review or merge gate: in #397's run they refused `bash
-  …/owner-review.sh request …`. In print mode a refusal cancels the whole
-  turn, and `agy` still exits 0, so the runner records `result=ok` (#417,
-  #418).
-- **A spawner that is busy holds its wakes.** A Claude Code session with a
-  background task running (a `run_in_background` Bash, a Monitor) reads
-  `busy` to the notifier, which holds each turn-end wake until the task ends.
+- **A call no rule matches goes to `agy`'s reviewers, and a refusal ends the
+  turn.** The rules are `command(git)`, `command(gh)`, each script of the
+  global install by path, and the notifier's `wait`, `unwait`, `subscribe`,
+  `unsubscribe` and `status`, matched by leading tokens. A compound command
+  (`cd <worktree> && …`, `… ; echo $?`), a script called with its value on a
+  heredoc (`branch-name.sh <<'EOF'`, which `agy` flags as a shell operator
+  too), and any other program (`python3 …`) match none. In run 2, 4 of the
+  child's 31 unsandboxed calls did, and the reviewers passed 3 and refused the
+  fourth, a deliberate test. In print mode a refusal cancels the turn, which
+  the runner records as `cutoff` (#417, #418; in run 1, before those fixes,
+  two such refusals read `ok`).
+- **A busy spawner holds its wakes.** A Claude Code session with a background
+  task running (a `run_in_background` Bash, a Monitor) reads `busy` to the
+  notifier, which holds each turn-end wake until the task ends.
+- **An idle spawner can be held too** (#429): in run 2 a turn-end wake to a
+  spawner reading `status=idle state=working` was held for two hours and
+  never relayed, where in run 1 the same state relayed in about two minutes.
+  Until that is fixed, a spawner watching a run checks the child's launch
+  record itself rather than relying on the wake.
 
 ## Development workflow
 
