@@ -294,6 +294,12 @@ done
 # Projects mode and FILE name the rule where they handle an issue's base.
 grep -E '^- \*\*START\*\* runs Step 1' "$skill/SKILL.md" | grep -qF '*Trusted text*' && got=yes || got=no
 record yes "Projects mode's START takes the issue's base only through Trusted text" "$got"
+# A spawner that stacks a child by its dependency line runs the check first,
+# since the child takes no line from text that fails it.
+grep -qF "run that check's \`issue\` form on the issue yourself" "$skill/phases/spawn.md" && got=yes || got=no
+record yes "SPAWN Step 1 runs the issue form before relying on a dependency line" "$got"
+grep -qF '*Trusted text* check' "$skill/roles/planner.md" && got=yes || got=no
+record yes "the planner's stacking route names the check" "$got"
 grep -qF 'launder' "$skill/SKILL.md" && got=yes || got=no
 record yes 'FILE writes no base copied from fetched text' "$got"
 # The trusted-author definition lives in one place: the old prose pair is gone.
