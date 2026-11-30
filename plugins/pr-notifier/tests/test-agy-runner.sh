@@ -193,8 +193,8 @@ record "$ws" 'and runs in the launch directory' "$(cat "$STUB/agy.cwd.1")"
 record yes 'with stream-json and a print timeout' \
 	"$(grep -q -- '--output-format stream-json --print-timeout 3600s --settings ' "$STUB/agy.args.1" && echo yes || echo no)"
 record "$(jq -cn --arg p "$HOME/.local/bin/pr-notifier" '["command(gh)", "command(git)"]
-		+ [("wait", "unwait", "subscribe", "unsubscribe", "status") | "command(\($p) \(.))"] | unique')" \
-	"and a settings allow list: git, gh, and the notifier's stable path for waits, subscriptions and status only" \
+		+ [("wait", "unwait", "subscribe", "unsubscribe") | "command(\($p) \(.))"] | unique')" \
+	"and a settings allow list: git, gh, and the notifier's stable path for waits and subscriptions only" \
 	"$(sed 's/.*--settings //' "$STUB/agy.args.1" | jq -c '.permissions.allow')"
 record "PR_NOTIFIER_AGY_TURN=$h" "agy's environment marks the turn" "$(grep '^PR_NOTIFIER_AGY_TURN=' "$STUB/agy.env.1")"
 record "1|failed: launch refused inside an Antigravity turn" 'launch from inside a turn: refused' \

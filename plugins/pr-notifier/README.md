@@ -740,7 +740,7 @@ printf '%s' "$briefing" | "$HOME/.local/bin/pr-notifier" antigravity launch --di
   its workspace (`agy`'s global install and the spawner's own, never a copy under the
   launch directory, such as `.agents/plugins/` or its own checkout, which the agent can
   write without review) and the notifier's stable path for `wait`, `unwait`, `subscribe`,
-  `unsubscribe` and `status` only, never `antigravity` or `wake`, through which a child
+  and `unsubscribe` only, never `status` (every session's records), `antigravity` or `wake`, through which a child
   could start a turn under rules of its own choosing (#417). Each turn also sets
   `PR_NOTIFIER_AGY_TURN` in `agy`'s environment: with it set, `antigravity launch` and
   `adopt` refuse to run, and `subscribe`, `unsubscribe`, `wait` and `unwait` accept only

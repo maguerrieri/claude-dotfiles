@@ -222,7 +222,9 @@ script_rules() { # script_rules <handle>: an allow rule per ticket-workflow scri
 			[ -f "$f" ] && [ ! -L "$f" ] && echo "command(bash $f)"
 		done
 	done
-	for f in wait unwait subscribe unsubscribe status; do
+	# Not status, which lists every session's records, nor launch, adopt or
+	# wake (refuse_in_turn).
+	for f in wait unwait subscribe unsubscribe; do
 		echo "command($HOME/.local/bin/pr-notifier $f)"
 	done
 }
