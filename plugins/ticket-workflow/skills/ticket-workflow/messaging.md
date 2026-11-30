@@ -342,12 +342,17 @@ either direction, as it doesn't reach a cloud child. Its edge works so:
   result. `ok` means the child ended the turn itself (a hand-back, a park on
   a wait, a reply to the owner, a wake with nothing to do): your poll decides
   its row, as for any child. But a turn that Antigravity's print mode
-  cancelled, after refusing one of the child's commands, still reads `ok`
+  canceled, after refusing one of the child's commands, still reads `ok`
   until the runner gives such a turn a result of its own (#418). So an `ok`
-  turn that left no new ping, no open wait of the child's in `pr-notifier
-  status --json` and no hand-back counts as cut off. Any other result
-  (`timeout`, `failed`, or that new one) means it was
-  cut off mid-step. When its PR's head still has CI running or a requested
+  turn counts as cut off when the child was mid-work and the turn left
+  nothing to show for it: its newest ping on its PR (or issue) isn't a
+  `done:`, `blocked:` or `declined:` for its current head, the turn posted no
+  new ping, and `pr-notifier status --json` shows no open wait of the
+  child's. A child that had handed back, or replied to the owner after
+  doing so, isn't cut off, and a wait that ended just before your read wakes
+  the child itself, so a second wake from you is only a repeat it handles.
+  Any other result (`timeout`, `failed`, or that new one) means it was cut
+  off mid-step. When its PR's head still has CI running or a requested
   bot review pending, it was most likely cut off waiting on that (its harness
   can end a turn before `pr-wait.sh` does): wait for that to settle yourself
   (`pr-wait.sh` on its head), then wake it, and don't count the turn. Otherwise

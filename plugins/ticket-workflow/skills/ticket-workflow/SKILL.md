@@ -12,7 +12,7 @@ description: >-
   whenever /make-ticket, /start-ticket, /finish-ticket, /spawn-tickets, /start-epic, or
   /spawn-epic appears anywhere in a message, even mid-sentence, and even if this skill is
   already in context, and on a prompt or peer message opening "pr-notifier wake v1:". Claude
-  Code only; elsewhere use foreign-implementer. GitHub Issues or Jira; PRs, CI and merges via gh.
+  Code only; elsewhere read ../foreign-implementer/SKILL.md. GitHub Issues or Jira; PRs and CI via gh.
 ---
 
 # Ticket workflow (pluggable tracker + profile)
