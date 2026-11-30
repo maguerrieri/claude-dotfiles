@@ -68,6 +68,12 @@ drops below.
 ```bash
 gh api 'repos/{owner}/{repo}/issues/<n>' --jq '{number, title, body, labels: [.labels[].name], assignees: [.assignees[].login], url: .html_url}'
 ```
+START Step 2's *Trusted text* check can't pass an issue here: `trusted-author.sh`'s `issue` form
+reads the author and every editor over GraphQL, which REST doesn't name, and the proxy refuses
+GraphQL (#419). So an issue's `Base branch:` and dependency lines are never taken in this session:
+the base comes from the briefing or the default branch, and the hand-back says which line went
+unused. The `login` form reads only REST, so it runs here as written wherever a step checks a
+PR's author (SPAWN Step 1's tip walk, say).
 
 **`SEARCH`** — lowercase the 2–4 terms; every term must appear in the title or body. If nothing
 matches, drop the least distinctive term and run it once more.

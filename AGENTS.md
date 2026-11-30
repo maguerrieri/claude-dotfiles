@@ -334,6 +334,26 @@ never appears inside a command shown to the owner: the inspect commands take
 the launch's handle (`claude attach <handle>`). Its tests: `bash plugins/ticket-workflow/tests/test-text-value.sh`, which
 also lints the launches and the sites #409 moved.
 
+## Whose text picks a base: `scripts/trusted-author.sh`
+
+The name checks above settle a base's shape; START Step 2's *Trusted text*
+settles who chose it (#416). A base taken from text counts only when a
+trusted login stands behind it: the tree's own (the account `gh` runs as) or
+one `owner-check.sh` exits 0 for. An issue's `Base branch:` and dependency
+lines count only when its author and **every** login in its edit history are
+trusted, not just its last editor as `owner-comment.sh` checks for a
+comment, since text another login put in stays after a trusted login's later
+edit (ticking a box is an edit). A dependency's PR counts only when a trusted
+login opened it. `trusted-author.sh -R <host>/<owner>/<repo> login|issue`
+answers both, the value on a stdin heredoc as the name checks take theirs; on
+an issue it prints the body from the same read, and the lines come from that.
+A briefing's `Base branch:` takes no trust check: spawners run it before they
+copy a base from an issue into one (SPAWN Step 3, EPIC Step 4), and FILE
+writes these lines only for a base the session chose itself. It fails closed
+where it can't read an issue's editors: cloud sessions and Projects threads,
+whose proxy refuses GraphQL (#419), and Jira, whose adapter has no such check.
+Its tests: `bash plugins/ticket-workflow/tests/test-trusted-author.sh`.
+
 ## Waits on a PR: `scripts/pr-wait.sh`, parked or in-turn
 
 A skill step that waits on a PR (its CI, a review bot's review, GitHub's
