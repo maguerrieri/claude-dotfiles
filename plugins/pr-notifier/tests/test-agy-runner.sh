@@ -225,7 +225,7 @@ record yes 'and launch says so, with the handle' "$([[ $out == 'failed: agy-'*'e
 
 reset
 h=$(launch --spawner "$SID")
-record 1 'deliver: an unknown handle' "$(printf x | bash "$runner" deliver agy-00000000 >/dev/null; echo $?)"
+record 69 'deliver: an unknown handle (its record gone): 69, nothing can wake it' "$(printf x | bash "$runner" deliver agy-00000000 >/dev/null; echo $?)"
 printf 'a wake' | bash "$runner" deliver "$h" >/dev/null
 record "75|yes" 'deliver while a turn runs: 75, and the wake marked pending' "$?|$([ -f "$state/$h/pending" ] && echo yes || echo no)"
 record 1 'and no second turn shares the conversation' "$(turns)"
@@ -342,6 +342,47 @@ rm -f "$STUB/agy.slow"
 record "1|yes" 'a runner killed before its turn showed init: a failed start, not a slow one' \
 	"$(cat "$tmp/drc")|$(grep -q 'died before its turn showed it started' "$tmp/dout" && echo yes || echo no)"
 
+# status: an unreadable record fails the listing (exit 1), and is listed so.
+# adopt: a new spawner takes a session over, and its turn ends wake that one.
+reset
+h=$(launch --spawner "$SID")
+release 1
+settled "$h" 1
+SID2=bbbbbbbb-1111-2222-3333-444444444444
+out=$(CLAUDE_CONFIG_DIR=$tmp/root2 CLAUDE_CODE_SESSION_ID=$SID2 bash "$runner" adopt "$h")
+record "0|$h|$SID2|$tmp/root2" 'adopt: the calling session, with its root, becomes the spawner' \
+	"$?|$out|$(rec "$h" '"\(.spawner.session_id)|\(.spawner.config_dir)"')"
+record 1 'adopt: a --spawner that is not a session id' "$(bash "$runner" adopt "$h" --spawner nope >/dev/null; echo $?)"
+record 1 'adopt: an unknown handle' "$(bash "$runner" adopt agy-00000000 --spawner "$SID" >/dev/null; echo $?)"
+: >"$STUB/cli.log"
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+release 2
+settled "$h" 2
+record "wake claude $SID2 --turn-ended antigravity:$h --result ok|cfg=$tmp/root2" 'and the next turn end wakes the new spawner, in its root' \
+	"$(cut -d'|' -f1,2 "$STUB/cli.log")"
+h2=$(launch --spawner "$SID")
+release 3
+settled "$h2" 1
+printf '{"handle": ' >"$state/$h/record.json"
+out=$(bash "$runner" status 2>"$tmp/status.err")
+record "1|true|1|yes" 'status with an unreadable record: exit 1, listed unreadable beside the good one, said on stderr' \
+	"$?|$(jq -r --arg h "$h" '.[] | select(.handle == $h) | .unreadable' <<<"$out")|$(jq -r --arg h "$h2" '[.[] | select(.handle == $h)] | length' <<<"$out")|$(grep -q "$h's launch record can't be read" "$tmp/status.err" && echo yes || echo no)"
+record 1 'status <handle> for an unreadable record: exit 1' "$(bash "$runner" status "$h" >/dev/null; echo $?)"
+out=$(printf 'wake' | bash "$runner" deliver "$h")
+record "1|its launch record can't be read" 'deliver to it: a failure, retried, never read as gone (69)' "$?|$out"
+
+# A first turn that ran but never showed a conversation id: nothing to resume
+# (69), now or later.
+reset
+: >"$STUB/agy.noinit"
+: >"$STUB/release.1"
+h=$(launch --spawner "$SID")
+record 0 'a first turn that ran with no init: launched' "$?"
+settled "$h" 1
+rm -f "$STUB/agy.noinit"
+out=$(printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h")
+record "69|no conversation to resume: its first turn never showed one" 'then a deliver: 69' "$?|$out"
+
 # No spawner: a pending wake goes to a check.
 reset
 h=$(launch)
@@ -400,6 +441,9 @@ record 1 'held for it' "$(jq --arg k "antigravity:$h" '.pending[$k].events | len
 out=$(bash "$cli" wake antigravity "$h" --pr o/r#7)
 record "75|1" 'a second wake for the same PR replaces the first' \
 	"$?|$(jq --arg k "antigravity:$h" '.pending[$k].events | length' "$PR_NOTIFIER_HOME/state.json")"
+PR_NOTIFIER_NOW=$(($(date -u +%s) + 2400)) bash "$cli" check 2>"$tmp/check.err"
+record "no|no" "a turn 40 minutes long isn't reported stale" \
+	"$(grep -q 'stale session=antigravity' "$PR_NOTIFIER_HOME/notifier.log" && echo yes || echo no)|$(grep -q 'held' "$tmp/check.err" && echo yes || echo no)"
 release 1
 started 2
 woke "$h" 1

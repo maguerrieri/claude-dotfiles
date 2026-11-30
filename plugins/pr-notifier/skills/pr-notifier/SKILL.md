@@ -121,8 +121,10 @@ printf '%s' "$briefing" | "$HOME/.local/bin/pr-notifier" antigravity launch --di
 
 It prints the handle (`agy-<8 hex>`), and appends `Harness: antigravity` and `Session
 handle: <handle>` to the briefing, so don't write those lines yourself. `pr-notifier
-antigravity status [<handle>]` shows its launch record. When each of the child's turns
-ends, its runner wakes you with a `turn-ended` wake (below). The plugin's README,
+antigravity status [<handle>]` shows its launch record (exit 1 if any can't be read).
+When each of the child's turns ends, its runner wakes you with a `turn-ended` wake
+(below). A session taking over a child another session launched runs `pr-notifier
+antigravity adopt <handle>` first, so those wakes come to it. The plugin's README,
 *Wake* and *Antigravity*, has the rules.
 
 ## The usage-limit reset wake
