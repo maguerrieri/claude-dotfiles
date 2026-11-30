@@ -101,6 +101,22 @@
 # left running is killed before the check, however the run ended. An
 # interrupted run leaves only the .unscanned names.
 #
+# Threat model, a draft for the owner to accept or change. The script defends
+# against everything in the change under review: its files, their names and
+# attributes, any config directory or hooks file it adds, and any text a
+# reviewer's run prints. None of that may make the reviewer read or run what it
+# shouldn't, hide part of the change from it, or end a review `unavailable`,
+# which passes the gate. It does not defend against the calling session's own
+# environment and shell: a variable set before the script starts, or a hook
+# the session's shell has already been told to trust. direnv and mise each
+# need a per-directory trust step (`direnv allow`, `mise trust`) before their
+# hooks run. Whoever controls that environment already controls the session
+# that holds the GitHub token and pushes, so no check inside this script can
+# be a boundary against them. The environment checks below (git's variables
+# unset, PATH and the config directories kept out of the repository, relative
+# ones refused, the reviewer binary's path checked) are hardening, not that
+# boundary.
+#
 # Output, in <out>: prompt.txt (what the reviewer was asked), review.out (its
 # answer: Codex's final message, Antigravity's text output) and review.err
 # (its log; Codex's header there names the model and the sandbox it ran
@@ -144,8 +160,11 @@
 # an array that can be empty under set -u). LOCAL_REVIEW_CODEX and
 # LOCAL_REVIEW_AGY override the two binaries, LOCAL_REVIEW_GRACE the seconds
 # between asking a stopped reviewer to exit and killing it (default 10), for
-# the tests. LOCAL_REVIEW_KEEP_ENV names more variables to pass the reviewer:
-# one a reviewer logs in from (an API key variable), or the tests' stubs'.
+# the tests. LOCAL_REVIEW_KEEP_ENV names more variables to pass the reviewer,
+# the tests' stubs' settings, and never a credential: the reviewer's own
+# commands inherit what the CLI gets, and a review the change steers could
+# print one encoded past the credential check, so a name that looks like one
+# is refused, and a reviewer logs in from its own credential store.
 set -uo pipefail
 # A CDPATH would make `cd` on a relative path print the directory it found, or
 # go to another one, and every $(cd … && pwd) below relies on neither.
@@ -306,15 +325,20 @@ esac
 # can make a probe fail, and the `unavailable` its failure leads to is the
 # machine's doing alone.
 case $bin in
-*/*) # a path the caller gave on purpose (LOCAL_REVIEW_CODEX, LOCAL_REVIEW_AGY): theirs to resolve
+*/*) # a path the caller gave (LOCAL_REVIEW_CODEX, LOCAL_REVIEW_AGY): absolute only
 	found=$bin
-	case $found in /*) ;; *) found="$PWD/$found" ;; esac # it runs from the bundle
+	case $found in /*) ;; *) refuse "the $reviewer path '$bin' is relative: give an absolute path outside the repository under review" ;; esac
 	;;
 *) # a bare name: looked up on PATH from /
 	found=$(cd / && PATH=$rpath command -v "$bin" 2>/dev/null) || unavailable "$reviewer isn't installed here ('$bin' not found)"
 	case $found in /*) ;; *) found="/$found" ;; esac
 	;;
 esac
+# The reviewer never runs a file the change holds: not the path itself, nor
+# what a link there points to.
+! in_repo "$found" || refuse "the $reviewer to run ('$found') is inside the repository under review"
+linked=$(readlink -f "$found" 2>/dev/null) || linked=$found
+! in_repo "$linked" || refuse "the $reviewer to run ('$found') links into the repository under review ('$linked')"
 [ -f "$found" ] || unavailable "$reviewer is not a file here ('$found')"
 # Canonical paths (no ., .. or symlinked directory), so the guard below
 # compares like with like.
@@ -337,8 +361,16 @@ fi
 # The environment the reviewer runs with: only what a CLI needs to find its
 # own login and config and to reach its API (a proxy and its certificates),
 # so no token in this session's environment reaches it. LOCAL_REVIEW_KEEP_ENV
-# names more variables to pass: a reviewer that logs in from one (an API key
-# variable), or the tests' stubs.
+# names more variables to pass, the tests' stubs', never a credential (the
+# header says why).
+set -f # the names are split on spaces, never globbed
+for v in ${LOCAL_REVIEW_KEEP_ENV:-}; do
+	upper=$(printf '%s' "$v" | tr '[:lower:]' '[:upper:]')
+	case $upper in *KEY* | *TOKEN* | *SECRET* | *PASSW* | *CREDENTIAL* | *AUTH* | *COOKIE* | *SESSION*)
+		die "LOCAL_REVIEW_KEEP_ENV: won't pass $v to the reviewer: its commands would inherit it, and a review the change steers could print it encoded past the credential check; let the reviewer log in from its own credential store"
+		;;
+	esac
+done
 envs=("PATH=$rpath") # never empty, which bash 3.2 needs under set -u
 for v in HOME USER LOGNAME SHELL TMPDIR LANG LC_ALL LC_CTYPE TERM CODEX_HOME \
 	XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME \
@@ -347,16 +379,19 @@ for v in HOME USER LOGNAME SHELL TMPDIR LANG LC_ALL LC_CTYPE TERM CODEX_HOME \
 	[[ $v =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "LOCAL_REVIEW_KEEP_ENV: '$v' is not a variable name"
 	eval "[ -n \"\${$v+set}\" ]" || continue
 	eval "value=\${$v}"
-	# A proxy URL with a login in it would reach the reviewer's own commands,
-	# whose environment the CLI passes on, so it stays behind: any `@`, with a
-	# scheme or without one (user:pw@host:8080).
 	# A directory the reviewer finds its login or config in, or writes to, that
-	# points into the repository would hand the change that config: a hook the
-	# checkout runs on cd can set one.
+	# points into the repository would hand the change that config. A relative
+	# one means one place here and another in the bundle the reviewer runs
+	# from, so it's refused too. (Hardening, not a boundary: the threat model in
+	# this header.)
 	case $v in HOME | TMPDIR | CODEX_HOME | XDG_*_HOME | SSL_CERT_FILE | SSL_CERT_DIR)
+		case $value in /*) ;; *) refuse "$v is relative ('$value'): it would mean another directory to the reviewer, which runs from its bundle" ;; esac
 		! in_repo "$value" || refuse "$v points into the repository under review ('$value'), so the change would supply the reviewer's config"
 		;;
 	esac
+	# A proxy URL with a login in it would reach the reviewer's own commands,
+	# whose environment the CLI passes on, so it stays behind: any `@`, with a
+	# scheme or without one (user:pw@host:8080).
 	case $v in *_PROXY | *_proxy)
 		case $value in *@*)
 			echo "local-review.sh: leaving $v out: it holds a login, which the reviewer's commands would see" >&2
@@ -367,6 +402,7 @@ for v in HOME USER LOGNAME SHELL TMPDIR LANG LC_ALL LC_CTYPE TERM CODEX_HOME \
 	esac
 	envs+=("$v=$value")
 done
+set +f
 [ -r "$charter" ] || refuse "the reviewer's charter is missing: $charter"
 
 # A Codex that isn't logged in fails every review the same way, which is its

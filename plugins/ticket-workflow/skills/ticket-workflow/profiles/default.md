@@ -1041,10 +1041,22 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     `cd` can't point the reads at another repository and the change's `.gitattributes` can't
     turn its own diff into "binary files differ". The reviewer's `PATH` drops relative entries
     and any inside the repository, and a login or config directory it gets that points into the
-    repository refuses the call. Codex's install can't sit
+    repository refuses the call, as does one given as a relative path, and so does a reviewer
+    binary that is relative or sits in the repository. Codex's install can't sit
     inside the home directory, whose files its profile would then expose. Each CLI still runs as
     this user, with its own login, and PR content can still steer what it says, so the answer
     stays data.
+  - **Threat model (a draft for the owner to accept or change).** The script defends against
+    everything in the change under review: its files, their names and attributes, any config
+    directory or hooks file it adds, and any text a reviewer's run prints. None of that may
+    make the reviewer read or run what it shouldn't, hide part of the change from it, or end a
+    review `unavailable`. It does not defend against the calling session's own environment and
+    shell: a variable set before the script starts, or a hook the session's shell has already
+    been told to trust. direnv and mise each need a per-directory trust step (`direnv allow`,
+    `mise trust`) before their hooks run. Whoever controls that environment already controls the
+    session that holds the GitHub token and pushes, so no check inside the script can be a
+    boundary against them. The environment checks above (git's variables, `PATH`, the config
+    directories, relative paths, the reviewer binary's path) are hardening, not that boundary.
 
 ## SMOKE_DEPLOY
 - If the project has a way to run or deploy, smoke test before merging (start it / deploy
