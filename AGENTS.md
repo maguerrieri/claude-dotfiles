@@ -245,9 +245,10 @@ from the runs bear on every foreign child:
   `unsubscribe` and `status`, matched by leading tokens. A compound command
   (`cd <worktree> && …`, `… ; echo $?`), a script called with its value on a
   heredoc (`branch-name.sh <<'EOF'`, which `agy` flags as a shell operator
-  too), and any other program (`python3 …`) match none. In run 2, 4 of the
-  child's 31 unsandboxed calls did, and the reviewers passed 3 and refused the
-  fourth, a deliberate test. In print mode a refusal cancels the turn, which
+  too), an unquoted `#` (`<owner>/<repo>#<n>`), and any other program
+  (`python3 …`) match none. In run 2, 4 or 5 of the child's 54 unsandboxed
+  calls did, and the reviewers refused only one, a deliberate test. In print
+  mode a refusal cancels the turn, which
   the runner records as `cutoff` (#417, #418; in run 1, before those fixes,
   two such refusals read `ok`).
 - **A busy spawner holds its wakes.** A Claude Code session with a background
