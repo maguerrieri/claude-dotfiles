@@ -1134,9 +1134,9 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
 `docs/superpowers/specs/2026-11-30-antigravity-live-run.md`). A launch needs:
 
 - **This notifier**, a version with the runner and `wake` (#392) and the waits (#358), and
-  **its launchd job running**: a child's waits and the wakes held for a busy session are
-  delivered only by `check`. [INSTALL.md](INSTALL.md)'s *Antigravity children* has the
-  steps.
+  **its launchd job running**: a child's waits are delivered only by `check`, as are the
+  wakes a spawner's turn-end call couldn't deliver. [INSTALL.md](INSTALL.md)'s *Antigravity
+  children* has the steps.
 - **`agy` on `PATH`**, the spawner's and the launchd job's, signed in as the user the
   notifier runs as.
 - **ticket-workflow where the launch prompt points.** The prompt SPAWN and EPIC write names

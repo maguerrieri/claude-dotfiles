@@ -6,7 +6,7 @@
 Antigravity `agy` 1.5.20, Claude Code 2.1.332 as the spawner, and `gh` 2.106.0 signed in as
 the sessions' own GitHub account (`<bot-login>`)
 **Status:** run 1 showed the Antigravity slice working end to end. One defect cuts turns
-short (#417), another records such a turn as `result=ok` (#418), and four parts weren't
+short (#417), another records such a turn as `result=ok` (#418), and five parts weren't
 exercised. A second run follows the fixes for both (*What is left*, at the end).
 
 Each run is a section of its own, and *What is left* is kept current across them. Values
@@ -128,7 +128,8 @@ Each was agreed with the coordinator before the run.
   then `how=relay` to a live idle spawner, within two minutes of the turn's end (the stale-state
   path when the spawner's row still read `state=working`).
 - **Waking the child down the edge**: `pr-notifier wake antigravity <handle>` answered
-  `delivered` in three to four seconds, twice, and each started a turn.
+  `delivered` in three to four seconds all three times (turns 2, 4 and 5), and each started
+  a turn.
 - **A notifier-held wait** for an Antigravity session: registered, read green on the next
   check, and delivered as a new turn in 14 seconds.
 - **The raise**: the child took the cap from its PR line alone (the wake carries no text),
