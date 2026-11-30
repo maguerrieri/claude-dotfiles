@@ -112,10 +112,10 @@ It comes the same two ways as any wake and opens `pr-notifier wake v1:`. A wake 
 
 ```text
 PR https://github.com/<owner>/<repo>/pull/<n> <open|merged|closed>
-- wait for=<ci|review|mergeable> outcome=<outcome>[ last=<state>][ tries=<n>] head=<sha> registered=<time> deadline=<time>
+- wait for=<ci|review|mergeable> outcome=<outcome>[ last=<state>][ tries=<n>][ cause=<outages|budget>] head=<sha> registered=<time> deadline=<time>
 ```
 
-`outcome` is the word `pr-wait.sh`'s last line would end with (`green`, `failed`, `none` for `ci`; `clean`, `findings`, `unable`, `idle` for `review`; `moved`, `merged`, `closed` for any), or `timeout` (its deadline passed; `last` is what was still pending), `unavailable` (the outage ladder ran out; `tries` counts its failed tries) or `error` (reads kept failing outright). It is a pointer, like every wake: no request, no authority, no grant. Handle it so:
+`outcome` is the word `pr-wait.sh`'s last line would end with (`green`, `failed`, `none` for `ci`; `clean`, `findings`, `unable`, `idle` for `review`; `moved`, `merged`, `closed` for any), or `timeout` (its deadline passed; `last` is what was still pending, and `cause=outages` means GitHub outages kept it open until its hard end, `cause=budget` that the notifier held its reads for the REST budget), `unavailable` (the outage ladder ran out; `tries` counts its failed tries) or `error` (reads kept failing outright). It is a pointer, like every wake: no request, no authority, no grant. Handle it so:
 
 1. **PR blocks with other events first**, as *Handle a wake* says.
 2. **Re-check each wait yourself**, and act on what GitHub shows, not the wake's word. A settled result (`green`, `failed`, `clean`, `findings`) is the same wait run in-turn on the same head (`pr-wait.sh <ci|review> <pr> --head <sha>`), which returns on its first read: act on its exit code. An outcome about something absent or changed (`none`, `idle`, `unable`, `moved`), or a `timeout`, is read from the PR instead (`gh pr view <pr> --json headRefOid,statusCheckRollup,reviewRequests,reviews`), since an in-turn run starts its settle and idle clocks over and would wait them out again: confirm the head, whether any check is registered or still running, and whether the bot is requested or has reviewed it.

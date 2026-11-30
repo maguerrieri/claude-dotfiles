@@ -256,8 +256,10 @@ PR https://github.com/<owner>/<repo>/pull/<n> <open|merged|closed>[ head=<sha>][
   `- wait for=<ci|review|mergeable> outcome=<outcome>[ last=<state>][ tries=<n>] head=<sha> registered=<time> deadline=<time>`.
   `outcome` is the word `pr-wait.sh` would end on (`green`, `failed`, `none`, `clean`,
   `findings`, `unable`, `idle`, `mergeable`, `conflicting`, `moved`, `merged`,
-  `closed`), or `timeout` (with `last`, what was still pending), `unavailable` (the
-  outage ladder ran out, with `tries`) or `error`. A wake that carries only wait lines
+  `closed`), or `timeout` (with `last`, what was still pending, and `cause=outages`
+  when GitHub outages kept it open to its hard end, or `cause=budget` when the REST
+  budget held its reads), `unavailable` (the outage ladder ran out, with `tries`) or
+  `error`. A wake that carries only wait lines
   opens with a fixed text of its own instead of the PR one:
 
   ```text

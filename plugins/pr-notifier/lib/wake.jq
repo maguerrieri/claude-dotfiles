@@ -122,14 +122,19 @@ def defang: gsub("(?<![A-Za-z0-9/])/(?=[A-Za-z])"; "\u2215") | gsub("@"; "\uff20
 # notifier couldn't vouch for says so (text=unverified), with no quote.
 # A wait's line: what it waited for, how it ended, and its times, each from
 # a closed set or a strict pattern. last is the state the notifier read last
-# (for a timeout, what was still pending); tries, the outage tries that failed.
+# (for a timeout, what was still pending); tries, the outage tries that failed;
+# cause, why a timeout wasn't an ordinary one.
 def wait_line($d):
   [ "- wait", tok("for"; $d.for; in_set(["ci", "review", "mergeable"])),
     tok("outcome"; $d.outcome; in_set(["green", "failed", "none", "clean", "findings", "unable", "idle",
                                        "mergeable", "conflicting", "moved", "merged", "closed",
                                        "timeout", "unavailable", "error"])),
     tok("last"; $d.last; in_set(["pending", "registering", "syncing", "quiet", "computing", "unavailable", "error", "unknown"])),
-    tok("tries"; $d.tries; count_ok), tok("head"; $d.head; sha_ok),
+    tok("tries"; $d.tries; count_ok),
+    # Why a timeout came early or late: outages kept moving its deadline
+    # until its hard end, or the REST budget held its reads past it.
+    tok("cause"; $d.cause; in_set(["outages", "budget"])),
+    tok("head"; $d.head; sha_ok),
     tok("registered"; $d.registered; time_ok), tok("deadline"; $d.deadline; time_ok) ] | join(" ");
 
 def unit($line; $ind; $d):
