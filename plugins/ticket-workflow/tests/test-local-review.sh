@@ -86,7 +86,7 @@ printf 'OpenAI Codex v0.0-stub\n--------\nworkdir: %s\nmodel: %s\nsandbox: %s\n-
 	"$(pwd)" "${STUB_MODEL-gpt-stub}" "${STUB_SANDBOX-read-only}" >&2
 [ -z "${STUB_PLANT:-}" ] || printf '%s\n' "$STUB_PLANT" >planted.txt
 [ -z "${STUB_SLEEP:-}" ] || sleep "$STUB_SLEEP"
-printf '%s' "${STUB_ANSWER-1. [nit] a.sh:1 — a stub finding}"
+if [ -n "${STUB_BINARY:-}" ]; then printf 'x\000y %s' "$STUB_ANSWER"; else printf '%s' "${STUB_ANSWER-1. [nit] a.sh:1 — a stub finding}"; fi
 echo 'stub log line' >&2
 [ -z "${STUB_LOG:-}" ] || echo "$STUB_LOG" >&2
 exit "${STUB_EXIT:-0}"
@@ -117,7 +117,7 @@ STUB_EOF
 chmod +x "$stub/codex" "$stub/agy"
 export LOCAL_REVIEW_CODEX="$stub/codex" LOCAL_REVIEW_AGY="$stub/agy" LOCAL_REVIEW_GRACE=1
 # The script runs the reviewer under env -i, so the stubs' own settings pass by name.
-export LOCAL_REVIEW_KEEP_ENV="STUB_DIR STUB_ANSWER STUB_EXIT STUB_SLEEP STUB_CHILD STUB_MODEL STUB_SANDBOX STUB_LOG STUB_MCP STUB_PLUGINS STUB_PLANT"
+export LOCAL_REVIEW_KEEP_ENV="STUB_DIR STUB_ANSWER STUB_EXIT STUB_SLEEP STUB_CHILD STUB_MODEL STUB_SANDBOX STUB_LOG STUB_MCP STUB_PLUGINS STUB_PLANT STUB_BINARY"
 
 run() { # run <args...>: runs the script from the repo; prints its exit code
 	rm -f "$stub"/*.argv "$stub"/*.cwd "$stub"/*.stdin "$stub"/*.prompt
@@ -216,6 +216,10 @@ record 0 "env: an API key variable doesn't reach the reviewer" "$(grep -c '^SOME
 record 1 "env: HOME does" "$(grep -c "^HOME=$HOME\$" "$stub/codex.env")"
 record 1 "env: PATH does" "$(grep -c '^PATH=' "$stub/codex.env")"
 record 2 "env: a bad LOCAL_REVIEW_KEEP_ENV name" "$(LOCAL_REVIEW_KEEP_ENV='STUB_DIR x;y' run codex --base "$base")"
+HTTPS_PROXY='http://user:pw@proxy.example:8080' HTTP_PROXY='http://proxy.example:8080' run codex --base "$base" >/dev/null
+record 0 "env: a proxy URL with a login stays behind" "$(grep -c '^HTTPS_PROXY=' "$stub/codex.env")"
+record 1 "env: a proxy URL without one passes" "$(grep -c '^HTTP_PROXY=http://proxy.example:8080$' "$stub/codex.env")"
+record 0 "env: the dropped proxy's login isn't printed" "$(grep -c 'pw@' "$tmp/stderr")"
 
 # The install directories the profile reads are never the home or above it.
 record 2 "a reviewer installed in the home directory is refused" "$(HOME="$stub" run codex --base "$base")"
@@ -293,6 +297,7 @@ record default "codex: no model in the header and none asked reads default" "$(f
 # printed. The fakes are built here, so no file spells one out.
 fake_token="gh""p_$(printf '%036d' 0)"
 fake_key="-----BEGIN ""OPENSSH PRIVATE KEY-----"
+fake_sk="s""k-$(printf '%024d' 0)"
 withheld() { [ -f "$o/$1.withheld" ] && [ ! -e "$o/$1" ] && echo yes || echo no; } # withheld <file>
 shown() { cat "$tmp/stdout" "$tmp/stderr" | grep -cF -- "$1"; }                     # shown <text>
 next_out
@@ -315,7 +320,7 @@ record 3 "agy: a token in the answer is withheld too" "$(STUB_ANSWER="$fake_toke
 # bundle and leaks nothing, so quoting it is no reason to withhold; a private
 # key's header is, even then. (A side branch, so the counts above stand.)
 g switch -q -c fixture
-w fixture.txt "token = $fake_token\nkey = $fake_key\n"
+w fixture.txt "token = $fake_token\nkey = $fake_key\napi = $fake_sk\n"
 g commit -q -m fixture
 fixture=$(g rev-parse HEAD)
 g switch -q main
@@ -328,6 +333,10 @@ record 3 "a private key header is withheld even when the PR carries it" \
 	"$(STUB_ANSWER="fixture.txt:2 holds $fake_key" run codex --base "$head" --head "$fixture")"
 record 3 "a token the reviewer plants in its workspace is still withheld" \
 	"$(STUB_PLANT="$fake_token" STUB_ANSWER="planted.txt holds $fake_token" run codex --base "$base")"
+record 0 "an sk- string the PR carries, quoted after a hyphen, isn't withheld" \
+	"$(STUB_ANSWER="fixture.txt:3 holds x-$fake_sk" run codex --base "$head" --head "$fixture")"
+record 3 "a token in an answer with a NUL byte is still withheld" \
+	"$(STUB_BINARY=1 STUB_ANSWER="$fake_token" run codex --base "$base")"
 
 # Codex's sandbox failing to run Codex itself is a setup error, not a failed
 # review to retry.
@@ -340,6 +349,8 @@ record 1 "codex: the setup error names the install layout" "$(grep -c "install l
 record 2 "agy: an MCP server configured is refused" "$(STUB_MCP='github  enabled' run agy --base "$base")"
 record no "agy: refused before any review" "$([ -e "$stub/agy.argv" ] && echo yes || echo no)"
 record 2 "agy: a plugin installed is refused" "$(STUB_PLUGINS='some-plugin 1.0' run agy --base "$base")"
+record 2 "agy: an MCP listing is refused without being shown" "$(STUB_MCP='github  env GITHUB_TOKEN=listed-value' run agy --base "$base")"
+record 0 "agy: the listing's text isn't printed" "$(grep -c 'listed-value' "$tmp/stderr")"
 
 # A relative binary path still runs from the bundle.
 cp "$stub/codex" "$repo/relcodex"

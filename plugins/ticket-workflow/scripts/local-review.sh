@@ -231,9 +231,19 @@ for v in HOME USER LOGNAME SHELL TMPDIR LANG LC_ALL LC_CTYPE TERM CODEX_HOME \
 	HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY http_proxy https_proxy no_proxy all_proxy \
 	SSL_CERT_FILE SSL_CERT_DIR ${LOCAL_REVIEW_KEEP_ENV:-}; do
 	[[ $v =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "LOCAL_REVIEW_KEEP_ENV: '$v' is not a variable name"
-	if eval "[ -n \"\${$v+set}\" ]"; then
-		eval "envs+=(\"\$v=\${$v}\")"
-	fi
+	eval "[ -n \"\${$v+set}\" ]" || continue
+	eval "value=\${$v}"
+	# A proxy URL with a login in it would reach the reviewer's own commands,
+	# whose environment the CLI passes on, so it stays behind.
+	case $v in *_PROXY | *_proxy)
+		case $value in *://*@*)
+			echo "local-review.sh: leaving $v out: it holds a login, which the reviewer's commands would see" >&2
+			continue
+			;;
+		esac
+		;;
+	esac
+	envs+=("$v=$value")
 done
 [ -r "$charter" ] || die "the reviewer's charter is missing: $charter"
 
@@ -243,12 +253,13 @@ done
 if [ "$reviewer" = agy ]; then
 	env -i "${envs[@]}" sh -c 'command -v jq' >/dev/null 2>&1 ||
 		die "agy's tool gate needs jq, which isn't on PATH"
+	# Their output isn't shown: a server's listing can hold its credentials.
 	tools=$(env -i "${envs[@]}" "$found" mcp list 2>&1)
 	[ "$tools" = "No MCP servers configured." ] ||
-		die "agy has MCP servers configured, whose tools would run outside its sandbox; it reviews only with none ('agy mcp list': $tools)"
+		die "agy has MCP servers configured (or 'agy mcp list' failed), whose tools would run outside its sandbox; it reviews only with none"
 	tools=$(env -i "${envs[@]}" "$found" plugin list 2>&1)
 	[ "$tools" = "No plugins installed." ] ||
-		die "agy has plugins installed, whose tools would run outside its sandbox; it reviews only with none ('agy plugin list': $tools)"
+		die "agy has plugins installed (or 'agy plugin list' failed), whose tools would run outside its sandbox; it reviews only with none"
 fi
 
 # --- the repository and the scope --------------------------------------------
@@ -454,8 +465,12 @@ EOF
 # The credential-shaped strings the PR itself carries, snapshotted before the
 # reviewer starts (the check after the run explains why).
 creds='gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|ya29\.[0-9A-Za-z_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----'
-{ grep -rhoE -- "$creds" "$bundle" 2>/dev/null || true; } | sed -E 's/^[^A-Za-z0-9-]+//' | sort -u >"$out/bundle.creds" ||
-	die "can't write $out/bundle.creds"
+matches() { # matches <file|dir>: each credential-shaped string in it, once, read as text
+	# -a: GNU grep prints only "binary file matches" for a file with a NUL.
+	# An `sk-` match keeps the character before it, which goes.
+	grep -rhaoE -- "$creds" "$1" | sed -E 's/^[^A-Za-z0-9]+(sk-)/\1/' | sort -u
+}
+{ matches "$bundle" || true; } >"$out/bundle.creds" || die "can't write $out/bundle.creds"
 
 # The reviewer writes to .unscanned names. Only the credential check below
 # renames them to review.out and review.err, so a run that is interrupted
@@ -551,7 +566,10 @@ pid=''
 # "sk" isn't one.
 leaks() { # leaks <file>: succeeds when <file> holds a credential-shaped string the PR didn't carry
 	local found m
-	found=$(grep -oE -- "$creds" "$1" 2>/dev/null | sed -E 's/^[^A-Za-z0-9-]+//' | sort -u) || true
+	# grep exits 1 for no match; anything else (an unreadable file) counts as
+	# a leak, so a check that couldn't run never passes an answer on.
+	found=$(set +o pipefail; grep -haoE -- "$creds" "$1"; [ $? -le 1 ] || echo '-----BEGIN unreadable') 2>/dev/null
+	found=$(printf '%s\n' "$found" | sed -E 's/^[^A-Za-z0-9]+(sk-)/\1/' | grep -v '^$' | sort -u)
 	[ -n "$found" ] || return 1
 	while IFS= read -r m; do
 		case $m in -----BEGIN*) return 0 ;; esac

@@ -858,23 +858,27 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     steps above say, threads and body entries alike, and its head counts as a round (*Rounds*).
     With `+ cloud`, the cloud step above runs as well, and the gates need both.
   - **Coverage, per reviewer.** Each reviewer covers the PR on its own. Its coverage is its
-    records and `not needed` lines since its last review of the PR's whole diff. The first review
-    of a PR reviews the whole diff (`--base origin/<base_branch>`). After that, each head is
-    scoped to what it adds since the last head *that reviewer* covered (`--base <that head>`),
-    so a reviewer that missed a head (an `unavailable` line) still sees its changes. Coverage
-    breaks when the PR's diff gains commits without a head of its own, as when a retarget moves a
-    stacked PR onto a branch without its parent. It shows when the PR's merge base
-    (`git merge-base origin/<base_branch> <head>`) no longer descends from the `<from>` of the
-    reviewer's last whole-diff record. Review the whole diff again then. A review narrowed with
-    `--file` covers a head only as the review of a conflicted restack, below.
+    review records, carried forward by `not needed` lines. An `unavailable` line passes the gate
+    for its head but covers nothing. The first review of a PR reviews the whole diff
+    (`--base origin/<base_branch>`). After that, each head is scoped to what it adds since the
+    last head *that reviewer's* coverage reaches (`--base <that head>`), so a reviewer that
+    missed a head still sees its changes. When that head isn't an ancestor of the new one (a
+    restack since), review the whole diff. Coverage breaks when the PR's diff gains commits
+    without a head of its own: when its base changes to a branch that doesn't hold the merge base
+    of its last covered head (`git merge-base --is-ancestor <that merge base> origin/<new base>`
+    fails), as when a stacked PR moves onto a branch without its parent. Review the whole diff
+    again then. A review narrowed with `--file` covers a head only as the review of a conflicted
+    restack, below.
   - **When to call it: on demand, for each new head with something to review**: a fix push, a
     CI fix, an owner head. A restack, a rebase onto a moved base, a re-signing or any other push
     that applied without conflicts and changes no line of the PR's own diff requests nothing:
     post `Local review: not needed on <the new head's 40-character sha>, a restack of <the newest
     head the local records cover>` instead. Name a head with records, never an earlier `not
     needed` head, so a chain of restacks still points at a review. A restack or merge that
-    conflicted reviews only the conflicted parts: the PR's diff on its new base, narrowed to the
-    files whose conflicts you resolved (`--base origin/<base_branch> --file <path>`...).
+    conflicted reviews only the conflicted parts, for each reviewer whose coverage reached the
+    head before it: the PR's diff on its new base, narrowed to the files whose conflicts you
+    resolved (`--base origin/<base_branch> --file <path>`...). A reviewer whose coverage didn't
+    reach it reviews the whole diff.
   - **The call**, one per reviewer, each with `run_in_background` (a review takes minutes):
     ```bash
     bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/local-review.sh" <reviewer> --base <rev> --head <head sha> [--file <path>]... [--context <path>]... [--focus "<what to look at hardest>"] [--model <model>]
@@ -954,10 +958,12 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
   - **The gates.** Gate (2) above, and START's and EPIC's review-clean checks, read for each
     reviewer the line names its newest `Local review:` comment from the tree's login, which must
     name the PR's head while that reviewer's coverage holds. That comment is one of three: a
-    record with a line for each of its `<n>` findings; an `unavailable` line; or a `not needed`
-    line whose cited head has this reviewer's record or `unavailable` line. Without `+ cloud`
-    this stands in for gate (2)'s cloud alternatives. With `+ cloud`, gate (2) needs both. Gate
-    (1) holds any bot threads either way. At the cap the **valid cap marker** reads the count
+    record with a line for each of its `<n>` findings and no `fixing` line, since fixes that
+    haven't landed leave the head unfinished and the head they land on needs its own review; an
+    `unavailable` line; or a `not needed` line whose cited head has this reviewer's record or
+    `unavailable` line. Without `+ cloud` this stands in for gate (2)'s alternatives, but a cloud
+    review the PR has anyway still needs gate (2) as the steps above define it. With `+ cloud`,
+    gate (2) needs both. Gate (1) holds any bot threads either way. At the cap the **valid cap marker** reads the count
     from *Rounds* above, and the head's comments together stand in for the bot's review and its
     disposition comment: every reviewer's newest record on the head, plus the cloud bot's
     disposition comment under `+ cloud`. Every finding they count has a line, and `<m>` equals
