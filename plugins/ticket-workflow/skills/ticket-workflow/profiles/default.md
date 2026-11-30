@@ -880,8 +880,11 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     needed` head, so a chain of restacks still points at a review. A restack or merge that
     conflicted reviews only the conflicted parts, for each reviewer whose coverage reached the
     head before it: the PR's diff on its new base, narrowed to the files whose conflicts you
-    resolved (`--base origin/<base_branch> --file <path>`...). A reviewer whose coverage didn't
-    reach it reviews the whole diff.
+    resolved (`--base origin/<base_branch> --file <path>`...). A resolved file that left the
+    PR's diff, its resolution having taken the base's side, lost the PR's change to it, which is
+    what needs reviewing: review it whole at the head (`--file` alone), with a focus saying what
+    the PR changed there before, and never post `not needed` for it. A reviewer whose coverage
+    didn't reach it reviews the whole diff.
   - **The call**, one per reviewer, each with `run_in_background` (a review takes minutes):
     ```bash
     bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/local-review.sh" <reviewer> --base <rev> --head <head sha> [--file <path>]... [--context <path>]... [--model <model>] --focus - <<'FOCUS_EOF_<suffix>'
@@ -905,7 +908,8 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     - `unsupported` (2): Codex's sandbox can't run the Codex installed here. No retry helps:
       post the `unavailable` line with that cause.
     - `nothing to review` (5): check the scope. If the head really adds nothing, post the
-      `not needed` line above.
+      `not needed` line above, unless the scope is a conflicted restack's resolved files, whose
+      change the resolution dropped (*When to call it*).
     - A usage or setup error (2): fix the call. When the cause is the machine (the reviewer isn't
       installed, it has tools outside its sandbox, its sandbox can't run its install, `agy`
       finds no jq), post the `unavailable` line with that cause.
@@ -930,12 +934,16 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     next head's review covers them.
   - **A record is not a disposition comment.** It never carries an `agree, held at the round
     cap` line, and FINISH Step 1's held-findings check, which reads the newest disposition
-    comment from the tree's login, skips it. So where *At the cap* or a spawner's stop has you
-    answer by disposition, post the round's one disposition comment as *At the cap* defines it,
-    after every reviewer's record on the head (and your answer to any cloud bot's review of it):
-    a line for every finding those records and that review count, each one a record holds as
-    `agree, held at the round cap`, and every held finding carried forward as that bullet says.
-    Its held lines are the `Review rounds:` line's `<m>`, as everywhere else.
+    comment from the tree's login, skips it, though it blocks on a record's `held` line that no
+    disposition comment followed. So post the round's one disposition comment, as *At the cap*
+    defines it, wherever *At the cap* or a spawner's stop has you answer by disposition, and on
+    every head while an earlier disposition comment still holds findings (a raise resumed you,
+    and a fix it lands must leave that comment's list even when the head's review is clean).
+    Post it after every reviewer's record on the head (and your answer to any cloud bot's review
+    of it): a line for every finding those records and that review count, each one a record holds as
+    `agree, held at the round cap`, and every held finding no push has fixed and nobody has
+    decided carried forward as that bullet says. Its held lines are the `Review rounds:` line's
+    `<m>`, as everywhere else.
   - **Rounds.** A local review counts as a round only when it reviews a new head, by the same
     rule as a bot's: a head no earlier counted review, local or cloud, carried. A second record
     on the same head (another reviewer, a narrower scope) adds nothing, a `not needed` or
@@ -948,19 +956,21 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     from any other login is no review and no round. Read the count off the PR with this query,
     never *Count the rounds*' query, which can't see local records. `<bot login>` is the cloud bot that reviewed the PR (the engaged bot
     under `+ cloud`, or one that reviewed anyway), as *Count the rounds* says, and empty when none
-    did. The query needs both reads: when either fails it prints no number, so run it again:
+    did. The query needs both reads, each kept only when `gh` exits 0, since a read that fails
+    after a page can still print that page: when either fails it prints no number, so run it
+    again:
     ```bash
     me=$(gh api user -q .login) && [ -n "$me" ] &&
-      seen=$(gh api "repos/OWNER/REPO/issues/<pr>/comments?per_page=100" --paginate --slurp \
-        | jq -c --arg me "$me" '[.[][] | select(.user.login == $me) | .body //= ""] | sort_by(.id)
+      comments=$(gh api "repos/OWNER/REPO/issues/<pr>/comments?per_page=100" --paginate --slurp) &&
+      seen=$(printf '%s\n' "$comments" | jq -c --arg me "$me" '[.[][] | select(.user.login == $me) | .body //= ""] | sort_by(.id)
                | {records: [.[] | select(.body | test("^\\s*Owner request:")) | {id, created_at}],
                   markers: [.[] | select(.body | test("^\\s*Owner head: [0-9a-f]{40}\\b"))
                               | {id, sha: (.body | capture("^\\s*Owner head: (?<s>[0-9a-f]{40})").s),
                                  cites: [.body | scan("#issuecomment-([0-9]+)") | .[0] | tonumber]}],
                   local: [.[] | (.body | capture("^\\s*Local review: (codex|agy) \\([^)\\n]*\\) on (?<s>[0-9a-f]{40}) (range|files) ")) as $l
                               | {sha: $l.s, at: .created_at}]}') && [ -n "$seen" ] &&
-      gh api "repos/OWNER/REPO/pulls/<pr>/reviews?per_page=100" --paginate --slurp \
-        | jq --arg bot "<bot login>" --argjson d "$seen" '($bot | sub("\\[bot\\]$"; "")) as $b
+      reviews=$(gh api "repos/OWNER/REPO/pulls/<pr>/reviews?per_page=100" --paginate --slurp) &&
+      printf '%s\n' "$reviews" | jq --arg bot "<bot login>" --argjson d "$seen" '($bot | sub("\\[bot\\]$"; "")) as $b
                | [.[][] | select($b != "" and (.user.login | sub("\\[bot\\]$"; "")) == $b)
                         | select($b != "copilot-pull-request-reviewer"
                                  or ((.body // "") | test("^\\s*(<!--[^>]*-->\\s*)?(## Copilot review overview\\s*)?Copilot was unable to review") | not))
