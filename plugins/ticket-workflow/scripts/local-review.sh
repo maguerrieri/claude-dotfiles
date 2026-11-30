@@ -444,23 +444,32 @@ fi
 bpath() { # bpath <path>: where a repository path sits under files/
 	# Antigravity reads its own config (hooks, plugins, settings) from a
 	# workspace's .agents and .gemini directories, and a hook runs outside its
-	# sandbox. Whether it reads them below the workspace's root is untested, so
-	# for agy a PR's directory of either name is copied as `<name>.pr`, which
-	# the prompt explains.
+	# sandbox. Whether it reads them below the workspace's root is untested, and
+	# a name list can't match every name a case-insensitive volume folds to one
+	# of them (`.Agents`), so for agy every directory of the change whose name
+	# starts with `.` gets `.pr` appended. Appending one suffix can't map two
+	# paths to one, and the prompt explains it.
 	if [ "$reviewer" = agy ]; then
-		printf '%s\n' "$1" | LC_ALL=C sed -E -e 's#(^|/)\.(agents|gemini)(/|$)#\1.\2.pr\3#g' \
-			-e 's#(^|/)\.(agents|gemini)(/|$)#\1.\2.pr\3#g'
+		printf '%s\n' "$1" | LC_ALL=C awk -F/ -v OFS=/ '{ for (i = 1; i < NF; i++) if ($i ~ /^\./) $i = $i ".pr"; print }'
 	else
 		printf '%s\n' "$1"
 	fi
 }
-renamed=''
+renamed='' copied='' # copied: the repository paths copied so far, one per line
 copy() { # copy <path>: the file at the head, into the bundle at its path
 	local dir b
+	case $nl$copied in *"$nl$1$nl"*) return 0 ;; esac # under review and context both
 	b=$(bpath "$1") || return 1
 	[ "$b" = "$1" ] || renamed=yes
+	# Two paths of the change that land on one file (names differing only in
+	# case, on a case-insensitive volume) would show the reviewer one of them.
+	if [ -e "$bundle/files/$b" ] || [ -L "$bundle/files/$b" ]; then
+		echo "local-review.sh: '$1' lands on a file another path of the change already wrote ('files/$b'), likely names that differ only in case on this volume. This is the change's doing, not the machine's: post no unavailable line, which would pass the gate; tell the owner." >&2
+		exit 2
+	fi
 	dir=$(dirname "$b")
-	mkdir -p "$bundle/files/$dir" && g cat-file blob "$head_sha:$1" >"$bundle/files/$b"
+	mkdir -p "$bundle/files/$dir" && g cat-file blob "$head_sha:$1" >"$bundle/files/$b" || return 1
+	copied="$copied$1$nl"
 }
 nfiles=0
 listed='' # the files under review, one "- `path`" line each, for the prompt
@@ -514,7 +523,7 @@ scope_files=''
 		printf -- '- `.agents/`: this harness'\''s guard on your tools, which lets you use the terminal only. Not part of the change.\n'
 	fi
 	if [ -n "$renamed" ]; then
-		printf -- '- A directory of the change named `.agents` or `.gemini` is under `files/` as `.agents.pr` or `.gemini.pr`, so this harness never reads it as its own config. Cite its repository path.\n'
+		printf -- '- A directory of the change whose name starts with `.` is under `files/` with `.pr` appended (`.github` as `.github.pr`), so this harness never reads one as its own config. Cite its repository path.\n'
 	fi
 	printf '\n'
 	if [ "$nfiles" -gt 0 ]; then
@@ -540,10 +549,14 @@ EOF
 	fi
 	printf 'Report at most %s findings.\n' "$max"
 	# The prompt carries text from the PR (file names, a focus quoting it), and
-	# a harness can attach the file an at sign at a line's start or after
-	# whitespace names, as Claude Code does (AGENTS.md). Such an at sign goes
-	# fullwidth (U+FF20); one inside a word or a path (`@types`) stays.
-} | LC_ALL=C sed -E 's/(^|[[:space:]])@/\1＠/g' >"$out/prompt.txt" || die "can't write $out/prompt.txt"
+	# a harness can attach the file an at sign names, as Claude Code does at a
+	# line's start or after whitespace (AGENTS.md); agy's rule is untested. So
+	# an at sign goes fullwidth (U+FF20) unless it follows a letter, a digit,
+	# `.`, `/`, `_` or `-` (an address, `node_modules/@types`), whatever comes
+	# before it otherwise, a Unicode space or a quote included. The second pass
+	# catches the second of two adjacent ones.
+} | LC_ALL=C sed -E -e 's/(^|[^A-Za-z0-9./_-])@/\1＠/g' -e 's/(^|[^A-Za-z0-9./_-])@/\1＠/g' \
+	>"$out/prompt.txt" || die "can't write $out/prompt.txt"
 
 # --- the run -------------------------------------------------------------------
 
