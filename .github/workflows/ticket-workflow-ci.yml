@@ -87,5 +87,7 @@ jobs:
         run: bash plugins/ticket-workflow/tests/test-handback-header.sh
       - name: Session-prefix tests
         run: bash plugins/ticket-workflow/tests/test-session-prefix.sh
+      - name: Launch-harness tests (the Session harness lines, and the runner-record lookup)
+        run: bash plugins/ticket-workflow/tests/test-launch-harness.sh
       - name: Round-cap rule tests (held findings under a grant, the spawner's call, SPAWN_CAP's payload)
         run: bash plugins/ticket-workflow/tests/test-cap-rules.sh

@@ -347,4 +347,6 @@ model, start its session on it yourself, from your own terminal:
 `claude --model "<model>"` (keep the quotes: zsh reads an unquoted `opus[1m]`
 as a glob), then `/role planner` as its first message, before the planning
 task, so the charter and the edit guard are in place from the first turn. In a
-session already running, `/model` switches it.
+session already running, `/model` switches it. The `Session harness:` lines
+(same file, *The harness*) never move you either: a planner and a coordinator
+stay on Claude Code, and only an implementer may run on another harness.

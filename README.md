@@ -42,7 +42,9 @@ trust prompt, and a committed SessionStart hook installs it in cloud sessions
   over a plain line. A line goes in your project memory, the repo's `AGENTS.md`,
   or your global `CLAUDE.md` (`~/.claude/CLAUDE.md` by default) for a default across every repo; between
   two lines of the same kind, the first of those places wins. A resumed session keeps the model
-  it was launched with. Where `pr-notifier` is
+  it was launched with. A `Session harness (implementer): antigravity` line, in the same
+  places, launches implementers on Antigravity instead, through the `pr-notifier`'s runner;
+  with no such line every session runs on Claude Code. Where `pr-notifier` is
   installed, a local background session subscribes its PR when it hands back,
   so the owner's and review bots' activity on it, and its merge, wake that
   session again (the owner's only from an account other than the sessions'
