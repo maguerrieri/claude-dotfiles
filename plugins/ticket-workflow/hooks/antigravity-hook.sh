@@ -8,8 +8,8 @@
 # the same scripts on both harnesses:
 #
 #   PreToolUse     role-guard.sh, on run_command (as Bash) and the file-edit
-#                  tools (as Edit, Write or NotebookEdit). A deny or ask comes
-#                  back as {"decision":…,"reason":…}.
+#                  tools (as Edit, Write or NotebookEdit). A deny comes back
+#                  as {"decision":"deny","reason":…}, an ask as force_ask.
 #   PreInvocation  on a turn's first model call (invocationNum 0) only:
 #                  role-prompt-reminder.sh's line, and role-session-start.sh's
 #                  charter unless the transcript holds a recent copy, as
@@ -89,9 +89,13 @@ marker="$roles_dir/$cid"
 # could name another plugin.
 root=$(cd "$hook_dir/.." 2>/dev/null && pwd) || exit 0
 
-# What the Claude Code text can't say for this harness.
-skill="$root/skills/foreign-implementer/SKILL.md"
-harness_note="On Antigravity: this was written for Claude Code. The plugin's foreign-implementer skill ($skill) says what replaces the Claude Code mechanics it names (SendMessage and Notify:, helper sessions, /role, clearances): read it whole if it isn't already in this conversation."
+# What the Claude Code text can't say for this harness. Only an implementer
+# has a skill for Antigravity (foreign-implementer); the other roles get the
+# warning alone.
+harness_note="On Antigravity: this was written for Claude Code, so its Claude Code tools (SendMessage and Notify:, the Skill and Read tools, helper sessions, /role, clearances) aren't here."
+if [ "$(marker_role "$marker")" = implementer ]; then
+	harness_note="On Antigravity: this was written for Claude Code. The plugin's foreign-implementer skill ($root/skills/foreign-implementer/SKILL.md) says what replaces the Claude Code mechanics it names (SendMessage and Notify:, helper sessions, /role, clearances): read it whole by that path if it isn't already in this conversation."
+fi
 
 case "$event" in
 PreToolUse)
@@ -112,11 +116,16 @@ PreToolUse)
 	out=$(printf '%s' "$claude_input" | env -u CLAUDE_ENV_FILE bash "$hook_dir/role-guard.sh" 2>/dev/null) || exit 0
 	[ -n "$out" ] || exit 0
 	# Claude Code's additionalContext has no PreToolUse counterpart here, so it
-	# joins the reason. Anything but deny or ask prints nothing.
+	# joins the reason. Anything but deny or ask prints nothing. An ask (the
+	# planner's edit gate) becomes force_ask: Antigravity's ask honors a
+	# permission already granted, and a workspace file write always is one. A
+	# headless agy run auto-approves the file write either way ("auto mode:
+	# auto-approving file write", agy 1.5.20), so there the gate stops nothing;
+	# it prompts only in an interactive agy.
 	printf '%s' "$out" | jq -c --arg note "$harness_note" '
 		.hookSpecificOutput // {}
 		| select(.permissionDecision == "deny" or .permissionDecision == "ask")
-		| {decision: .permissionDecision,
+		| {decision: (if .permissionDecision == "ask" then "force_ask" else "deny" end),
 		   reason: ([.permissionDecisionReason // "", .additionalContext // "", $note]
 		            | map(select(. != "")) | join("\n\n"))}' 2>/dev/null
 	;;
@@ -151,7 +160,8 @@ PreInvocation)
 		since=$recharter_bytes
 		if [ -n "$transcript" ] && [ -f "$transcript" ]; then
 			# -a: a transcript grep would call binary is still read.
-			last=$(grep -anF -- "$opening" "$transcript" 2>/dev/null | grep -aF '"type":"SYSTEM_MESSAGE"' | tail -n 1)
+			last=$(grep -anF -- "$opening" "$transcript" 2>/dev/null |
+				grep -aE '"type"[[:space:]]*:[[:space:]]*"SYSTEM_MESSAGE"' | tail -n 1)
 			case "${last%%:*}" in
 			'' | *[!0-9]*) ;;
 			*) since=$(tail -n +"$((${last%%:*} + 1))" "$transcript" 2>/dev/null | wc -c | tr -d ' ') ;;
@@ -159,7 +169,19 @@ PreInvocation)
 			case "$since" in '' | *[!0-9]*) since=$recharter_bytes ;; esac
 		fi
 		if [ "$since" -ge "$recharter_bytes" ]; then
-			text="$charter"$'\n\n'"$harness_note"
+			# The preamble's Claude Code lines, said for this harness: the pin
+			# came from a self-pin, not /role, and there is no Read tool, so the
+			# skill files are read by path. The opening words stay as they are,
+			# since the check above finds a copy by them.
+			rest=${charter#*$'\n'}
+			first="$opening (pinned by this conversation's self-pin; attached again on a turn's first model call when the conversation holds no recent copy). It governs this conversation."
+			rest=$(printf '%s\n' "$rest" | awk -v r="$root" '
+				/^Skill files the charter names/ {
+					print "Skill files the charter names (`messaging.md`, `phases/…`, `roles/…`) live under `" r "/skills/ticket-workflow/`. Read each one whole, by its path."
+					next
+				}
+				{ print }')
+			text="$first"$'\n'"$rest"$'\n\n'"$harness_note"
 		fi
 	fi
 	reminder=$(printf '{"session_id":"%s","hook_event_name":"UserPromptSubmit"}' "$cid" |

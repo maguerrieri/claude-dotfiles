@@ -33,7 +33,10 @@ Every marker read and write goes through the plugin's `scripts/role-marker.sh`
 (the skill's Session roles; `role-marker.md` has the detail), which finds this session's id itself: the
 harness's `CLAUDE_CODE_SESSION_ID` (Claude Code 2.1.132+), else the
 `CLAUDE_SESSION_ID` this plugin's SessionStart hook exports on older CLIs,
-else Antigravity's `ANTIGRAVITY_CONVERSATION_ID`. The
+else Antigravity's `ANTIGRAVITY_CONVERSATION_ID`. `/role` is for Claude Code:
+don't run these commands from another harness, whose shell can hold its
+spawner's Claude Code id and so reach the spawner's marker. An implementer on
+Antigravity pins itself as the `foreign-implementer` skill says. The
 commands below run it from `$CLAUDE_TICKET_WORKFLOW_ROOT`, which the same hook
 sets. If that variable is empty, a command stops with `parameter not set`
 (bash says `parameter null or not set`);
@@ -56,7 +59,7 @@ the same command with that path in place of
    bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/role-marker.sh" show
    ```
 
-2. If the script reports no session id (both variables unset), this is a
+2. If the script reports no session id (none of its variables set), this is a
    Claude Code older than 2.1.132 whose SessionStart hook didn't run (plugin
    installed mid-session, or hooks disabled) — say so, note the fix (upgrade
    Claude Code, or restart the session so SessionStart fires), and note that

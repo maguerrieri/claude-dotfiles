@@ -167,15 +167,17 @@ record deny "implementer with its issue line: a spawn is still denied" \
 # --- PreToolUse: the planner's edit gate -------------------------------------
 # No foreign planner exists yet, but the same script answers: an edit asks.
 
-record ask "planner: write_file asks" "$(decision "$(run_hook planner PreToolUse "$(tool_payload write_file '{"Path":"/repo/x","Content":"x"}')")")"
-record ask "planner: edit_file asks" "$(decision "$(run_hook planner PreToolUse "$(tool_payload edit_file '{"Path":"/repo/x","Target":"a","Replacement":"b"}')")")"
-record ask "planner: write_to_file (TargetFile) asks" "$(decision "$(run_hook planner PreToolUse "$(tool_payload write_to_file '{"TargetFile":"/repo/x"}')")")"
-record ask "planner: replace_file_content asks" "$(decision "$(run_hook planner PreToolUse "$(tool_payload replace_file_content '{"TargetFile":"/repo/x"}')")")"
-record ask "planner: multi_replace_file_content asks" "$(decision "$(run_hook planner PreToolUse "$(tool_payload multi_replace_file_content '{"TargetFile":"/repo/x"}')")")"
-record ask "planner: notebook_edit asks" "$(decision "$(run_hook planner PreToolUse "$(tool_payload notebook_edit '{"Path":"/repo/x.ipynb"}')")")"
+record force_ask "planner: write_file asks" "$(decision "$(run_hook planner PreToolUse "$(tool_payload write_file '{"Path":"/repo/x","Content":"x"}')")")"
+record force_ask "planner: edit_file asks" "$(decision "$(run_hook planner PreToolUse "$(tool_payload edit_file '{"Path":"/repo/x","Target":"a","Replacement":"b"}')")")"
+record force_ask "planner: write_to_file (TargetFile) asks" "$(decision "$(run_hook planner PreToolUse "$(tool_payload write_to_file '{"TargetFile":"/repo/x"}')")")"
+record force_ask "planner: replace_file_content asks" "$(decision "$(run_hook planner PreToolUse "$(tool_payload replace_file_content '{"TargetFile":"/repo/x"}')")")"
+record force_ask "planner: multi_replace_file_content asks" "$(decision "$(run_hook planner PreToolUse "$(tool_payload multi_replace_file_content '{"TargetFile":"/repo/x"}')")")"
+record force_ask "planner: notebook_edit asks" "$(decision "$(run_hook planner PreToolUse "$(tool_payload notebook_edit '{"Path":"/repo/x.ipynb"}')")")"
 record allow "planner: a scratch edit passes" "$(decision "$(run_hook planner PreToolUse "$(tool_payload write_file '{"Path":"/tmp/issue-body.md","Content":"x"}')")")"
 out=$(run_hook planner PreToolUse "$(tool_payload write_file '{"Path":"/repo/x","Content":"x"}')")
 record 1 "planner: the model's context joins the reason" "$(printf '%s' "$out" | jq -r .reason | grep -c '^Pinned planner: this call asked the owner first')"
+record 1 "planner: the reason's harness note" "$(printf '%s' "$out" | jq -r .reason | grep -c '^On Antigravity: ')"
+record 0 "planner: no pointer to the implementer's skill" "$(printf '%s' "$out" | jq -r .reason | grep -c 'foreign-implementer')"
 record allow "planner: run_command passes" "$(decision "$(run_hook planner PreToolUse "$(command_payload "$spawn")")")"
 
 # --- PreInvocation: the charter and the reminder -----------------------------
@@ -187,6 +189,14 @@ record 1 "implementer, first call: the charter's opening" "$(printf '%s\n' "$tex
 record 1 "implementer, first call: the charter itself" "$(printf '%s\n' "$text" | grep -c '^# Role: Implementer')"
 record 1 "implementer, first call: the skill files' directory is the plugin's" "$(printf '%s\n' "$text" | grep -cF "under \`$plugin/skills/ticket-workflow/\`")"
 record 1 "implementer, first call: the harness note" "$(printf '%s\n' "$text" | grep -c '^On Antigravity: ')"
+record 1 "implementer, first call: the note names the foreign skill by path" "$(printf '%s\n' "$text" | grep -cF "$plugin/skills/foreign-implementer/SKILL.md")"
+# The preamble is said for this harness: a self-pin, not /role, and files read
+# by path, not with a Read tool.
+record 1 "implementer, first call: the opening line names the self-pin" \
+	"$(printf '%s\n' "$text" | head -n 1 | grep -c "^This session is pinned to the \*\*implementer\*\* role charter (pinned by this conversation's self-pin;")"
+record 0 "implementer, first call: no /role in the opening line" "$(printf '%s\n' "$text" | head -n 1 | grep -c '/role')"
+record 0 "implementer, first call: no Read tool" "$(printf '%s\n' "$text" | grep -c 'Read tool')"
+record 1 "implementer, first call: skill files read by their path" "$(printf '%s\n' "$text" | grep -c 'Read each one whole, by its path\.$')"
 record 0 "implementer, first call: no planner reminder" "$(printf '%s\n' "$text" | grep -c '^Pinned role:')"
 record 0 "implementer, first call: no Notify: line without a notify record" "$(printf '%s\n' "$text" | grep -c 'Notify:` target')"
 record "" "implementer, a later call: nothing" "$(run_hook implementer PreInvocation "$(invocation_payload 1)")"
@@ -222,6 +232,10 @@ record 1 "implementer: the charter quoted in a reply or a command's output doesn
 jq -nc --arg c "$(jq -nc --arg c "$text" '{type: "SYSTEM_MESSAGE", content: $c}')" '{type: "PLANNER_RESPONSE", content: $c}' >"$transcript"
 record 1 "implementer: a quoted system-message record doesn't count" \
 	"$(injected "$(run_hook implementer PreInvocation "$(invocation_payload 0 "$transcript")")" | grep -c '^# Role: Implementer')"
+# A record written with spaces around its colon counts too.
+jq -n --arg c "$text" '{type: "SYSTEM_MESSAGE", content: $c}' | tr -d '\n' | sed 's/"type":"SYSTEM_MESSAGE"/"type" : "SYSTEM_MESSAGE"/' >"$transcript"
+printf '\n' >>"$transcript"
+record "" "implementer: a system-message record with spaces around its colon counts" "$(run_hook implementer PreInvocation "$(invocation_payload 0 "$transcript")")"
 # A transcript holding a NUL is still read.
 printf 'x\000y\n' >"$transcript"
 jq -nc --arg c "$text" '{type: "SYSTEM_MESSAGE", content: $c}' >>"$transcript"
@@ -236,6 +250,7 @@ chmod 600 "$transcript"
 out=$(injected "$(run_hook planner PreInvocation "$(invocation_payload 0)")")
 record 1 "planner, first call: the charter" "$(printf '%s\n' "$out" | grep -c '^# Role: Planner')"
 record 1 "planner, first call: the reminder" "$(printf '%s\n' "$out" | grep -c '^Pinned role: planner\.')"
+record 0 "planner, first call: no pointer to the implementer's skill" "$(printf '%s\n' "$out" | grep -c 'foreign-implementer')"
 printf '%s\n' '{"type":"SYSTEM_MESSAGE","content":"This session is pinned to the **epic-coordinator** role charter (set earlier"}' >"$transcript"
 out=$(injected "$(run_hook epic-coordinator PreInvocation "$(invocation_payload 0 "$transcript")")")
 record 1 "coordinator, charter in the transcript: the reminder alone" "$(printf '%s\n' "$out" | grep -c '^Pinned role: epic-coordinator\.')"
