@@ -199,12 +199,18 @@ script_rules() { # script_rules <handle>: an allow rule per ticket-workflow scri
 	# can write without review: a script it put there would run unreviewed
 	# on the next turn. Built each turn, so a plugin update's new scripts are
 	# covered. A root with whitespace in it can't be one token, so it gets
-	# none. And the notifier's stable path, for the child's own waits and
-	# subscriptions.
-	local h=$1 root real f seen=
+	# none. A root at or under the launch directory, by its real path, gets
+	# none either, whichever way it was named (plugin_root falls back to the
+	# launch directory's own checkout, for the plugin check alone). And the
+	# notifier's stable path, for the child's own waits and subscriptions
+	# only: never its launch, adopt or wake, through which a child could
+	# start a turn under rules of its own choosing.
+	local h=$1 root real f seen= dir
+	dir=$(cd -P "$(jq -r '.dir' "$(record "$h")")" 2>/dev/null && pwd -P) || dir=
 	for root in "$agy_config/plugins/ticket-workflow" "$(jq -r '.plugin_root // empty' "$(record "$h")")"; do
 		[ -n "$root" ] && [ -d "$root/scripts" ] || continue
-		real=$(cd -P "$root" 2>/dev/null && pwd -P) || real=$root
+		real=$(cd -P "$root" 2>/dev/null && pwd -P) || continue
+		case $real/ in "$dir"/*) [ -n "$dir" ] && continue ;; esac
 		for root in "$root" "$real"; do
 			case $root in *[[:space:]]*) continue ;; esac
 			case " $seen " in *" $root "*) continue ;; esac
@@ -214,7 +220,17 @@ script_rules() { # script_rules <handle>: an allow rule per ticket-workflow scri
 			done
 		done
 	done
-	echo "command($HOME/.local/bin/pr-notifier)"
+	for f in wait unwait subscribe unsubscribe status; do
+		echo "command($HOME/.local/bin/pr-notifier $f)"
+	done
+}
+
+refuse_in_turn() { # refuse_in_turn <what>: a command an Antigravity turn's own calls may never run
+	# Every turn marks agy's environment (PR_NOTIFIER_AGY_TURN), so a call the
+	# agent makes can't launch a session or adopt one, under rules of its
+	# own choosing. The allow list never names these, so such a call goes to
+	# agy's reviewers anyway; this is the second line.
+	[ -z "${PR_NOTIFIER_AGY_TURN:-}" ] || fail "$1 refused inside an Antigravity turn"
 }
 
 # --- starting a turn -------------------------------------------------------------
@@ -428,6 +444,7 @@ Session handle: $h"
 	[ -z "$conv" ] || args+=(--conversation "$conv")
 	local env_cmd=(env) v input
 	for v in "${session_vars[@]}"; do env_cmd+=(-u "$v"); done
+	env_cmd+=("PR_NOTIFIER_AGY_TURN=$h") # refuse_in_turn
 	input=$(jq -cn --arg m "$prompt" '{event: "user", message: {role: "user", content: $m}}')
 	# agy's own print timeout ends the turn; a hard stop five minutes past it
 	# keeps a hung agy from holding the conversation for good. Every step
@@ -598,9 +615,9 @@ cmd_adopt() { # adopt <handle> [--spawner <session id>]: a session takes over as
 
 command -v jq >/dev/null 2>&1 || { echo "agy-runner: jq not found on PATH" >&2; exit 2; }
 case ${1:-} in
-launch) shift; cmd_launch "$@" ;;
+launch) shift; refuse_in_turn launch; cmd_launch "$@" ;;
 status) shift; cmd_status "$@" ;;
-adopt) shift; cmd_adopt "$@" ;;
+adopt) shift; refuse_in_turn adopt; cmd_adopt "$@" ;;
 known) shift; [ $# -eq 1 ] && known "$1" ;;
 deliver) shift; cmd_deliver "$@" ;;
 turn) shift; cmd_turn "$@" ;;

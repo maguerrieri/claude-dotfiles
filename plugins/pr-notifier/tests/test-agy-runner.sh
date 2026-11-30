@@ -192,9 +192,15 @@ record yes "which takes it as stream-json, with -p empty" \
 record "$ws" 'and runs in the launch directory' "$(cat "$STUB/agy.cwd.1")"
 record yes 'with stream-json and a print timeout' \
 	"$(grep -q -- '--output-format stream-json --print-timeout 3600s --settings ' "$STUB/agy.args.1" && echo yes || echo no)"
-record "[\"command($HOME/.local/bin/pr-notifier)\",\"command(gh)\",\"command(git)\"]" \
-	"and a settings allow list: git, gh and the notifier's stable path" \
+record "$(jq -cn --arg p "$HOME/.local/bin/pr-notifier" '["command(gh)", "command(git)"]
+		+ [("wait", "unwait", "subscribe", "unsubscribe", "status") | "command(\($p) \(.))"] | unique')" \
+	"and a settings allow list: git, gh, and the notifier's stable path for waits, subscriptions and status only" \
 	"$(sed 's/.*--settings //' "$STUB/agy.args.1" | jq -c '.permissions.allow')"
+record "PR_NOTIFIER_AGY_TURN=$h" "agy's environment marks the turn" "$(grep '^PR_NOTIFIER_AGY_TURN=' "$STUB/agy.env.1")"
+record "1|failed: launch refused inside an Antigravity turn" 'launch from inside a turn: refused' \
+	"$(out=$(printf x | PR_NOTIFIER_AGY_TURN=$h bash "$runner" launch --dir "$ws"); echo "$?|$out")"
+record "1|failed: adopt refused inside an Antigravity turn" 'adopt from inside a turn: refused' \
+	"$(out=$(PR_NOTIFIER_AGY_TURN=$h bash "$runner" adopt "$h" --spawner "$SID"); echo "$?|$out")"
 record '' 'and no --conversation on the first turn' "$(cat "$STUB/agy.conv.1")"
 record true 'running while its turn is' "$(bash "$runner" status "$h" | jq '.running')"
 release 1
@@ -471,6 +477,17 @@ record yes "a script added since launch gets its rule on the next turn" \
 	"$(sed 's/.*--settings //' "$STUB/agy.args.2" | jq -r --arg r "command(bash $tmp/tw2/scripts/handback-header.sh)" '.permissions.allow | index($r) != null' | sed 's/true/yes/;s/false/no/')"
 release 2
 settled "$h" 2
+# A copy under the launch directory (its own checkout, plugin_root's
+# fallback) is the agent's to write: no rules, however it is named.
+reset
+mkdir -p "$ws/plugins/ticket-workflow/scripts" "$ws/plugins/ticket-workflow/.claude-plugin"
+: >"$ws/plugins/ticket-workflow/scripts/role-marker.sh"
+echo '{"version":"0.49.0"}' >"$ws/plugins/ticket-workflow/.claude-plugin/plugin.json"
+h=$(launch --spawner "$SID")
+record "$ws/plugins/ticket-workflow|no" "the launch directory's own checkout: the plugin check reads it, the allow list doesn't" \
+	"$(rec "$h" '.plugin_root')|$(sed 's/.*--settings //' "$STUB/agy.args.1" | jq -r 'any(.permissions.allow[]; test("role-marker"))' | sed 's/true/yes/;s/false/no/')"
+release 1
+settled "$h" 1
 
 # --- the installed plugin ------------------------------------------------------------
 
