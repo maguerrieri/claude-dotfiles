@@ -220,6 +220,8 @@ HTTPS_PROXY='http://user:pw@proxy.example:8080' HTTP_PROXY='http://proxy.example
 record 0 "env: a proxy URL with a login stays behind" "$(grep -c '^HTTPS_PROXY=' "$stub/codex.env")"
 record 1 "env: a proxy URL without one passes" "$(grep -c '^HTTP_PROXY=http://proxy.example:8080$' "$stub/codex.env")"
 record 0 "env: the dropped proxy's login isn't printed" "$(grep -c 'pw@' "$tmp/stderr")"
+ALL_PROXY='user:pw@proxy.example:1080' run codex --base "$base" >/dev/null
+record 0 "env: a proxy with a login and no scheme stays behind too" "$(grep -c '^ALL_PROXY=' "$stub/codex.env")"
 
 # The install directories the profile reads are never the home or above it.
 record 2 "a reviewer installed in the home directory is refused" "$(HOME="$stub" run codex --base "$base")"

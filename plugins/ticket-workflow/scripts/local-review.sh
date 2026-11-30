@@ -234,9 +234,10 @@ for v in HOME USER LOGNAME SHELL TMPDIR LANG LC_ALL LC_CTYPE TERM CODEX_HOME \
 	eval "[ -n \"\${$v+set}\" ]" || continue
 	eval "value=\${$v}"
 	# A proxy URL with a login in it would reach the reviewer's own commands,
-	# whose environment the CLI passes on, so it stays behind.
+	# whose environment the CLI passes on, so it stays behind: any `@`, with a
+	# scheme or without one (user:pw@host:8080).
 	case $v in *_PROXY | *_proxy)
-		case $value in *://*@*)
+		case $value in *@*)
 			echo "local-review.sh: leaving $v out: it holds a login, which the reviewer's commands would see" >&2
 			continue
 			;;
