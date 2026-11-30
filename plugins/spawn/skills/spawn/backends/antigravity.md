@@ -189,7 +189,7 @@ inst=$(sed -n 's/^installation_uuid:[[:space:]]*"\([^"]*\)".*/\1/p' "$st" 2>/dev
 serve=
 for pid in $(pgrep -u "$(id -u)" -f 'remote-control serve$' 2>/dev/null); do
   for port in $(lsof -a -p "$pid" -iTCP -sTCP:LISTEN -nP -Fn 2>/dev/null | sed -n 's/^n.*:\([0-9][0-9]*\)$/\1/p'); do
-    curl -fsS --max-time 2 "http://127.0.0.1:$port/healthz" 2>/dev/null | jq -e '.status == "ok"' >/dev/null 2>&1 && serve=1
+    [ "$(curl -fsS --max-time 2 "http://127.0.0.1:$port/healthz" 2>/dev/null | jq -r '.status' 2>/dev/null)" = ok ] && serve=1
   done
 done
 host=$( { scutil --get ComputerName || hostname -s; } 2>/dev/null | head -n 1 | LC_ALL=C tr -d '\000-\037\177|`')
