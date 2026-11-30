@@ -179,9 +179,12 @@ once. The PR must be one a trusted author opened (START Step 2). When the
 work builds on the line's tip (below), file the issue, or edit it, so that
 the tip's issue is its one declared dependency (`Depends on #<n>` on
 GitHub; the tracker's `DEPS` form elsewhere), then spawn it, and its START
-bases it on the tip. For overlap alone, or work that builds on a layer
-below the tip, spawn it with a per-issue `Base branch: <the tip's head
-branch>` instead, and record no dependency it doesn't have
+bases it on the tip, but only when the issue's text passes START Step 2's
+*Trusted text* check (its author and every editor the tree's login or the
+owner's), which `phases/spawn.md` Step 1 has you run. Where it fails, on
+Jira (no such check yet), for overlap alone, or for work that builds on a
+layer below the tip, spawn it with a per-issue `Base branch: <the tip's
+head branch>` instead, and record no dependency it doesn't have
 (`phases/spawn.md` Step 1).
 
 **When to hold instead, and say why.** Hold new work only when stacking
