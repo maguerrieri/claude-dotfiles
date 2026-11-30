@@ -774,7 +774,11 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
      body). **A reached round cap meets it the same way** — the newest
      round's disposition lines *are* that PR comment, and the `Review rounds:` line in the PR
      body says why no fix push followed;
-  3. CI is green: START Step 8's `pr-wait.sh ci` on the head exits 0 (or 5, no CI runs on it).
+  3. CI is green: START Step 8's `pr-wait.sh ci` on the head exits 0, or 5: no check registered
+     on the head, and the base requires none that GitHub shows. When that 5 comes with a stderr
+     warning that `ci` can't read the base's rulesets or branch protection, GitHub didn't show what
+     the base requires, so read the PR's merge state (`pr-wait.sh mergeable`) before taking the
+     head as fine: `BLOCKED` there means a gate `ci` couldn't see still holds it, so report that.
 
   For (2), list comments newer than the review (ISO-8601 `Z` timestamps compare as strings):
   ```bash

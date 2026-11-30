@@ -58,7 +58,8 @@
 # within --settle of the push. Other apps' suites are left out (a Vercel,
 # Cloudflare or Claude app's sit queued with no runs for good), and so is the
 # review bot's own run (copilot-pull-request-reviewer), which is `review`'s
-# to wait for, and which fails whenever Copilot is out of quota. Only the run
+# to wait for, and which fails whenever Copilot is out of quota, unless the
+# base branch requires it (below), which makes it CI. Only the run
 # from GitHub's own dynamic workflow is left out: a job a PR names the same
 # counts as CI, so a failing one can't hide behind the name.
 #
@@ -75,7 +76,9 @@
 # for, so ci can't vouch for them: it warns once per base that has one, and a
 # session then reads the PR's merge state (pr-wait.sh mergeable, whose second
 # field reads BLOCKED while a gate still holds the PR) before taking green as
-# mergeable.
+# mergeable. Nor does ci ever vouch for a merge gate that isn't a check:
+# required deployments, reviews or signatures, or a merge queue. The merge
+# state shows those too.
 #
 # Output: one stdout line per state change, "<subcommand> #<pr> <sha12>:
 # <state>[ <detail>]", ending with the final state, so the same call works as
