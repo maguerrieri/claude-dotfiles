@@ -468,6 +468,18 @@ for sub in 'pin implementer --issue 52' unpin 'notify'; do
 	record deny "subagent --antigravity $sub" "$(decide_raw planner "$(jq -n --arg sid "$sid" --arg c "bash \"$R\" --antigravity $sub" '{session_id: $sid, agent_id: "a1", tool_name: "Bash", tool_input: {command: $c}}')" )"
 done
 record allow "subagent --antigravity show" "$(decide_raw planner "$(jq -n --arg sid "$sid" --arg c "bash \"$R\" --antigravity show" '{session_id: $sid, agent_id: "a1", tool_name: "Bash", tool_input: {command: $c}}')" )"
+# Nor does any other spelling the shell reads as the option: quoted whole or
+# in part, backslash-escaped, or followed by a tab. Each one with show still
+# reads; a different word (--antigravityx) is no option of the script's, and
+# a path followed by the option alone writes nothing.
+for opt in '"--antigravity"' "'--antigravity'" '--anti"gravity"' "--'anti'gravity" '\-\-antigravity'; do
+	record deny "subagent $opt pin" "$(decide_raw planner "$(jq -n --arg sid "$sid" --arg c "bash \"$R\" $opt pin implementer" '{session_id: $sid, agent_id: "a1", tool_name: "Bash", tool_input: {command: $c}}')" )"
+	record allow "subagent $opt show" "$(decide_raw planner "$(jq -n --arg sid "$sid" --arg c "bash \"$R\" $opt show" '{session_id: $sid, agent_id: "a1", tool_name: "Bash", tool_input: {command: $c}}')" )"
+done
+record deny "subagent --antigravity, a tab, unpin" "$(decide_raw planner "$(jq -n --arg sid "$sid" --arg c "bash \"$R\" --antigravity$(printf '\t')unpin" '{session_id: $sid, agent_id: "a1", tool_name: "Bash", tool_input: {command: $c}}')" )"
+record allow "subagent --antigravity, a tab, show" "$(decide_raw planner "$(jq -n --arg sid "$sid" --arg c "bash \"$R\" --antigravity$(printf '\t')show" '{session_id: $sid, agent_id: "a1", tool_name: "Bash", tool_input: {command: $c}}')" )"
+record allow "subagent --antigravityx is no option of the script's" "$(decide_raw planner "$(jq -n --arg sid "$sid" --arg c "bash \"$R\" --antigravityx pin" '{session_id: $sid, agent_id: "a1", tool_name: "Bash", tool_input: {command: $c}}')" )"
+record allow "subagent path then --antigravity alone" "$(decide_raw planner "$(jq -n --arg sid "$sid" --arg c "grep -c x \"$R\" --antigravity" '{session_id: $sid, agent_id: "a1", tool_name: "Bash", tool_input: {command: $c}}')" )"
 deny_case "unpin after a process-substitution redirect" planner "bash \"$R\" < <(printf x) unpin"
 record "allow planner|" "subagent process substitution as the subcommand (writes nothing)" "$(as_agent planner a1 "bash \"$R\" <(printf x) unpin")"
 deny_case "unpin after a heredoc operator on its line" planner "$(printf '%s\n' "bash \"$R\" <<EOF unpin" 'x' 'EOF')"
