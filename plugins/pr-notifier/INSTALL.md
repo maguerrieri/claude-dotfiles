@@ -297,13 +297,16 @@ says what was tested and what wasn't.
    `~/.local/bin/pr-notifier antigravity status` prints a JSON array (`[]` before any
    launch). A notifier from before #392 prints its usage and exits 2, and the spawner's
    launch check then refuses to launch.
-2. Keep the launchd job running. A foreign child's waits and the wakes held for it are
-   delivered only by `check`, so a child that parks on a wait while the job is down is
-   never woken. `pr-notifier wait` refuses to register when no check has run for five
-   minutes, and the child then waits in its own turn.
-3. **Put `agy` on the job's `PATH`.** A turn that `check` starts (a wait's outcome, a wake
-   held while the child was busy) runs `agy` by name under the job's `PATH`, which is
-   `wake_path` (the *Checklist*'s step 1 sets it). Install `agy` and sign it in as bot first, then
+2. Keep the launchd job running. A foreign child's waits are delivered only by `check`, so a
+   child that parks on a wait while the job is down is never woken. `pr-notifier wait`
+   refuses to register when no check has run for five minutes, and the child then waits in
+   its own turn. (A wake that arrives while the child's turn runs is held, and the runner
+   delivers it as the next turn when this one ends, through its turn-end wake of the
+   spawner. It goes to `check` only when the launch recorded no spawner, or when that
+   delivery fails and is retried.)
+3. **Put `agy` on the job's `PATH`.** A turn that `check` starts (a wait's outcome, a held
+   wake it retries or that has no spawner to carry it) runs `agy` by name under the job's
+   `PATH`, which is `wake_path` (the *Checklist*'s step 1 sets it). Install `agy` and sign it in as bot first, then
    check that `jq -r .wake_path ~/.local/state/pr-notifier/config.json` lists `agy`'s
    directory (`/opt/homebrew/bin` for Homebrew's cask), and if it doesn't, run `pni` again
    as *After changing bot's shell `PATH`* says. Otherwise such a turn can't start, and the
@@ -330,9 +333,10 @@ says what was tested and what wasn't.
    they are installed.
 6. **Again after every ticket-workflow update on `main`:** the install is a copy, not a
    link. Run `agy plugin uninstall ticket-workflow`, then step 5. Each turn the runner
-   compares the installed copy with the current one: `pr-notifier antigravity status
-   <handle>` shows `plugin.state`, `match`, `mismatch` (a stale install, running old skill
-   text), `not-installed` or `unknown`.
+   compares the installed copy's version with the current one's: `pr-notifier antigravity
+   status <handle>` shows `plugin.state`, `match`, `mismatch` (a stale install, running
+   old skill text), `not-installed` or `unknown`. It compares versions only, so an install
+   from a branch whose plugin changed without a version bump still reads `match`.
 7. **The alternative, which #397's run used:** a copy of `plugins/ticket-workflow/` in the
    launch directory's `.agents/plugins/ticket-workflow/`. `agy` loads a workspace's plugins
    (skills and hooks) with no install, and `agy plugin list` there still says `No plugins
