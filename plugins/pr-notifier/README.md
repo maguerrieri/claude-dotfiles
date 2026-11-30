@@ -325,8 +325,8 @@ First match wins:
 - A queued count can be left over too. Claude Code 2.1.332 leaves `inFlight.queued` at 1
   once a session has taken a background task's completion notification while idle: its
   transcript shows the notification enqueued and dequeued, and the turn ran, but the
-  count never drops, through later turns as well (reproduced on throwaway sessions,
-  #429). Until #429 any queued count held the session as busy, with no bound but the
+  count stays: in #429's repro on a throwaway session, through its next turn too, and it
+  cleared only after the one after that. Until #429 any queued count held the session as busy, with no bound but the
   hold bound's report, so every wake to it waited (two hours in #397's second live run).
   A real queued input starts a turn at once (the dequeue came 10 ms after the enqueue),
   which sets the `tempo` `active` and writes the job state. So a queued count with
@@ -334,7 +334,9 @@ First match wins:
   whose job state has been quiet for `working_grace`, has nothing waiting behind it, and
   it is settled as the stale state above is. A relay is all that acts on that, and it
   stops nothing. The fallback still never stops a session with a queued count, so an
-  input really waiting in a queue is never lost to a stop.
+  input really waiting in a queue is never lost to a stop. The cost: with relays off,
+  or once they have given up, such a session's wakes wait until its count clears (a
+  later turn can clear it) or it stops, and the hold bound reports the wait.
 - **Attached viewers.** The fallback's stop disconnects anyone attached, and attachment
   isn't visible outside Claude Code's daemon. The policy is the idle grace: a live
   session is stopped only after ten minutes without activity, betting that someone
@@ -376,8 +378,10 @@ First match wins:
   line and one stderr line from `check`, and stays held; `status` marks it `STALE`.
   The bound reports a hold; it doesn't end one. #429's two-hour hold logged its `stale`
   line at 30 minutes and then only its `hold` line every five minutes, and nothing
-  else read the log or `status` in the meantime. Its `hold` line now names what the job
-  state read, so a hold like it shows its cause in the log.
+  else read the log or `status` in the meantime. The `hold` line of an idle row reading
+  `working` now names the `in-flight` and `tempo` its job state read, so a hold like it
+  shows its cause in the log. A row that reads `busy` or `waiting` isn't read further,
+  and its line still names only its status and state.
 - Held events wait in `state.json` until a wake lands, apart from the timeline cursor,
   so a held event never depends on the feed showing its PR again.
 - After a wake that carried a `merged` or `closed` event, that PR's subscription for

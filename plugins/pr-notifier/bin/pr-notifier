@@ -1421,7 +1421,8 @@ settled_state() { # settled_state <status> <state> <in flight> <updatedAt epoch>
 	# Claude Code 2.1.332 leaves inFlight.queued at 1 once a session has taken
 	# a background task's completion notification while idle: its transcript
 	# shows the notification enqueued and dequeued, and the turn ran, but the
-	# count never drops. A real queued input starts a turn at once (that
+	# count stays, through the session's next turn too (it cleared after the
+	# one after that). A real queued input starts a turn at once (that
 	# dequeue came 10 ms after its enqueue), which sets the tempo active and
 	# writes the job state, so a count that has sat with the tempo idle and no
 	# write for working_grace has nothing waiting behind it. Only a relay acts
@@ -2168,10 +2169,11 @@ deliver_claude() { # deliver_claude <session id>: the spike's state table, first
 	if [ "$status:$st" = idle:working ] && [[ $id =~ ^[0-9a-f]{8}$ ]]; then
 		read -r inflight updated tempo <<<"$(job_state "$cfg" "$id")"
 		st=$(settled_state "$status" "$st" "$inflight" "$updated" "$tempo")
-		# Logged once a hold, not every check it stays so.
-		if [ "$st" = stale ] && jq -e --arg s "$sid" '.pending[$s].stale_logged != true' "$work_state" >/dev/null; then
+		# Logged once a hold, not every check it stays so, and again if what
+		# was in flight changes (a left-over queued count, #429, after none).
+		if [ "$st" = stale ] && jq -e --arg s "$sid" --arg f "$inflight" '.pending[$s].stale_logged != $f' "$work_state" >/dev/null; then
 			log "stale-state session=$(short "$sid") status=idle state=working in-flight=$inflight tempo=idle quiet=$((now - updated))s"
-			edit "$work_state" --arg s "$sid" '.pending[$s].stale_logged = true'
+			edit "$work_state" --arg s "$sid" --arg f "$inflight" '.pending[$s].stale_logged = $f'
 		fi
 	fi
 	case $status:$st in
