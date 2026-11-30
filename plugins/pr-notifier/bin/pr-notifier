@@ -87,7 +87,7 @@ setting() { # setting <key> <default>: config.json's value, else the default
 	printf '%s' "${v:-$2}"
 }
 
-number_setting() { # number_setting <key> <default>: a whole number of seconds
+number_setting() { # number_setting <key> <default>: a whole decimal number (seconds for a timer, characters for a text limit)
 	local v
 	v=$(setting "$1" "$2")
 	case $v in '' | *[!0-9]*) v=$2 ;; esac

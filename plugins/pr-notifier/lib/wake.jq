@@ -82,8 +82,20 @@ def capped($cap):
 # or slash precedes, and a letter follows) becomes U+2215, so a
 # quote in a resume prompt, which is the session's own user turn, never
 # carries a command name, whatever markdown or punctuation surrounds it
-# (**/finish-ticket**). A path keeps its inner slashes, and a URL its own.
-def defang: gsub("(?<![A-Za-z0-9/])/(?=[A-Za-z])"; "\u2215");
+# (**/finish-ticket**). A path keeps its inner slashes, and a URL its own;
+# a path's first slash is changed when it starts a word (/usr/bin, ./x, ~/x),
+# since keeping it after "." would keep the one in "Done./finish-ticket".
+#
+# Every at sign becomes U+FF20. Claude Code attaches the file an "@<path>"
+# names to the prompt that mentions it, with no tool call, both for a
+# "--bg --resume" prompt and for the relay's headless one (tested on
+# 2.1.332: at the start of a line or after whitespace, for a relative, an
+# absolute, a "~/" and a quoted path). So a quote that named a file would
+# put its contents, a secret's included, in the woken session's context.
+# The fullwidth form attaches nothing. The template's own tokens need no
+# such care: a path's "@" follows "=" or "/", never whitespace, and
+# "path=@<path>" attached nothing in the same test.
+def defang: gsub("(?<![A-Za-z0-9/])/(?=[A-Za-z])"; "\u2215") | gsub("@"; "\uff20");
 
 # One rendered unit: a line of the template, and the details' text, if any,
 # to quote under it at the given indent. An owner's item whose text the

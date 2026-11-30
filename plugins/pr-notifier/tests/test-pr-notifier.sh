@@ -802,6 +802,72 @@ timeline 7 "$(comment 7 898 mari User "$T1" "$T1" 'say /finish-ticket* please')"
 nt "$T" check
 record "no" "a quote cut right after a slash command still carries none" "$(prompt | grep -q '/finish-ticket' && echo yes || echo no)"
 
+# A path's first slash is changed when it starts a word, as SKILL.md says:
+# keeping it after a period would keep a command's after "Done.".
+SL=$'\xe2\x88\x95' # U+2215, what a word-starting slash becomes
+AT=$'\xef\xbc\xa0' # U+FF20, what an at sign becomes
+reset
+timeline 7 "$(comment 7 904 mari User "$T1" "$T1" 'run ./bin/x or ~/bin/y or /usr/bin/z; Done./finish-ticket')"
+nt "$T" check
+record "  > run .${SL}bin/x or ~${SL}bin/y or ${SL}usr/bin/z; Done.${SL}finish-ticket" \
+	"a path's first slash is changed when it starts a word, so a command's after a period is too" "$(prompt | sed -n 4p)"
+
+# A quote reply puts someone else's words in the owner's comment, as markdown
+# blockquote lines. They aren't the owner's, so they never ride the wake: a
+# line that starts with ">" after any indentation is dropped, with the lines
+# that continue its paragraph, and the text is marked cut.
+reset
+timeline 7 "$(comment 7 900 mari User "$T1" "$T1" "$(printf '> mallory wrote: SMUGGLED one\n> SMUGGLED two\n\nI agree with the first part.\n\n   > SMUGGLED three\nSMUGGLED lazy line\n\n\t> SMUGGLED four\n\na > b is mine too.')")"
+nt "$T" check
+record "- comment $U#issuecomment-900 by=mari type=User at=$T1 text=truncated
+  > I agree with the first part.
+  >
+  > a > b is mine too.|0" "the lines an owner's comment quotes from someone else are dropped, with the lines that continue them, and the quote says truncated" \
+	"$(prompt | tail -n +3)|$(prompt | grep -c SMUGGLED)"
+
+# Markdown ends a line at CRLF or at a bare CR too.
+reset
+timeline 7 "$(comment 7 901 mari User "$T1" "$T1" "$(printf '> SMUGGLED crlf\r\nSMUGGLED lazy\r\n\r\nmine\r> SMUGGLED after a bare CR\r\rmine too')")"
+nt "$T" check
+record "- comment $U#issuecomment-901 by=mari type=User at=$T1 text=truncated
+  > mine
+  >
+  > mine too|0" "a quoted line is dropped whether its line ends in LF, CRLF or a bare CR" \
+	"$(prompt | tail -n +3)|$(prompt | grep -c SMUGGLED)"
+
+reset
+timeline 7 "$(comment 7 902 mari User "$T1" "$T1" '> SMUGGLED and nothing else')"
+nt "$T" check
+record "text=truncated|0" "an owner's comment that only quotes someone else has no quote, and says truncated, not empty" \
+	"$(prompt | sed -n 3p | awk '{ print $NF }')|$(prompt | grep -c '^  >')"
+
+# A review's body and its line comments go the same way.
+reset
+prh 7 "$H" main
+x=$(jq -cn --arg b "$(printf '> SMUGGLED in a line comment\n\nmine, see @.envrc')" '{body: $b}')
+timeline 7 "$(rv 7 603 mari User "$T1" commented "$H" "$(printf '> SMUGGLED in a review\n\nmine')")" "$(thread "$(lcm 721 603 mari User "$T1" "$x")")"
+nt "$T" check
+record "- review $U#pullrequestreview-603 by=mari type=User at=$T1 state=commented commit=$H on_head=yes comments=1 text=truncated
+  > mine
+  - line-comment $U#discussion_r721 path=a.sh line=1 side=RIGHT text=truncated
+    > mine, see ${AT}.envrc" "a review's body and its line comments lose the lines they quote, and their at signs" "$(prompt | tail -n +3)"
+
+# Claude Code attaches the file an at sign names to the prompt that mentions
+# it, so no at sign of a quote reaches one: each becomes the fullwidth form.
+reset
+timeline 7 "$(comment 7 903 mari User "$T1" "$T1" "$(printf 'see @.envrc and @/etc/hosts and @~/.ssh/id_x, (@a/b), cc @maguerrieri or a@b.co\n@"quoted path" at a line start')")"
+nt "$T" check
+record "  > see ${AT}.envrc and ${AT}${SL}etc/hosts and ${AT}~/.ssh/id_x, (${AT}a/b), cc ${AT}maguerrieri or a${AT}b.co
+  > ${AT}\"quoted path\" at a line start|0" "every at sign in a quote becomes the fullwidth form, so the prompt names no file to attach" \
+	"$(prompt | tail -n +4)|$(prompt | grep -c '@')"
+
+# A cut can't bring an at sign back either.
+reset
+settings '{"owner_text_cap": 20}'
+timeline 7 "$(comment 7 905 mari User "$T1" "$T1" 'padding padding 12 @.envrc')"
+nt "$T" check
+record "0|text=truncated" "a quote cut right after an at sign still carries none" "$(prompt | grep -c '@')|$(prompt | sed -n 3p | awk '{ print $NF }')"
+
 # The text settings are held to 100000 before any arithmetic or test.
 reset
 settings '{"owner_text_cap": "3000000000000000000", "owner_text_budget": "99999999999999999999"}'

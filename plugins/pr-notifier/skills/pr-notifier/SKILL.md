@@ -131,20 +131,32 @@ PR https://github.com/<owner>/<repo>/pull/<n> <open|merged|closed>[ head=<sha>][
   body GraphQL returned in the same read as the item's last edit and editor, never REST's,
   so the quote and the editor it was checked against can't come from different moments.
   `text=full` says the quote is the whole text, `truncated` that it was cut (at
-  `owner_text_cap` characters, 500 by default, or 30 lines), `omitted` that the wake had
+  `owner_text_cap` characters, 500 by default, or 30 lines) or that lines the owner
+  quoted from someone else were left out (below), `omitted` that the wake had
   already quoted `owner_text_budget` characters (4,000), and `empty` that there is no
   text. `text=unverified`, with no quote, marks an owner's item whose text the notifier
   couldn't vouch for: GraphQL didn't return it, or someone else, or an editor GraphQL
   can't name, last edited it. Nothing else is ever quoted: not a bot's text, not a
   stranger's, not the sessions' own login's (owner-check exit 3), and no token marks
-  them. The text is cleaned first: line breaks made plain, tabs made
+  them. Nor is what the owner quotes from someone else: the check vouches for a
+  comment's author, not for whom it quotes, so a markdown blockquote line in the owner's
+  text (its first character after any indentation is `>`, as GitHub's quote reply
+  writes one) is left out, with every line after it up to the next blank one, which
+  markdown reads as the same quoted paragraph, and the quote is marked `truncated`. The
+  text is cleaned first: line breaks made plain, tabs made
   spaces, control characters and invisible ones (format characters, which include the
   bidirectional overrides and tag characters, fillers, and variation selectors) dropped,
   runs of blank lines made one, and every slash that starts a word (no letter, digit or
   slash before it, a letter after it) rendered as `∕` (U+2215), whatever markdown or
   punctuation surrounds it (`**/finish-ticket**`), so a quote in a resume prompt, which
   is the session's own user turn, carries no command name. A path keeps its inner
-  slashes and a URL its own. `owner_text: false` in `config.json` turns it off.
+  slashes and a URL its own; a path's first slash is changed when it starts a word
+  (`/usr/bin`, `./x`, `~/x`), since one kept after a period would keep a command's too.
+  Every at sign is rendered as `＠` (U+FF20): Claude Code attaches the file that an at
+  sign followed by a path names to the prompt that mentions it, with no tool call, in a
+  resume prompt and in the relay's alike (checked on 2.1.332), so a quote that named a
+  file would put its contents, a secret's included, in your context. The fullwidth form
+  attaches nothing. `owner_text: false` in `config.json` turns it off.
 - **Every value is checked** where it enters the prompt. A detail is a word from a closed
   set, a number, a 40-character sha, a UTC timestamp, or a login, path or branch that
   matches a strict pattern (a path's segments plain, none `.`, `..` or starting with
