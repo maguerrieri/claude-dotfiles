@@ -69,7 +69,7 @@ same way before comparing, or a path through a symlink matches nothing:
 
 ```bash
 records=$(mktemp)
-if ! dir=$(cd -P "$launch_dir" && pwd -P); then echo "lookup failed: the launch dir doesn't resolve"
+if ! dir=$(cd -P -- "$launch_dir" >/dev/null && pwd -P); then echo "lookup failed: the launch dir doesn't resolve"
 elif ! "$HOME/.local/bin/pr-notifier" antigravity status > "$records"; then
   echo "lookup failed: the listing failed$(jq -r '[.[]? | select(.unreadable == true) | .handle | strings]
     | select(length > 0) | ", with unreadable launch records: " + join(" ")' "$records" 2>/dev/null)"
@@ -81,6 +81,8 @@ else
           | select((.name // "") as $n | any($ps[]; . as $p | $n | startswith($p)))
           | .class = (if .running == true then "running"
                       elif (.conversation_id | type) == "string" then "resumable"
+                      elif (.turns // 0) == 0
+                           and now - (.launched_at | fromdateiso8601? // 0) < 120 then "starting"
                       else "unstarted" end)]
      | sort_by(.launched_at)' "$records"
 fi
@@ -89,8 +91,13 @@ rm -f "$records"
 
 `running`: a runner holds the conversation's lock, so a turn is under way.
 `resumable`: no turn running, and the conversation exists (its first turn
-showed its id). `unstarted`: no turn running and no conversation id, so its
-first turn ended before `agy` showed one, and there is nothing to resume. End a
+showed its id). `starting`: a launch under way, its record written and its
+first turn not yet begun, in the moment before the runner takes the
+conversation's lock; it counts as `running` below. `unstarted`: no turn
+running and no conversation id, so its first turn ended before `agy` showed
+one (or never began, over two minutes after its launch, which waits one
+minute for it), and there is nothing to resume. The `cd` prints nothing even
+where a `chpwd` hook or `CDPATH` would, so `dir` holds the path alone. End a
 prefix at a delimiter, as on the local backend. A `lookup failed:` line in
 place of the array means **you don't know**, never "no match": report it and
 launch nothing, as the local backend does for a listing that fails, since a
@@ -99,9 +106,11 @@ runner's own listing fails (exit 1) when any launch record can't be read, and
 the line names each such record: it may be the unit's own session, so it stops
 the whole run, and the owner looks at that record.
 
-- **A `running` match**: the unit is live. Launch nothing, wake nothing and
-  adopt nothing, since the session its turn's end wakes may still be following
-  it; report it.
+- **A `running` or `starting` match**: the unit is live. Launch nothing and
+  wake nothing, but adopt it (the resume's first line, below), so the running
+  turn's end wakes this session, the one now asking for the unit: its old
+  spawner may be the session this request replaces (a restart, a fresh
+  coordinator). Report it.
 - **A `resumable` match**: resume it (below), the newest when there are
   several, and name the others in the report.
 - **Only `unstarted` matches**: launch fresh, and name their handles in the
@@ -139,7 +148,9 @@ nothing. The exception is `failed: dropped (<why>)`: the runner answered the
 delivery with exit 69, which means nothing can wake that session again (its
 launch directory is gone, its launch record is gone, or its first turn ended
 without showing a conversation id), so the notifier dropped it with its
-subscriptions, waits and held wakes, and nothing retries. For the unit, that
+subscriptions, waits and held wakes, and nothing retries. A launch record
+removed before the wake reads it ends the wake sooner, as `failed: '<handle>'
+isn't a antigravity session handle`, which means the same. For the unit, that
 session is over: launch fresh and say why in the report, as the local backend
 does for a session whose launch directory is gone.
 
@@ -168,6 +179,9 @@ PROMPT
 A prompt line that is exactly `PROMPT` would end the heredoc early, so for such
 a prompt use another delimiter, the same word in both places. Under zsh, don't
 also pipe into the command: a pipe and a heredoc on one command both feed stdin.
+The name goes in double quotes, so write it with no `$`, backtick, `"` or `\`,
+dropping any from a `<desc>` taken from an issue title, since the shell would
+expand them.
 
 - **What the runner does.** It issues the session's handle, `agy-` and 8 hex
   digits, before the first turn (`agy` shows its conversation id only once a
@@ -235,8 +249,9 @@ inst=$(sed -n 's/^installation_uuid:[[:space:]]*"\([^"]*\)".*/\1/p' "$st" 2>/dev
   grep -E '^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$')
 serve=
 for pid in $(pgrep -u "$(id -u)" -f 'remote-control serve$' 2>/dev/null); do
-  for port in $(lsof -a -p "$pid" -iTCP -sTCP:LISTEN -nP -Fn 2>/dev/null | sed -n 's/^n.*:\([0-9][0-9]*\)$/\1/p'); do
-    [ "$(curl -fsS --max-time 2 "http://127.0.0.1:$port/healthz" 2>/dev/null | jq -r '.status' 2>/dev/null)" = ok ] && serve=1
+  for addr in $(lsof -a -p "$pid" -iTCP -sTCP:LISTEN -nP -Fn 2>/dev/null |
+      sed -n -e 's/^n\*:\([0-9][0-9]*\)$/127.0.0.1:\1/p' -e 's/^n\(127\.0\.0\.1:[0-9][0-9]*\)$/\1/p' -e 's/^n\(\[::1\]:[0-9][0-9]*\)$/\1/p'); do
+    [ "$(curl -fsS --max-time 2 "http://$addr/healthz" 2>/dev/null | jq -r '.status' 2>/dev/null)" = ok ] && serve=1
   done
 done
 host=$( { scutil --get ComputerName || hostname -s; } 2>/dev/null | head -n 1 | LC_ALL=C tr -d '\000-\037\177|`')
@@ -244,9 +259,11 @@ for h in <handle> <handle>; do
   if ! rec=$("$HOME/.local/bin/pr-notifier" antigravity status "$h" 2>/dev/null); then
     printf '%s\t?\n' "$h"; continue
   fi
-  conv=$(printf '%s' "$rec" |
-    jq -r '.conversation_id | strings | select(test("\\A[A-Za-z0-9][A-Za-z0-9-]{0,63}\\z"))' 2>/dev/null)
-  if [ -n "$conv" ] && [ -n "$inst" ] && [ -n "$serve" ]; then
+  conv=$(printf '%s' "$rec" | jq -r '.conversation_id | if . == null then ""
+    elif type == "string" and test("\\A[A-Za-z0-9][A-Za-z0-9-]{0,63}\\z") then . else "?" end' 2>/dev/null)
+  if [ "$conv" = "?" ]; then
+    printf '%s\t?\n' "$h"
+  elif [ -n "$conv" ] && [ -n "$inst" ] && [ -n "$serve" ]; then
     printf '%s\tlink\thttps://antigravity.google.com/r/%s-v2?p=c%%2F%s%%3Fproject%%3Ddefault-cli-project\n' "$h" "$inst" "$conv"
   elif [ -n "$conv" ]; then
     printf '%s\tlocal\t%s\t%s\n' "$h" "${host:-this machine}" "$conv"
@@ -259,10 +276,14 @@ done
 Each line is a handle and one of four forms. `link` and its URL. `local`, the
 machine's name and the conversation id, when the serve isn't running or the
 instance can't be read. `-` when the record shows no conversation yet. `?` when
-the runner has no record for the handle (a mistyped one, say) or can't read the
-one it has, which the report says rather than show the unit as starting. Every
-value in a link is checked against its shape first, so a value of any other
-shape leaves the `local` form, never a guessed link. Like a Claude session's
+the runner has no record for the handle (a mistyped one, say), can't read the
+one it has, or holds a conversation id of the wrong shape: a record for the
+owner to look at, which the report says rather than show the unit as starting.
+Every value in a link is checked against its shape first, so an instance of any
+other shape leaves the `local` form, and a conversation id the `?`, never a
+guessed link. The serve's port is probed at the loopback address `lsof`
+reports, `127.0.0.1` or `[::1]` (a port on every address, at `127.0.0.1`).
+Like a Claude session's
 link, these are the owner's own: in this report and pings, never in a PR, an
 issue, a comment or a `COORD` marker.
 
@@ -292,7 +313,7 @@ form *Where the owner can look* found:
 | Session | Scope |
 |---|---|
 | [`misc check the docs`](https://antigravity.google.com/r/…) | <one-line summary> (Antigravity, `agy-1a2b3c4d`) |
-| `misc check the docs` on <machine>: `agy --conversation <conversation id>` | <one-line summary> (Antigravity, `agy-1a2b3c4d`) |
+| `misc check the docs` on `<machine>`: `agy --conversation <conversation id>` | <one-line summary> (Antigravity, `agy-1a2b3c4d`) |
 | `misc check the docs` | <one-line summary> (Antigravity, `agy-1a2b3c4d`; no conversation id yet) |
 
 Scope names the harness and the handle, marks a resumed unit *resumed* (and

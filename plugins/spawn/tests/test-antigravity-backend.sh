@@ -105,7 +105,7 @@ cat "$STUB_DIR/lsof.$pid"'
 # curl: http://127.0.0.1:<port>/healthz from $STUB_DIR/healthz.<port>; a file
 # reading 400 is an HTTP error (curl -f exits 22), no file a refused connection.
 stub curl 'for a in "$@"; do url=$a; done
-port=$(printf "%s" "$url" | sed -n "s#^http://127\.0\.0\.1:\([0-9]*\)/healthz\$#\1#p")
+port=$(printf "%s" "$url" | sed -nE "s#^http://(127\.0\.0\.1|\[::1\]):([0-9]+)/healthz\$#\2#p")
 [ -n "$port" ] && [ -f "$STUB_DIR/healthz.$port" ] || exit 7
 [ "$(cat "$STUB_DIR/healthz.$port")" != 400 ] || exit 22
 cat "$STUB_DIR/healthz.$port"'
@@ -175,6 +175,14 @@ rec agy-00000003 "toolbox #26: fix it" "$launch_phys" - 2026-11-30T09:00:00Z
 rec agy-00000004 "toolbox #263: other" "$launch_phys" conv-0004 2026-11-30T09:30:00Z
 rec agy-00000005 "toolbox #26: fix it" "$tmp/elsewhere" conv-0005 2026-11-30T09:40:00Z
 rec agy-00000006 - "$launch_phys" conv-0006 2026-11-30T09:50:00Z
+no_turn() { # no_turn <handle>: a record whose first turn never began
+	jq '.turns = 0 | .last = null' "$agy_home/$1/record.json" >"$agy_home/$1/record.json.new" &&
+		mv "$agy_home/$1/record.json.new" "$agy_home/$1/record.json"
+}
+rec agy-00000007 "toolbox #26: fix it" "$launch_phys" - "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+no_turn agy-00000007
+rec agy-00000008 "toolbox #26: fix it" "$launch_phys" - 2026-11-30T08:30:00Z
+no_turn agy-00000008
 # A live runner holds agy-00000001's lock: the runner checks the pid is alive
 # and its command line names agy-runner.
 bash -c 'sleep 120; :' agy-runner-test 2>/dev/null &
@@ -190,14 +198,21 @@ printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp/empty"
 printf '#!/usr/bin/env bash\necho "{}"\n' >"$tmp/object"
 printf '#!/usr/bin/env bash\nexit 1\n' >"$tmp/fails-silently"
 chmod +x "$tmp/not-json" "$tmp/empty" "$tmp/object" "$tmp/fails-silently"
-expected='[{"handle":"agy-00000003","class":"unstarted"},{"handle":"agy-00000001","class":"running"},{"handle":"agy-00000002","class":"resumable"}]'
+expected='[{"handle":"agy-00000008","class":"unstarted"},{"handle":"agy-00000003","class":"unstarted"},{"handle":"agy-00000001","class":"running"},{"handle":"agy-00000002","class":"resumable"},{"handle":"agy-00000007","class":"starting"}]'
 real_cli
 for sh in $shells; do
 	for d in "$tmp/launch/real" "$tmp/launch/link"; do
 		got=$(in_env "$sh" "launch_dir='$d'
 $lookup" | jq -c '[.[] | {handle, class}]')
-		record "$expected" "$sh: lookup from $(basename "$d"): running, resumable and unstarted, oldest first" "$got"
+		record "$expected" "$sh: lookup from $(basename "$d"): running, resumable, starting and unstarted, oldest first" "$got"
 	done
+	# A cd that prints (CDPATH, and under zsh a chpwd hook) leaves dir the path alone.
+	hook=
+	[ "$sh" != zsh ] || hook='chpwd() { echo noise; }'
+	got=$(CDPATH="$tmp/launch" in_env "$sh" "$hook
+launch_dir=real
+$lookup" | jq -c '[.[] | {handle, class}]')
+	record "$expected" "$sh: lookup through CDPATH$([ -z "$hook" ] || echo ' and a chpwd hook'): the same matches" "$got"
 	got=$(in_env "$sh" "launch_dir='$tmp/elsewhere-not-there'
 $lookup" 2>/dev/null)
 	record "lookup failed: the launch dir doesn't resolve" "$sh: lookup: a launch dir that doesn't resolve is a failure, not no match" "$got"
@@ -312,7 +327,7 @@ serve_up() { # the serve, as this user, with one port that errors and one that a
 }
 reset_stubs() { rm -f "$STUB_DIR"/procs "$STUB_DIR"/lsof.* "$STUB_DIR"/healthz.* "$STUB_DIR"/computername "$STUB_DIR"/hostname; }
 link="https://antigravity.google.com/r/$uuid-v2?p=c%2F$conv%3Fproject%3Ddefault-cli-project"
-rest=$(printf 'agy-00000012\t-\nagy-00000013\t-\nagy-00000014\t?\nagy-00000015\t?')
+rest=$(printf 'agy-00000012\t-\nagy-00000013\t?\nagy-00000014\t?\nagy-00000015\t?')
 with_link=$(printf 'agy-00000011\tlink\t%s\n%s' "$link" "$rest")
 local_form() { printf 'agy-00000011\tlocal\t%s\t%s\n%s' "$1" "$conv" "$rest"; }
 real_cli
@@ -321,7 +336,17 @@ for sh in $shells; do
 	serve_up
 	state_file "$uuid"
 	echo "Studio" >"$STUB_DIR/computername"
-	record "$with_link" "$sh: serve up, instance read: a link, and a dash for no or a bad conversation id" "$(in_env "$sh" "$where")"
+	record "$with_link" "$sh: serve up, instance read: a link, a dash for no conversation id and ? for a bad one" "$(in_env "$sh" "$where")"
+
+	# The serve's port at the address lsof reports: IPv6 loopback, or every address.
+	printf 'n[::1]:5004\n' >"$STUB_DIR/lsof.4242"
+	echo '{"status":"ok"}' >"$STUB_DIR/healthz.5004"
+	record "$with_link" "$sh: a serve listening on [::1] is found" "$(in_env "$sh" "$where")"
+	printf 'n*:5004\n' >"$STUB_DIR/lsof.4242"
+	record "$with_link" "$sh: a serve listening on every address is probed at 127.0.0.1" "$(in_env "$sh" "$where")"
+	printf 'n192.0.2.7:5004\n' >"$STUB_DIR/lsof.4242"
+	record "$(local_form Studio)" "$sh: a port on another address isn't probed" "$(in_env "$sh" "$where")"
+	serve_up
 
 	echo 400 >"$STUB_DIR/healthz.5002"
 	record "$(local_form Studio)" "$sh: serve process whose ports don't answer ok: the local form" "$(in_env "$sh" "$where")"
