@@ -1291,6 +1291,11 @@ deliver_case working $((T - 3600)) '' held
 nt $((T + 60)) check
 record '1|1|0' 'a stale state is logged once a hold: its relay held, the next check stops and resumes it' \
 	"$(grep -c 'stale-state session=aaaaaaaa' "$PR_NOTIFIER_HOME/notifier.log")|$(wakes)|$(held)"
+deliver_case working $((T - 3600)) '' held
+job "$SID" $((T - 3600)) '{"tasks":0,"queued":1,"kinds":[]}'
+nt $((T + 30)) check
+record '2|yes|1' 'and again when what was in flight changes, here to a queued count, while it stays held' \
+	"$(grep -c 'stale-state session=aaaaaaaa' "$PR_NOTIFIER_HOME/notifier.log")|$(logged 'stale-state session=aaaaaaaa status=idle state=working in-flight=queued tempo=idle quiet=3630s')|$(held)"
 deliver_case working $((T - 60))
 record '0|0|1' 'its job state written a minute ago: held, as busy' "$(relays)|$(wakes)|$(held)"
 record yes 'logged' "$(logged 'hold session=aaaaaaaa reason=busy status=idle state=working')"
@@ -1302,7 +1307,7 @@ record '0|1' 'no job state to read: held' "$(relays)|$(held)"
 # A queued count left over (#429). Claude Code 2.1.332 leaves inFlight.queued
 # at 1 once a session has taken a background task's completion notification
 # while idle: its transcript shows the notification enqueued and dequeued, and
-# the turn ran, but the count never drops. Nothing waits in its queue, so it is
+# the turn ran, but the count stays, for a turn or more. Nothing waits in its queue, so it is
 # settled as the stale state above is, and relayed to.
 deliver_case working $((T - 3600)) '{"tasks":0,"queued":1,"kinds":[]}'
 record '1|0|0' 'idle, state working, tempo idle, quiet an hour, nothing in flight but a queued count: relayed' \
