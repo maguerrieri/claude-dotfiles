@@ -133,7 +133,7 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
   review it already retried). **5**, last line `idle`: the bot neither requested nor
   running for five minutes (`--idle`), so no review is coming without a request (the stale-review
   rule below, or, after a recorded retry, the fallback). **3**: the head moved; wait on the new
-  one. **4**: a timeout after 30 minutes, the last state named. **6**: the PR merged or closed
+  one, unless it never showed yours (`not this one`): check your push landed first. **4**: a timeout after 30 minutes, the last state named. **6**: the PR merged or closed
   meanwhile. **2**: an error to fix, gh's message on stderr. **7**: GitHub looks unavailable,
   so wait it out from a wake, as START Step 8 says. Copilot is the default `--bot` and the only one it has a check for so far;
   another bot is one function in the script (Codex's is #260). Until a bot has one, wait on CI

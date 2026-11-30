@@ -24,6 +24,7 @@ trap 'rm -rf "$tmp"' EXIT
 cat >"$tmp/gh" <<'STUB_EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$STUB_DIR/calls"
+[ -z "${STUB_WARN:-}" ] || echo "$STUB_WARN" >&2 # gh warning before the read
 # A read that stalls: every call, or from call STUB_SLEEP_FROM on.
 if [ -n "${STUB_SLEEP:-}" ] && [ "$(wc -l <"$STUB_DIR/calls")" -ge "${STUB_SLEEP_FROM:-0}" ]; then sleep "$STUB_SLEEP"; fi
 if [ -n "${STUB_FAIL:-}" ]; then
@@ -97,11 +98,12 @@ runs() { # runs <name:status:conclusion[:suite]>...: a check-runs reply (suite 1
 	done
 	printf '{"total_count":%s,"check_runs":[%s]}' "$#" "$out"
 }
-suites() { # suites <app:id:status>...: a check-suites reply
-	local out= s app id status
+suites() { # suites <app:id:status[:conclusion]>...: a check-suites reply
+	local out= s app id status conclusion
 	for s in "$@"; do
-		IFS=: read -r app id status <<<"$s"
-		out="$out${out:+,}{\"id\":$id,\"app\":{\"slug\":\"$app\"},\"status\":\"$status\",\"latest_check_runs_count\":0}"
+		IFS=: read -r app id status conclusion <<<"$s"
+		[ -n "$conclusion" ] && conclusion="\"$conclusion\"" || conclusion=null
+		out="$out${out:+,}{\"id\":$id,\"app\":{\"slug\":\"$app\"},\"status\":\"$status\",\"conclusion\":$conclusion,\"latest_check_runs_count\":0}"
 	done
 	printf '{"total_count":%s,"check_suites":[%s]}' "$#" "$out"
 }
@@ -218,6 +220,20 @@ fx actions_runs.s1 '{"total_count":1,"workflow_runs":[{"event":"pull_request","p
 record "ci #7 aaaaaaaaaaaa: green 1 passed|exit 0" "ci: leaves out Copilot's run and its suite" "$(run ci 7 --head "$A" --interval 0)"
 fx "commits_${A}_check-runs" "$(runs hooks:completed:success:1 copilot-pull-request-reviewer:completed:failure:9)"
 record "ci #7 aaaaaaaaaaaa: green 1 passed|exit 0" "ci: and Copilot's run failing isn't a CI failure" "$(run ci 7 --head "$A" --interval 0)"
+fx "commits_${A}_check-suites" "$(suites github-actions:1:completed:success github-actions:9:completed:failure)"
+record "ci #7 aaaaaaaaaaaa: green 1 passed|exit 0" "ci: nor is its suite's failure" "$(run ci 7 --head "$A" --interval 0)"
+fx "commits_${A}_check-suites" "$(suites github-actions:1:completed:success github-actions:9:completed:failure github-actions:5:completed:startup_failure)"
+record "ci #7 aaaaaaaaaaaa: failed a GitHub Actions run with no jobs (check suite 5: startup_failure)|exit 1" \
+	"ci: an Actions suite that failed with no jobs (a broken workflow file) is a failure" "$(run ci 7 --head "$A" --interval 0)"
+fx "commits_${A}_check-runs" "$(runs)"
+fx "commits_${A}_check-suites" "$(suites github-actions:5:completed:action_required)"
+record "ci #7 aaaaaaaaaaaa: failed a GitHub Actions run with no jobs (check suite 5: action_required)|exit 1" \
+	"ci: even with no other check, never 'none'" "$(run ci 7 --head "$A" --interval 0)"
+fx "commits_${A}_check-suites" "$(suites github-actions:5:completed:skipped)"
+record "ci #7 aaaaaaaaaaaa: none no check registered within 0s of the push|exit 5" \
+	"ci: a skipped one is no check" "$(run ci 7 --head "$A" --interval 0 --settle 0)"
+fx "commits_${A}_check-runs" "$(runs hooks:completed:success:1 copilot-pull-request-reviewer:completed:failure:9)"
+fx "commits_${A}_check-suites" "$(suites github-actions:1:completed github-actions:9:in_progress)"
 fx "commits_${A}_check-runs.1" "$(runs hooks:in_progress::1 copilot-pull-request-reviewer:completed:failure:9)"
 record "2 polls, 1 suite read" 'ci: each suite is checked once, not on every poll' \
 	"$(run ci 7 --head "$A" --interval 0 >/dev/null; echo "$(lines) polls, $(calls actions/runs) suite read")"
@@ -331,6 +347,9 @@ fx pulls_7 "$(pr "$A")"
 record "mergeable #7 aaaaaaaaaaaa: timeout after 2s; last: computing UNKNOWN UNKNOWN|exit 4" \
 	"errors: a read the deadline cuts short leaves the last state seen" \
 	"$(STUB_SLEEP=5 STUB_SLEEP_FROM=2 run mergeable 7 --interval 0 --timeout 2s)"
+record "mergeable #7 aaaaaaaaaaaa: timeout after 2s; last: computing UNKNOWN UNKNOWN|exit 4" \
+	"errors: even when gh wrote a line to stderr first" \
+	"$(STUB_WARN='warning: something' STUB_SLEEP=5 STUB_SLEEP_FROM=2 run mergeable 7 --interval 0 --timeout 2s)"
 
 # Check runs too big for one command-line argument (Linux caps one at
 # 128 KB): 600 runs with long names, over six pages.
