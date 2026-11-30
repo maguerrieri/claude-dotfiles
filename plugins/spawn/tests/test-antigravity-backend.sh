@@ -114,6 +114,17 @@ cat "$STUB_DIR/healthz.$port"'
 stub scutil '[ "$*" = "--get ComputerName" ] && [ -f "$STUB_DIR/computername" ] && cat "$STUB_DIR/computername"'
 stub hostname '[ "$*" = "-s" ] && [ -f "$STUB_DIR/hostname" ] && cat "$STUB_DIR/hostname"'
 
+# --- 0. the launch dir ---------------------------------------------------------------
+# The doc's plain pipeline prints the main checkout (the repo's common git dir's
+# parent), from a linked worktree too, which is where these tests often run.
+ldir=$(extract_block "$md" 'git worktree list --porcelain')
+record yes "launch-dir snippet found" "$([ -n "$ldir" ] && echo yes || echo no)"
+common=$(cd "$repo" && cd "$(git rev-parse --git-common-dir)" && pwd -P)
+for sh in $shells; do
+	got=$(cd "$repo" && run "$sh" "$ldir")
+	record "$(dirname "$common")" "$sh: the launch-dir pipeline prints the main checkout" "$(cd "$got" 2>/dev/null && pwd -P)"
+done
+
 # --- 1. the check before any lookup ------------------------------------------------
 check=$(extract_block "$md" 'antigravity status 2>&1 >/dev/null')
 record yes "check snippet found" "$([ -n "$check" ] && echo yes || echo no)"
@@ -195,7 +206,9 @@ runner_pid=$!
 mkdir "$agy_home/agy-00000001/lock"
 echo "$runner_pid" >"$agy_home/agy-00000001/lock/pid"
 
-lookup=$(extract_block "$md" 'antigravity status > "$records"' | sed 's/"<prefix>"/"toolbox #26: "/')
+lookup_raw=$(extract_block "$md" 'antigravity status > "$records"' | sed 's/"<prefix>"/"toolbox #26: "/')
+record "launch_dir='<launch dir>'" "the lookup sets launch_dir from the literal path, first" "$(printf '%s\n' "$lookup_raw" | head -n 1)"
+lookup=$(printf '%s\n' "$lookup_raw" | sed "1{/^launch_dir='<launch dir>'\$/d;}")
 record yes "lookup snippet found" "$([ -n "$lookup" ] && echo yes || echo no)"
 record 0 "the lookup's placeholder was filled" "$(printf '%s' "$lookup" | grep -c '<prefix>')"
 printf '#!/usr/bin/env bash\necho "not json"\n' >"$tmp/not-json"
@@ -277,6 +290,11 @@ wake=$(extract_block "$md" 'wake antigravity <handle>' | sed 's/<handle>/agy-000
 adopt=$(printf '%s\n' "$wake" | grep 'antigravity adopt')
 wake_only=$(printf '%s\n' "$wake" | grep 'wake antigravity')
 launch=$(extract_block "$md" 'antigravity launch --dir')
+# The launch is one plain command for a worktree-isolated spawner's guard: no
+# if or fi, no ; and no command substitution around its heredoc.
+record 0 "the launch is one plain command" "$(printf '%s\n' "$launch" | grep -cE '^(if|fi|then|else)( |$)|;|\$\(')"
+record 1 "the launch takes its dir as a literal" "$(printf '%s\n' "$launch" | grep -c -- '--dir "<launch dir>"')"
+launch=$(printf '%s\n' "$launch" | sed 's/"<launch dir>"/"$launch_dir"/')
 record yes "wake and launch snippets found" "$([ -n "$wake" ] && [ -n "$launch" ] && echo yes || echo no)"
 # The prompt line is replaced with a prompt a shell would mangle.
 cat >"$tmp/prompt" <<'PROMPT_EOF'
@@ -311,11 +329,6 @@ $launch")
 		"$sh: launch: its handle and arguments" "$got|$(tr -d '\n' <"$STUB_DIR/pn-args")"
 	record same "$sh: launch: the prompt arrives on stdin byte for byte" \
 		"$(cmp -s "$tmp/prompt" "$STUB_DIR/pn-stdin" && echo same || echo differs)"
-	rm -f "$STUB_DIR/pn-args"
-	got=$(in_env "$sh" "launch_dir=
-$launch")
-	record "launch failed: no launch dir|no call" "$sh: launch: an empty launch dir never reaches the runner" \
-		"$got|$([ -f "$STUB_DIR/pn-args" ] && echo called || echo no call)"
 done
 
 # The adopt line against the real runner: the calling session becomes the
