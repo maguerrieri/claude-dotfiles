@@ -16,7 +16,9 @@
 #   resumable, one without is unstarted; only records launched from the launch
 #   dir's physical path match (so a launch dir reached through a symlink still
 #   does), a prefix ending at its delimiter doesn't match a longer ID, and
-#   matches sort oldest first; a launch dir that doesn't resolve, a listing
+#   matches sort oldest first; a record with no turn is starting only for the
+#   runner's 60-second start wait; a prefix with an apostrophe stays whole;
+#   an empty or unset launch dir, a launch dir that doesn't resolve, a listing
 #   that fails (naming any record the runner couldn't read), and one that
 #   isn't a JSON array (not JSON, empty, an object) each print a `lookup
 #   failed:` line, never an empty match that would read as "launch fresh";
@@ -126,8 +128,8 @@ printf '#!/usr/bin/env bash\necho "pr-notifier: no installed pr-notifier plugin 
 chmod +x "$tmp/missing-plugin"
 mkdir -p "$tmp/broken/antigravity/agy-0000000b"
 printf '{"handle": "agy-0000000b", "dir": ' >"$tmp/broken/antigravity/agy-0000000b/record.json"
-# The same broken record listed before a good one: the runner skips it with an
-# error on stderr and exits 0, so only its stderr shows the listing is short.
+# The same broken record listed before a good one: the runner's listing still
+# fails (exit 1, since #392's 833ec1cc) and names it, wherever it sorts.
 mkdir -p "$tmp/mixed/antigravity/agy-0000000a" "$tmp/mixed/antigravity/agy-0000000c"
 cp "$tmp/broken/antigravity/agy-0000000b/record.json" "$tmp/mixed/antigravity/agy-0000000a/record.json"
 printf '{"handle": "agy-0000000c", "name": "toolbox #26: fix it", "dir": "/nowhere", "launched_at": "2026-11-30T08:00:00Z"}\n' \
@@ -183,6 +185,9 @@ rec agy-00000007 "toolbox #26: fix it" "$launch_phys" - "$(date -u +%Y-%m-%dT%H:
 no_turn agy-00000007
 rec agy-00000008 "toolbox #26: fix it" "$launch_phys" - 2026-11-30T08:30:00Z
 no_turn agy-00000008
+rec agy-0000000d "toolbox #26: fix it" "$launch_phys" - "$(jq -nr 'now - 90 | floor | todate')"
+no_turn agy-0000000d
+rec agy-0000000e "toolbox user's fix" "$launch_phys" conv-000e 2026-11-30T09:10:00Z
 # A live runner holds agy-00000001's lock: the runner checks the pid is alive
 # and its command line names agy-runner.
 bash -c 'sleep 120; :' agy-runner-test 2>/dev/null &
@@ -190,7 +195,7 @@ runner_pid=$!
 mkdir "$agy_home/agy-00000001/lock"
 echo "$runner_pid" >"$agy_home/agy-00000001/lock/pid"
 
-lookup=$(extract_block "$md" 'antigravity status > "$records"' | sed 's/<prefix>/toolbox #26: /')
+lookup=$(extract_block "$md" 'antigravity status > "$records"' | sed 's/"<prefix>"/"toolbox #26: "/')
 record yes "lookup snippet found" "$([ -n "$lookup" ] && echo yes || echo no)"
 record 0 "the lookup's placeholder was filled" "$(printf '%s' "$lookup" | grep -c '<prefix>')"
 printf '#!/usr/bin/env bash\necho "not json"\n' >"$tmp/not-json"
@@ -198,7 +203,7 @@ printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp/empty"
 printf '#!/usr/bin/env bash\necho "{}"\n' >"$tmp/object"
 printf '#!/usr/bin/env bash\nexit 1\n' >"$tmp/fails-silently"
 chmod +x "$tmp/not-json" "$tmp/empty" "$tmp/object" "$tmp/fails-silently"
-expected='[{"handle":"agy-00000008","class":"unstarted"},{"handle":"agy-00000003","class":"unstarted"},{"handle":"agy-00000001","class":"running"},{"handle":"agy-00000002","class":"resumable"},{"handle":"agy-00000007","class":"starting"}]'
+expected='[{"handle":"agy-00000008","class":"unstarted"},{"handle":"agy-00000003","class":"unstarted"},{"handle":"agy-00000001","class":"running"},{"handle":"agy-00000002","class":"resumable"},{"handle":"agy-0000000d","class":"unstarted"},{"handle":"agy-00000007","class":"starting"}]'
 real_cli
 for sh in $shells; do
 	for d in "$tmp/launch/real" "$tmp/launch/link"; do
@@ -216,6 +221,18 @@ $lookup" | jq -c '[.[] | {handle, class}]')
 	got=$(in_env "$sh" "launch_dir='$tmp/elsewhere-not-there'
 $lookup" 2>/dev/null)
 	record "lookup failed: the launch dir doesn't resolve" "$sh: lookup: a launch dir that doesn't resolve is a failure, not no match" "$got"
+	# Empty (zsh's cd "" would land in the current directory) or unset.
+	got=$(in_env "$sh" "cd '$tmp/launch/real'; launch_dir=
+$lookup" 2>/dev/null)
+	record "lookup failed: no launch dir" "$sh: lookup: an empty launch dir is a failure, not the current directory" "$got"
+	got=$(in_env "$sh" "cd '$tmp/launch/real'; unset launch_dir
+$lookup" 2>/dev/null)
+	record "lookup failed: no launch dir" "$sh: lookup: an unset launch dir is a failure" "$got"
+	# A prefix with an apostrophe stays one argument.
+	apos=$(printf '%s\n' "$lookup" | sed 's/"toolbox #26: "/"toolbox user'"'"'s "/')
+	got=$(in_env "$sh" "launch_dir='$tmp/launch/real'
+$apos" | jq -c '[.[] | .handle]')
+	record '["agy-0000000e"]' "$sh: lookup: a prefix with an apostrophe matches its unit" "$got"
 	got=$(PR_NOTIFIER_HOME="$tmp/broken" in_env "$sh" "launch_dir='$tmp/launch/real'
 $lookup" 2>/dev/null)
 	record "lookup failed: the listing failed, with unreadable launch records: agy-0000000b" \
