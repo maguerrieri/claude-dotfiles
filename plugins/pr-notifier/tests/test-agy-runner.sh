@@ -504,7 +504,7 @@ jq --arg k "antigravity:$h" '.pending[$k] |= del(.next_wake_at)' "$PR_NOTIFIER_H
 	mv "$tmp/st" "$PR_NOTIFIER_HOME/state.json"
 mv "$ws" "$ws.moved"
 out=$(bash "$cli" wake antigravity "$h")
-record "1|failed: dropped (gone): it can't be woken, so its records went" 'wake to a session whose launch directory is gone' "$?|$out"
+record "69|failed: dropped (gone): it can't be woken, so its records went" 'wake to a session whose launch directory is gone: 69, its own code' "$?|$out"
 record null 'its held events go with it' "$(jq -c --arg k "antigravity:$h" '.pending[$k]' "$PR_NOTIFIER_HOME/state.json")"
 mv "$ws.moved" "$ws"
 

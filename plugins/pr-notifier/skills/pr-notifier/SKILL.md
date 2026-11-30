@@ -110,8 +110,9 @@ what it has for the child (a `restack:`, `request:` or raise record) on the chil
 
 It carries no message, by design: the child reads its PR and issue to find out what
 moved. It prints `delivered` (exit 0), `queued` (75: the child is mid-turn, and gets it
-next) or `failed: <why>` (1); anything not delivered stays held and is retried, unless
-`failed: dropped (…)` says the session itself is gone. An
+next), `failed: <why>` (1: held and retried) or `failed: dropped (<reason>)` (69: the
+session can't be woken again and its records are gone, so re-spawn it from its pushed
+branch). Act on the exit code, never on the text. An
 Antigravity child is launched through the notifier too, which issues its handle and runs
 each of its turns detached:
 

@@ -668,10 +668,12 @@ doesn't reach:
   `--pr`, else the newest PR the session it is about (the woken one for `mailbox`, the one
   whose turn ended for `turn-ended`) has a subscription or wait on.
 - **Its answer.** One line, and the exit code says the same: `delivered` (0), `queued`
-  (75: the session is busy, so the event is held and a check delivers it later), or
-  `failed: <why>` (1, or 2 for a usage error). The answer comes from what delivery did,
-  never from its log or a harness's output: `delivered` only when a wake carried the event;
-  `failed` when the session was dropped instead (`failed: dropped (<reason>)`), when a
+  (75: the session is busy, so the event is held and a check delivers it later),
+  `failed: <why>` (1, or 2 for a usage error), or `failed: dropped (<reason>)` (69: the
+  session can't be woken again, so the notifier dropped it with its records; a spawner
+  re-spawns from the pushed branch rather than retrying). The answer comes from what
+  delivery did, never from its log or a harness's output: `delivered` only when a wake
+  carried the event; dropped when the session was dropped instead; `failed` when a
   failure was counted or a backoff from earlier ones is in force, or when the session's
   root lists no such session (held for `hold_bound` in case a row comes back, as any such
   session is); anything else held is `queued`. A failed or queued event stays held, unless

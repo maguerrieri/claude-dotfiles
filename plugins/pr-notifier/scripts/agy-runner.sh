@@ -424,7 +424,7 @@ Session handle: $h"
 		# (pending). Its answer is its exit code.
 		out=$(run_cli "$cfg" wake claude "$sp" --turn-ended "antigravity:$h" --result "$result" 2>&1)
 		wrc=$?
-		case $wrc in 0) word=delivered ;; 75) word=queued ;; *) word=failed ;; esac
+		case $wrc in 0) word=delivered ;; 75) word=queued ;; 69) word=dropped ;; *) word=failed ;; esac
 		[ "$wrc" -eq 0 ] || [ "$wrc" -eq 75 ] || log "$h" "spawner-wake-failed rc=$wrc detail=$(printf '%s' "$out" | head -n 1 | head -c 200 | jq -Rrs '@json')"
 	elif [ "$pending" = yes ]; then
 		# No spawner to wake, so no turn-end wake to carry the pending one: a
