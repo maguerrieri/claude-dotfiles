@@ -81,6 +81,7 @@ export STUB_DIR=$stub
 cat >"$stub/codex" <<'STUB_EOF'
 #!/usr/bin/env bash
 d=$STUB_DIR
+case "${1:-} ${2:-}" in "login status") exit "${STUB_LOGIN_EXIT:-0}" ;; esac
 printf '%s\n' "$@" >"$d/codex.argv"
 pwd -P >"$d/codex.cwd"
 env >"$d/codex.env"
@@ -89,8 +90,11 @@ if [ -n "${STUB_CHILD:-}" ]; then
 	sleep 300 &
 	echo $! >"$d/child.pid"
 fi
-printf 'OpenAI Codex v0.0-stub\n--------\nworkdir: %s\nmodel: %s\nsandbox: %s\n--------\nuser\nmodel: not-from-the-header\n' \
+printf 'OpenAI Codex v0.0-stub\n--------\nworkdir: %s\nmodel: %s\nsandbox: %s\n--------\n' \
 	"$(pwd)" "${STUB_MODEL-gpt-stub}" "${STUB_SANDBOX-read-only}" >&2
+# A line Codex logs before its first turn, as a session it can't create does.
+[ -z "${STUB_EARLY_LOG:-}" ] || echo "$STUB_EARLY_LOG" >&2
+printf 'user\nmodel: not-from-the-header\n' >&2
 [ -z "${STUB_PLANT:-}" ] || printf '%s\n' "$STUB_PLANT" >planted.txt
 [ -z "${STUB_SLEEP:-}" ] || sleep "$STUB_SLEEP"
 if [ -n "${STUB_BINARY:-}" ]; then printf 'x\000y %s' "$STUB_ANSWER"; else printf '%s' "${STUB_ANSWER-1. [nit] a.sh:1 — a stub finding}"; fi
@@ -129,7 +133,7 @@ STUB_EOF
 chmod +x "$stub/codex" "$stub/agy"
 export LOCAL_REVIEW_CODEX="$stub/codex" LOCAL_REVIEW_AGY="$stub/agy" LOCAL_REVIEW_GRACE=1
 # The script runs the reviewer under env -i, so the stubs' own settings pass by name.
-export LOCAL_REVIEW_KEEP_ENV="STUB_DIR STUB_ANSWER STUB_EXIT STUB_SLEEP STUB_CHILD STUB_MODEL STUB_SANDBOX STUB_LOG STUB_MCP STUB_PLUGINS STUB_PLANT STUB_BINARY STUB_TAMPER"
+export LOCAL_REVIEW_KEEP_ENV="STUB_DIR STUB_ANSWER STUB_EXIT STUB_SLEEP STUB_CHILD STUB_MODEL STUB_SANDBOX STUB_LOG STUB_MCP STUB_PLUGINS STUB_PLANT STUB_BINARY STUB_TAMPER STUB_LOGIN_EXIT STUB_EARLY_LOG"
 
 run() { # run <args...>: runs the script from the repo; prints its exit code
 	rm -f "$stub"/*.argv "$stub"/*.cwd "$stub"/*.stdin "$stub"/*.prompt
@@ -167,7 +171,7 @@ next_out
 record 2 "a --context not at the head" "$(run codex --base "$base" --context nope.md --out "$o")"
 record 2 "an option with no value" "$(run codex --base)"
 record 2 "a stray argument" "$(run codex --base "$base" extra)"
-record 2 "a reviewer that isn't installed" "$(LOCAL_REVIEW_CODEX="$tmp/nowhere" run codex --base "$base")"
+record 6 "a reviewer that isn't installed" "$(LOCAL_REVIEW_CODEX="$tmp/nowhere" run codex --base "$base")"
 record 2 "--out inside a git work tree" "$(run codex --base "$base" --out "$repo/review")"
 mkdir -p "$tmp/full" && touch "$tmp/full/x"
 record 2 "--out not empty" "$(run codex --base "$base" --out "$tmp/full")"
@@ -237,14 +241,14 @@ ALL_PROXY='user:pw@proxy.example:1080' run codex --base "$base" >/dev/null
 record 0 "env: a proxy with a login and no scheme stays behind too" "$(grep -c '^ALL_PROXY=' "$stub/codex.env")"
 
 # The install directories the profile reads are never the home or above it.
-record 2 "a reviewer installed in the home directory is refused" "$(HOME="$stub" run codex --base "$base")"
-record 2 "a reviewer installed above the home directory is refused" "$(HOME="$stub/below" run codex --base "$base")"
+record 6 "a reviewer installed in the home directory is refused" "$(HOME="$stub" run codex --base "$base")"
+record 6 "a reviewer installed above the home directory is refused" "$(HOME="$stub/below" run codex --base "$base")"
 # The guard compares canonical paths, so a dot segment or a symlink can't hide one.
 ln -s "$stub" "$tmp/homelink"
-record 2 "a home reached through a symlink is still refused" "$(HOME="$tmp/homelink" run codex --base "$base")"
-record 2 "a reviewer path with a dot segment is still refused" \
+record 6 "a home reached through a symlink is still refused" "$(HOME="$tmp/homelink" run codex --base "$base")"
+record 6 "a reviewer path with a dot segment is still refused" \
 	"$(HOME="$stub" LOCAL_REVIEW_CODEX="$stub/./codex" run codex --base "$base")"
-record 2 "codex installed inside the home directory is refused" "$(HOME="$tmp" run codex --base "$base")"
+record 6 "codex installed inside the home directory is refused" "$(HOME="$tmp" run codex --base "$base")"
 record 1 "codex inside the home directory: the message says where" "$(grep -c 'inside the home directory' "$tmp/stderr")"
 record 0 "agy installed inside the home directory is no reason to refuse" "$(HOME="$tmp" run agy --base "$base")"
 
@@ -405,23 +409,43 @@ record 3 "a token on a line with an invalid UTF-8 byte is still withheld, under 
 # review to retry: Codex's own error line, with no answer written. The same
 # text echoed from the PR, a timeout, or an answer is no setup error.
 execvp_line="ERROR codex_core::session: Failed to create session: failed to load AGENTS.md instructions for environment \`local\`: fs sandbox helper failed with status exit status: 71: sandbox-exec: execvp() of '/x/codex' failed: Operation not permitted"
-record 2 "codex: a sandbox that can't run codex is a setup error" \
-	"$(STUB_LOG="$execvp_line" STUB_EXIT=1 STUB_ANSWER='' run codex --base "$base")"
+record 6 "codex: a sandbox that can't run codex is a setup error" \
+	"$(STUB_EARLY_LOG="$execvp_line" STUB_EXIT=1 STUB_ANSWER='' run codex --base "$base")"
 record 1 "codex: the setup error names the install layout" "$(grep -c "install layout isn't supported" "$tmp/stderr")"
-record "local-review: unsupported" "codex: the setup error's last line says no retry will help" "$(last)"
+record 1 "codex: the setup error's last line is unavailable, naming the layout" \
+	"$(last | grep -c "^local-review: unavailable: Codex's sandbox couldn't run Codex")"
 record 1 "codex: the bare phrase echoed from the PR is an ordinary failure" \
 	"$(STUB_LOG="sandbox-exec: execvp() of '/x/codex' failed" STUB_EXIT=1 STUB_ANSWER='' run codex --base "$base")"
 record 1 "codex: the error line with an answer written is an ordinary failure" \
-	"$(STUB_LOG="$execvp_line" STUB_EXIT=1 run codex --base "$base")"
+	"$(STUB_EARLY_LOG="$execvp_line" STUB_EXIT=1 run codex --base "$base")"
+# The whole line after the first turn began came from what the run read (the
+# PR's text, echoed): an ordinary failure, never unavailable.
+record 1 "codex: the error line after the first turn is an ordinary failure" \
+	"$(STUB_LOG="$execvp_line" STUB_EXIT=1 STUB_ANSWER='' run codex --base "$base")"
+record "local-review: failed" "codex: the echoed error line's last line is failed" "$(last)"
 record 4 "codex: the error line in a run that timed out is a timeout" \
 	"$(STUB_LOG="$execvp_line" STUB_SLEEP=60 run codex --base "$base" --timeout 2s)"
+# A timeout is never unavailable, even with no answer: Codex writes its answer
+# only at the end, so a change too big to review in time looks the same.
+record 4 "a timeout with no answer is still a timeout" \
+	"$(STUB_SLEEP=60 STUB_ANSWER='' run codex --base "$base" --timeout 2s)"
+record "local-review: timed out" "a timeout with no answer: last line" "$(last)"
+
+# A Codex that isn't logged in is its own setup: unavailable, before any review.
+record 6 "codex: not logged in is unavailable" "$(STUB_LOGIN_EXIT=1 run codex --base "$base")"
+record 1 "codex: not logged in: the last line names it" "$(last | grep -c "^local-review: unavailable: codex isn't logged in here")"
+record no "codex: not logged in: no review ran" "$([ -e "$stub/codex.argv" ] && echo yes || echo no)"
+
+# A usage error says so on its last line, and is never unavailable.
+record 2 "a usage error" "$(run codex --base "$base" --max x)"
+record "local-review: usage error" "a usage error's last line" "$(last)"
 
 # agy runs only with no MCP servers and no plugins, whose tools would run
 # outside its sandbox.
-record 2 "agy: an MCP server configured is refused" "$(STUB_MCP='github  enabled' run agy --base "$base")"
+record 6 "agy: an MCP server configured is refused" "$(STUB_MCP='github  enabled' run agy --base "$base")"
 record no "agy: refused before any review" "$([ -e "$stub/agy.argv" ] && echo yes || echo no)"
-record 2 "agy: a plugin installed is refused" "$(STUB_PLUGINS='some-plugin 1.0' run agy --base "$base")"
-record 2 "agy: an MCP listing is refused without being shown" "$(STUB_MCP='github  env GITHUB_TOKEN=listed-value' run agy --base "$base")"
+record 6 "agy: a plugin installed is refused" "$(STUB_PLUGINS='some-plugin 1.0' run agy --base "$base")"
+record 6 "agy: an MCP listing is refused without being shown" "$(STUB_MCP='github  env GITHUB_TOKEN=listed-value' run agy --base "$base")"
 record 0 "agy: the listing's text isn't printed" "$(grep -c 'listed-value' "$tmp/stderr")"
 
 # agy's sandboxed terminal can write /tmp, so its output stays out of the
@@ -498,14 +522,46 @@ g reset -q --hard
 g switch -q -f main
 printf 'echo uncommitted\n' >"$repo/a.sh"
 touch "$priv/CaseProbe"
-if [ -e "$priv/caseprobe" ]; then want=2; else want=0; fi
+if [ -e "$priv/caseprobe" ]; then want=7; else want=0; fi
 rm -f "$priv/CaseProbe"
 next_out
-record "$want" "two paths that land on one file end the call (exit 2 on a case-insensitive volume)" \
+record "$want" "two paths that land on one file end the call, refused (exit 7 on a case-insensitive volume)" \
 	"$(run codex --base "$head" --head "$casecoll" --out "$o")"
-if [ "$want" = 2 ]; then
-	record 1 "the collision says it's the change's doing" "$(grep -c "the change's doing, not the machine's" "$tmp/stderr")"
+if [ "$want" = 7 ]; then
+	record 1 "a collision's last line is refused, never unavailable" "$(last | grep -c '^local-review: refused: ')"
 fi
+# A file and a directory whose names differ only in case: the directory can't
+# be made where the file sits, which is the change's doing too.
+g switch -q -c dircoll
+g update-index --add --cacheinfo "100644,$blob,Dir"
+g update-index --add --cacheinfo "100644,$blob2,dir/x.txt"
+g commit -q -m dircoll
+dircoll=$(g rev-parse HEAD)
+g reset -q --hard
+g switch -q -f main
+printf 'echo uncommitted\n' >"$repo/a.sh"
+next_out
+record "$want" "a file where another path needs a directory is refused (exit 7 on a case-insensitive volume)" \
+	"$(run codex --base "$head" --head "$dircoll" --out "$o")"
+if [ "$want" = 7 ]; then
+	record 1 "a failed directory's last line is refused, never unavailable" "$(last | grep -c '^local-review: refused: ')"
+fi
+
+# For agy, every name starting with `.` gets `.pr`, a file's too, so a file
+# `.x.pr` and a directory `.x` never meet.
+g switch -q -c dotfile
+w .x.pr 'file\n'
+w .x/y 'nested\n'
+w .envrc-like 'dot file\n'
+g commit -q -m dotfile
+dotfile=$(g rev-parse HEAD)
+g switch -q main
+printf 'echo uncommitted\n' >"$repo/a.sh"
+next_aout
+record 0 "agy: a dot file beside a dot directory of the same stem" "$(run agy --base "$head" --head "$dotfile" --out "$o")"
+record file "agy: the file .x.pr is copied as .x.pr.pr" "$(cat "$o/bundle/files/.x.pr.pr")"
+record nested "agy: the directory .x is copied as .x.pr" "$(cat "$o/bundle/files/.x.pr/y")"
+record "dot file" "agy: a dot file is copied with .pr" "$(cat "$o/bundle/files/.envrc-like.pr")"
 next_out
 record 0 "codex: a PR's agent config" "$(run codex --base "$head" --head "$agentcfg" --out "$o")"
 record '{"x": 1}' "codex: .agents keeps its name" "$(cat "$o/bundle/files/.agents/hooks.json")"
@@ -629,5 +685,18 @@ record drwx------ "codex: the default --out is a new private directory in the us
 # bot runs on its trigger phrase wherever it appears.
 record "" "no review bot's trigger phrase in the script or the charter" \
 	"$(grep -niE '@(codex|copilot|claude|coderabbitai|gemini)\b' "$script" "$charter")"
+
+# Only the reviewer's own setup may be recorded as unavailable, which passes
+# the gate; the script and the profile both say so, and nothing else in the
+# script ends `unavailable`.
+profile="$plugin/skills/ticket-workflow/profiles/default.md"
+record 1 "the header says only exit 6 may be recorded as unavailable" \
+	"$(grep -c '^# Exit codes. Only 6 may be recorded as the review being unavailable' "$script")"
+record 1 "the profile says only exit 6 is recorded as unavailable" \
+	"$(grep -c 'Only `unavailable` (exit 6) is ever' "$profile")"
+record 0 "no failed or timed-out review becomes an unavailable line" \
+	"$(grep -c 'failed | timed out> twice' "$profile")"
+record 1 "only unavailable() prints the unavailable state" \
+	"$(grep -c 'echo "local-review: unavailable' "$script")"
 
 finish
