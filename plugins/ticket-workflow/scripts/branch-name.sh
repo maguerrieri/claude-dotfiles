@@ -26,9 +26,10 @@
 #     also rejects `HEAD`, `..`, a component starting with `.` or ending in
 #     `.lock`, `//`, and a trailing `/` or `.`.
 # The pattern is the one SPAWN Step 1 checked a briefing's `Base branch:`
-# against before this script existed, and the one the foreign-implementer
-# skill that PR #402 adds states, so all three accept the same names a real
-# branch can have: git's check only removes names no branch can carry.
+# against before this script existed, so both accept the same names a real
+# branch can have: git's check only removes names no branch can carry. The
+# foreign-implementer skill runs this script through START Step 2, so it
+# states no pattern of its own.
 #
 # Exit 1, with the reason on stderr (the name itself is never echoed), for a
 # name that fails; exit 2 for a usage error or no git to check with. Anything
