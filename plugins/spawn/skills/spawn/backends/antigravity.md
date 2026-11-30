@@ -224,7 +224,17 @@ expand them.
   `command(gh)`, which a headless `agy` needs to commit, push and open a PR at
   all. Every other command runs sandboxed first and goes to `agy`'s own
   reviewers. There is no deny list, as there is none for a Claude session:
-  bounds live in the prompt, as SKILL.md's *No cap* says.
+  bounds live in the prompt, as SKILL.md's *No cap* says. Those two rules
+  match by leading token, so they admit every `git` and `gh` command
+  unsandboxed and unreviewed, and that is more than git and GitHub: `git -c`
+  and aliases can run any program (`git -c alias.x='!<command>' x`), and `gh
+  api` any GitHub call the account can make (the pr-notifier README,
+  *Antigravity*, lists what they approve). So the unit runs with this user's
+  full access, as a Claude session allowed to run commands does. Launch one
+  only for work you would hand such a session, and never with instructions
+  someone else controls (text pasted from a stranger's issue or comment) in its
+  prompt. The rules are the runner's, kept that broad by the owner's decision
+  on #374, so narrowing them is the runner's change, not this file's.
 - **No model.** A unit's `model` is a Claude model, and the runner takes none,
   so pass nothing for it and say in the report that this launch ignored it.
 - **A turn's length.** A turn gets the runner's print timeout, an hour. A turn
