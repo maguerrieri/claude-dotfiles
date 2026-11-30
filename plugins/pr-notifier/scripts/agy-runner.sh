@@ -126,12 +126,19 @@ edit_record() { # edit_record <handle> <jq args...>: rewrites the launch record 
 
 known() { [[ $1 =~ $handle_re ]] && [ -f "$(record "$1")" ]; } # known <handle>
 
-holder_live() { # holder_live <handle>: 0 when a live runner holds the conversation's lock
+holder_live() { # holder_live <handle>: 0 while the conversation's lock is held by a live runner, or by the agy its turn started
+	# A runner killed alone (not its process group) leaves its agy running
+	# the turn: the lock is still held until that agy ends too, or the next
+	# turn would share the conversation with it. A pid another process took
+	# since (a reboot) is neither.
 	local pid
-	pid=$(cat "$state/$1/lock/pid" 2>/dev/null) || return 1
+	pid=$(cat "$state/$1/lock/pid" 2>/dev/null) || pid=
+	if [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+		case $(ps -o command= -p "$pid" 2>/dev/null) in *agy-runner*) return 0 ;; esac
+	fi
+	pid=$(cat "$state/$1/lock/agy-pid" 2>/dev/null) || return 1
 	[[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null || return 1
-	# A pid another process took since (a reboot) isn't a runner.
-	case $(ps -o command= -p "$pid" 2>/dev/null) in *agy-runner*) return 0 ;; esac
+	case $(ps -o command= -p "$pid" 2>/dev/null) in *agy* | *antigravity*) return 0 ;; esac
 	return 1
 }
 
@@ -383,8 +390,10 @@ Session handle: $h"
 	local env_cmd=(env) v
 	for v in "${session_vars[@]}"; do env_cmd+=(-u "$v"); done
 	# agy's own print timeout ends the turn; a hard stop five minutes past it
-	# keeps a hung agy from holding the conversation for good.
-	(cd "$dir" && exec "${env_cmd[@]}" perl -e 'alarm shift; exec @ARGV or die "exec: $!\n"' $((pt + 300)) \
+	# keeps a hung agy from holding the conversation for good. Every step
+	# execs, so the pid sh writes to the lock is agy's own (holder_live).
+	(cd "$dir" && exec sh -c 'echo $$ >"$1"; shift; exec "$@"' sh "$d/lock/agy-pid" \
+		"${env_cmd[@]}" perl -e 'alarm shift; exec @ARGV or die "exec: $!\n"' $((pt + 300)) \
 		"$agy_bin" "${args[@]}" </dev/null 2>"$d/turn.err") | watch_init "$h"
 	rc=${PIPESTATUS[0]}
 	case $rc in 0) result=ok ;; 3) result=timeout ;; *) result=failed ;; esac

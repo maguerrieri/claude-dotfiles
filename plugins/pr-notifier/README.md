@@ -752,9 +752,11 @@ printf '%s' "$briefing" | "$HOME/.local/bin/pr-notifier" antigravity launch --di
   `failed`. The only thing read from the output is the stream's first event, `init`, for
   the conversation id and the moment the turn started; the rest is dropped unread. On a
   failure, `agy`'s first stderr line is kept as the record's `error`, for people to read.
-- **One turn per conversation.** A turn holds the conversation's lock (`lock/`, its pid
-  inside); liveness is that pid alive and a runner, since `agy` exposes no run state from
-  outside, and a lock whose runner died (a reboot) is taken over. A deliver that finds a
+- **One turn per conversation.** A turn holds the conversation's lock (`lock/`, with the
+  runner's pid and the pid of the `agy` it started); liveness is either pid alive and a
+  runner or an `agy` respectively, since `agy` exposes no run state from outside. So a
+  runner killed alone still holds the conversation while its `agy` runs the turn, and a
+  lock whose runner and `agy` are both gone (a reboot) is taken over. A deliver that finds a
   turn running marks it `pending` and answers 75: the notifier holds the wake. At the
   turn's end the runner records its result, frees the lock, and wakes the spawner with
   `pr-notifier wake claude <spawner> --turn-ended antigravity:<handle> --result <…>`, which
