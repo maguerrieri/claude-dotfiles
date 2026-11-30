@@ -33,7 +33,8 @@
 #      (owner-check.sh's exit 3: the owner's own account, whom GitHub won't
 #      let review their own PR, or a login that leaves no other trusted); the
 #      owner opened the PR, or approved its head with no request for changes
-#      or dismissal, by anyone, since (owner-approval.sh's rule); no single
+#      or dismissal, by anyone, since, and no reviewer's request for changes
+#      still standing from before (owner-approval.sh's rules); no single
 #      owner (several admins, or none); the PR isn't open; --owner none
 #   1  a read or the request failed, owner-check.sh is missing or didn't run,
 #      request has no gh-rest-list.sh or jq to read every page of the reviews
@@ -253,7 +254,9 @@ if [ "$cmd" = request ]; then
 	has_login "$pending" "$target" && stop 0 "already requested from $target on $ref"
 	# A head the owner approved has nothing waiting on them, while the
 	# approval stands as owner-approval.sh reads it: no request for changes
-	# or dismissal, by anyone and on any head, as new as it or newer. A
+	# or dismissal, by anyone and on any head, as new as it or newer, and no
+	# reviewer whose latest decisive review is a request for changes, from
+	# before it too, since owner-approval.sh blocks the merge on that. A
 	# comment on the head still waits on them (a question answered), and so
 	# does a later request for changes (a change declined). It reads every
 	# page, as owner-approval.sh does, through gh-rest-list.sh: gh's own
@@ -276,7 +279,10 @@ if [ "$cmd" = request ]; then
 	if [ -n "$approved_at" ]; then
 		# ISO-8601 Z times compare as strings; a tie counts as newer, so it asks.
 		voided=$(printf '%s\n' "$decisive" | awk -v a="$approved_at" '($2 == "CHANGES_REQUESTED" || $2 == "DISMISSED") && $1 >= a' | head -n 1)
-		[ -n "$voided" ] || stop 0 "$not: $target approved its head ${head:0:7}, so nothing on it waits on them"
+		# Each reviewer's latest decisive review, oldest first by time, then id.
+		standing=$(printf '%s\n' "$decisive" | LC_ALL=C sort -k1,1 -k5,5n |
+			awk 'NF { last[$3] = $2 } END { for (k in last) if (last[k] == "CHANGES_REQUESTED") { print k; exit } }')
+		[ -n "$voided" ] || [ -n "$standing" ] || stop 0 "$not: $target approved its head ${head:0:7}, so nothing on it waits on them"
 	fi
 	api "repos/$repo/pulls/$number/requested_reviewers" -X POST -f "reviewers[]=$target" \
 		--jq '[.requested_reviewers[]? | .login] | join(" ")' ||
