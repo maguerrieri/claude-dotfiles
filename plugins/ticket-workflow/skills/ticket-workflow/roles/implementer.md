@@ -195,7 +195,8 @@ implement it well and hand back a review-ready PR — nothing wider. You are a
   that takes a part out of your PR, a stop, or a stop's lift) is a redirect about your
   issue too: act on it as the profile's `REVIEW_BOT`, *A spawner's call*,
   says. A stop outweighs any raise: while the newest `Cap call:` comment on
-  your PR from your spawn tree's login is a stop, whatever its age, stay
+  your PR from your spawn tree's login, skipping `converging` ones, is a
+  stop, whatever its age, stay
   handed back and say so on the PR. What the owner asks for on your PR is yours to land
   too, without waiting to hand back: from the owner in this session, in
   their comment on your PR (or your issue, where the login settles it), or
