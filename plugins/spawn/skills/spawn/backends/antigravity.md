@@ -1,0 +1,260 @@
+# Backend: Antigravity (`agy`, through the pr-notifier's runner)
+
+A unit whose harness is `antigravity` (SKILL.md step 1) runs as an Antigravity
+conversation on this machine. The spawner is local, as on `backends/local.md`,
+but the session isn't a `claude --bg` job. `agy` has no background mode and no
+push: `agy -p --conversation <id> "<prompt>"` runs one turn in whoever calls
+it, for minutes. So the pr-notifier's runner (`pr-notifier antigravity`, the
+pr-notifier plugin's README, *Antigravity*) runs each turn detached, one at a
+time per conversation, and wakes the session that launched it when each turn
+ends. Epic #374 settled that shape: no Antigravity daemon, and the notifier
+delivers every wake.
+
+Resolve the launch directory as `backends/local.md` says, then follow this file
+in place of its *Find and resume*, *Launch*, *Session links* and *Report* for
+these units. Never run `agy` yourself for one, never pass it
+`--dangerously-skip-permissions`, and never read Antigravity's credential
+files. Everything goes through the runner, and the one value read from
+Antigravity's own state is the instance id in *Where the owner can look*,
+read alone.
+
+## The pr-notifier comes first
+
+A foreign launch needs the pr-notifier at its stable path, new enough to have
+the runner and `wake` (both arrived with #392), and `agy` on `PATH`. Check
+once per run, before any lookup:
+
+```bash
+pn=$HOME/.local/bin/pr-notifier
+if [ ! -x "$pn" ]; then echo "no pr-notifier at $pn"
+elif ! "$pn" antigravity status >/dev/null 2>&1; then echo "the pr-notifier at $pn has no Antigravity runner or wake (it predates #392)"
+elif ! command -v agy >/dev/null 2>&1; then echo "agy isn't on PATH"
+else echo ok; fi
+```
+
+`antigravity status` reads the runner's records and writes nothing. A notifier
+from before #392 doesn't know the command, prints its usage and exits 2, and
+the two arrived together, so its answer stands for `wake` too. Any line but
+`ok`: launch nothing for the unit, say in the report what the check printed,
+and that a foreign launch needs the pr-notifier plugin installed or updated (its
+`INSTALL.md`). Never fall back to a Claude session for it: the caller chose the
+harness, and a session on another one does other work under the same name.
+
+## Find and resume before you spawn
+
+As on the local backend, a unit that may already have a session (a retried
+fan-out, a caller whose names are deterministic) is looked up first, and a
+session that exists is woken, never launched again: a second launch starts a
+second conversation from nothing beside the first. The lookup is the runner's
+launch records, which `pr-notifier antigravity status` prints as one JSON array,
+oldest first. **List once per run**, and match every unit against that one
+listing.
+
+Match on the launch dir and the name prefix, as `backends/local.md` does, or on
+the handle when you recorded one at launch, since it survives anything. The
+runner records the launch dir's physical path (`cd -P`), so resolve yours the
+same way before comparing, or a path through a symlink matches nothing:
+
+```bash
+dir=$(cd -P "$launch_dir" && pwd -P)
+records=$(mktemp) && "$HOME/.local/bin/pr-notifier" antigravity status > "$records"   # once; stop here if it fails
+jq --arg dir "$dir" --argjson ps '["<prefix>"]' \
+  '[.[] | select(.dir == $dir)
+        | select((.name // "") as $n | any($ps[]; . as $p | $n | startswith($p)))
+        | .class = (if .running == true then "running"
+                    elif (.conversation_id | type) == "string" then "resumable"
+                    else "unstarted" end)]
+   | sort_by(.launched_at)' "$records"
+```
+
+`running`: a runner holds the conversation's lock, so a turn is under way.
+`resumable`: no turn running, and the conversation exists (its first turn
+showed its id). `unstarted`: no turn running and no conversation id, so its
+first turn ended before `agy` showed one, and there is nothing to resume. End a
+prefix at a delimiter, as on the local backend. If the listing fails, **you
+don't know**: report the error and launch nothing.
+
+- **A `running` match**: the unit is live. Wake nothing and launch nothing;
+  report it. Its turn's end wakes its spawner, as every turn's does.
+- **A `resumable` match**: resume it (below), the newest when there are
+  several, and name the others in the report.
+- **Only `unstarted` matches**: launch fresh, and name their handles in the
+  report.
+- **Several units with one name**: pair them with matching rows one-to-one,
+  newest first, as on the local backend.
+- **No match**: launch fresh (next section).
+
+**Resume by a wake**, never by a second launch:
+
+```bash
+"$HOME/.local/bin/pr-notifier" wake antigravity <handle>
+```
+
+It answers on one line, and its exit code says the same: `delivered` (0), the
+next turn has started; `queued` (75), a turn was running after all, so the wake
+runs as the next one, or the next check delivers it; `failed: <why>` (1). A
+failure is no reason to launch again: the notifier keeps the wake and retries
+it after a backoff, so a second launch could leave two conversations doing the
+unit. Report it with what it printed, and launch nothing.
+
+A wake carries no text. The resumed turn's prompt is the notifier's mailbox
+wake, `pr-notifier wake v1: your mailbox changed.`, a pointer that tells the
+session to re-read its PR and its issue. So whatever the local backend's
+re-brief would say (that it was resumed, what changed while it was down) goes
+in its mailbox first, as a comment on its PR or issue (ticket-workflow's
+`messaging.md`, *A child on another harness*, has the forms), and a unit with
+neither resumes on its own context and the pointer alone. A wake takes no
+model and no name, and the session keeps its launch's.
+
+## Launch
+
+One Bash call per unit, **all in a single message**, since each waits up to a
+minute for its first turn to start. The prompt goes on stdin, through a quoted
+heredoc, so no `$`, backtick or quote in it is expanded, and it never becomes a
+shell argument:
+
+```bash
+"$HOME/.local/bin/pr-notifier" antigravity launch --dir "$launch_dir" --name "<context> <desc>" <<'PROMPT'
+…prompt text, verbatim…
+PROMPT
+```
+
+A prompt line that is exactly `PROMPT` would end the heredoc early, so for such
+a prompt use another delimiter, the same word in both places. Under zsh, don't
+also pipe into the command: a pipe and a heredoc on one command both feed stdin.
+
+- **What the runner does.** It issues the session's handle, `agy-` and 8 hex
+  digits, before the first turn (`agy` shows its conversation id only once a
+  turn is under way), writes the launch record, and starts the first turn in
+  the launch dir with the prompt. It prints the handle once the turn is seen to
+  start and exits 0, or prints `failed: <why>` and exits 1. **Record the
+  handle**: it is how you look the unit up, wake it and inspect it.
+- **The prompt goes verbatim.** The runner itself appends two lines to the
+  first prompt, `Harness: antigravity` and `Session handle: <handle>`, which
+  only it can write, since it issues the handle after you composed the prompt.
+  So a caller's prompt carries neither, and no `Notify:` either (*No
+  SendMessage on this edge*, below).
+- **Its spawner is this session.** The runner takes it from
+  `CLAUDE_CODE_SESSION_ID`, which Claude Code sets in every Bash call, with this
+  session's config root. At each turn's end it wakes this session with a
+  `pr-notifier wake v1: a session you spawned ended a turn.` text, whose
+  `turn-ended` line names the unit's session and the turn's `result=`. It is a
+  pointer, like every wake: read the unit's PR and issue, or for a unit with
+  neither, `pr-notifier antigravity status <handle>`.
+- **What it may run.** Each turn's allow list is `command(git)` and
+  `command(gh)`, which a headless `agy` needs to commit, push and open a PR at
+  all. Every other command runs sandboxed first and goes to `agy`'s own
+  reviewers. There is no deny list, as there is none for a Claude session:
+  bounds live in the prompt, as SKILL.md's *No cap* says.
+- **No model.** A unit's `model` is a Claude model, and the runner takes none,
+  so pass nothing for it and say in the report that this launch ignored it.
+- **A turn's length.** A turn gets the runner's print timeout, an hour. A turn
+  it cuts off ends `result=timeout`, and the conversation resumes on the next
+  wake.
+
+## Where the owner can look
+
+The owner often reads the report away from this machine, so each unit's cell
+says where to open its conversation: a link when one can be built from values
+read here, else the machine's name and the local command (the spike's §3,
+`docs/superpowers/specs/2026-11-30-cross-harness-spike.md`, tested on `agy`
+1.5.20). The link is
+`https://antigravity.google.com/r/<instance>?p=c%2F<conversation id>%3Fproject%3D<project>`,
+and it works only while this machine serves its conversations, so it is built
+only when all of these hold:
+
+- **The instance** is `<installation_uuid>-v2`, with `installation_uuid` read
+  from `~/.gemini/antigravity-cli/antigravity_state.pbtxt` by its one field and
+  nothing else (the file is the user's state; nothing in it is printed). It
+  isn't `~/.gemini/antigravity-cli/installation_id`, which holds another UUID.
+- **The conversation id** is in the launch record once the first turn showed
+  it. A turn that took over a minute to start can leave it unset when the
+  report is written; `pr-notifier antigravity status <handle>` shows it later.
+- **The project** is `default-cli-project`: every print-mode run launched
+  without `--project` gets it, wherever it starts, and the runner passes none.
+- **`agy remote-control serve` is running**, as this user: a process whose
+  command line ends `remote-control serve`, with a local port that answers
+  `/healthz` with `"status": "ok"`. `agy remote-control status` is no check,
+  since it looks only for the serve it launched itself, and an unanchored match
+  also finds any shell whose command line merely mentions the serve.
+
+Run this **once**, in a Bash call of its own after every launch and wake of the
+fan-out has returned, with each unit's handle:
+
+```bash
+st=$HOME/.gemini/antigravity-cli/antigravity_state.pbtxt
+inst=$(grep -o 'installation_uuid: *"[^"]*"' "$st" 2>/dev/null | head -n 1 | sed 's/.*"\(.*\)"/\1/' |
+  grep -E '^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$')
+serve=
+for pid in $(pgrep -u "$(id -u)" -f 'remote-control serve$' 2>/dev/null); do
+  for port in $(lsof -a -p "$pid" -iTCP -sTCP:LISTEN -nP -Fn 2>/dev/null | sed -n 's/^n.*:\([0-9][0-9]*\)$/\1/p'); do
+    curl -fsS --max-time 2 "http://127.0.0.1:$port/healthz" 2>/dev/null | jq -e '.status == "ok"' >/dev/null 2>&1 && serve=1
+  done
+done
+host=$( { scutil --get ComputerName || hostname -s; } 2>/dev/null | head -n 1 | LC_ALL=C tr -d '\000-\037\177|`')
+for h in <handle> <handle>; do
+  conv=$("$HOME/.local/bin/pr-notifier" antigravity status "$h" 2>/dev/null |
+    jq -r '.conversation_id | strings | select(test("\\A[A-Za-z0-9][A-Za-z0-9-]{0,63}\\z"))' 2>/dev/null)
+  if [ -n "$conv" ] && [ -n "$inst" ] && [ -n "$serve" ]; then
+    printf '%s\tlink\thttps://antigravity.google.com/r/%s-v2?p=c%%2F%s%%3Fproject%%3Ddefault-cli-project\n' "$h" "$inst" "$conv"
+  elif [ -n "$conv" ]; then
+    printf '%s\tlocal\t%s\t%s\n' "$h" "${host:-this machine}" "$conv"
+  else
+    printf '%s\t-\n' "$h"
+  fi
+done
+```
+
+Each line is a handle and one of three forms. `link` and its URL. `local`, the
+machine's name and the conversation id, when the serve isn't running or the
+instance can't be read. `-` when the record shows no conversation yet. Every
+value in a link is checked against its shape first, so a value of any other
+shape leaves the `local` form, never a guessed link. Like a Claude session's
+link, these are the owner's own: in this report and pings, never in a PR, an
+issue, a comment or a `COORD` marker.
+
+## No SendMessage on this edge
+
+`SendMessage` and `ListAgents` don't reach an Antigravity conversation, in
+either direction, so a foreign unit's prompt carries no `Notify:`. What stands
+in for them:
+
+- **Up the edge**, the runner wakes this session at each turn's end (*Launch*,
+  above), and a ticket child posts its pings as comments on its PR.
+- **Down the edge**, post the record where the unit reads it (a comment on its
+  PR or issue), then `pr-notifier wake antigravity <handle>`, which carries
+  nothing itself. `delivered` or `queued` means a turn will read the record;
+  `failed: <why>` means none will.
+
+ticket-workflow's `messaging.md`, *A child on another harness*, is the worked
+form for an implementer.
+
+## Report
+
+The Session cell is the name, in backticks as on the other backends, in the
+form *Where the owner can look* found:
+
+| Session | Scope |
+|---|---|
+| [`misc check the docs`](https://antigravity.google.com/r/…) | <one-line summary> (Antigravity, `agy-1a2b3c4d`) |
+| `misc check the docs` on <machine>: `agy --conversation <conversation id>` | <one-line summary> (Antigravity, `agy-1a2b3c4d`) |
+| `misc check the docs` | <one-line summary> (Antigravity, `agy-1a2b3c4d`; no conversation id yet) |
+
+Scope names the harness and the handle, marks a resumed unit *resumed* (and
+says whether its wake was `delivered` or `queued`), and says when a launch
+ignored a `model`. A unit that wasn't launched (the check before any lookup, a
+`failed:` launch or wake) gets a row saying why.
+
+Point at the inspect path, all for a shell on this machine:
+
+- `~/.local/bin/pr-notifier antigravity status <handle>`: the launch record,
+  with whether a turn is running, the last turn's result and `agy`'s error line
+  when it failed, and whether the ticket-workflow plugin installed in `agy`
+  matches the current one.
+- `~/.local/state/pr-notifier/antigravity/<handle>/runner.log` (under
+  `$PR_NOTIFIER_HOME` instead when that's set): one line per turn, its start
+  and end and how it ended, with no message content.
+- `agy --conversation <conversation id>`: opens the conversation in a terminal
+  on this machine, as the link does in a browser. The runner can't see a turn
+  it didn't start, so check `running` in its status first: a turn typed there
+  while the runner runs one would share the conversation.

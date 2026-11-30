@@ -17,7 +17,8 @@ trust prompt, and a committed SessionStart hook installs it in cloud sessions
   `AGENTS.md`, with a pure `CLAUDE.md` import shim as an optional fallback.
 - **spawn** — generic background-session fan-out: the `spawn` skill, typed as
   `/spawn <task>`, for firing off one or more independent `claude --bg`
-  sessions and handing back without blocking.
+  sessions and handing back without blocking. A unit can run on Antigravity
+  instead, launched through the `pr-notifier`'s runner.
 - **generate** — diverse bulk ideation: the `generate` skill, typed as
   `/generate <type>`. Runs a judgment-OFF morphological-analysis loop (frame →
   diversity-prompted parallel passes → axis-tag → cluster) that fights LLM
