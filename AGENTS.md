@@ -239,7 +239,11 @@ macOS's `/bin/bash` 3.2. Write them for 3.2: no associative arrays
 accumulate in newline-separated strings, as `owner-approval.sh` does. Run a
 script's tests under it before pushing, with a `PATH` of `/bin:/usr/bin`
 plus a directory holding only the tools the test needs (jq, say). Found
-while writing `owner-approval.sh` (#341).
+while writing `owner-approval.sh` (#341). Bash 3.2 also can't parse a `case`
+statement inside `$( … )`, since it reads the pattern's `)` as the
+substitution's end (`syntax error near unexpected token`), so move the `case`
+into a function and call that. Found in `test-local-review.sh` (#379), which
+bash 5 ran clean.
 
 The scripts' jq filters default missing fields with `// ""`, but `//` treats
 `false` as missing too, so `.draft // ""` prints an empty string for a PR
@@ -380,6 +384,33 @@ PR, with a pr-notifier version bump**; the notifier's tests fail while the
 copies differ, as they do for `owner-check.sh`. A registration exits 0 only
 when the notifier holds the wait, and anything else falls back to the
 in-turn wait, never to no wait.
+
+## Local reviews: `scripts/local-review.sh`
+
+The review step can call another model on this machine instead of waiting
+on a cloud bot (the default profile's `REVIEW_BOT`, *Local reviewer*, opt-in
+by a `Local review:` line; #379). It's one synchronous call per review, and
+the reviewer's rules are its charter, `roles/reviewer.md`, which the script
+quotes into every prompt. What the reviewer may reach was settled by test
+on 2026-11-30, with codex-cli 0.172.0 and agy 1.5.20:
+
+- Codex's `read-only` sandbox still lets its commands read anything this
+  user can (a canary file outside the workspace, `~/.config`). A permission
+  profile narrows reads: `default_permissions` naming a
+  `permissions.<name>.filesystem` table. Its `:cwd` entry didn't grant the
+  workspace, so name the workspace's real path, and also Codex's own install
+  directories, since its sandbox helper re-runs the binary
+  (`sandbox-exec: execvp() … Operation not permitted` otherwise).
+- `agy --sandbox` blocks reads outside its workspace. `-p` takes the prompt
+  as its value, so the flags may go before it.
+- `codex review` and `codex exec review` refuse a prompt together with
+  `--base`, `--commit` or `--uncommitted`, so a scoped review's range travels
+  in the prompt.
+- Never pass Codex `--trust`: it persists into the owner's Codex config. The
+  script's scratch bundle sits outside every git work tree, so Codex finds no
+  project config to trust.
+
+Its tests stub both CLIs: `bash plugins/ticket-workflow/tests/test-local-review.sh`.
 
 ## Plugin commands and skills: one name each
 

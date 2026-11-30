@@ -81,8 +81,9 @@ record "planner|issue: 52| exit 0" "pin: an unchanged marker is left as it is" \
 	"$(run $'planner\nissue: 52\n' '' pin planner)"
 
 # A bad role or a malformed command line: nothing is written, and the reason
-# is on stderr.
-for args in 'bogus' 'implementerx' 'none' 'implementer --task 52' 'implementer --issue 52 extra'; do
+# is on stderr. `reviewer` is a charter (roles/reviewer.md), not a role the
+# marker can hold.
+for args in 'bogus' 'implementerx' 'none' 'reviewer' 'implementer --task 52' 'implementer --issue 52 extra'; do
 	# shellcheck disable=SC2086 # split the case into arguments
 	record "planner| exit 1" "pin: refuses '$args'" "$(run $'planner\n' '' pin $args)"
 	record 1 "pin: says why for '$args'" "$(grep -c 'nothing written' "$tmp/err")"
