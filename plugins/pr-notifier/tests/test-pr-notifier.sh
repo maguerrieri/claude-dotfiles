@@ -3422,6 +3422,53 @@ record "o/r#7@ci@aaaaaaaa|{}|$((T + 420))" 'GitHub answers again: the outage is 
 	"$(waits)|$(wstate "$id" '{outage, unavailable_since}' | jq -c 'with_entries(select(.value != null))')|$(jq -r '.waits[0].deadline' "$PR_NOTIFIER_HOME/registry.json")"
 rm -f "$PR_NOTIFIER_HOME/config.json"
 
+# A shorter outage that crosses the deadline moves it out by its length.
+wreset
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" --timeout 1m >/dev/null
+id=$(wait_id)
+answer '7 ci #7 aaaaaaaaaaaa: unavailable GitHub looks unavailable (HTTP 502)'
+nt "$T" check
+answer '8 ci #7 aaaaaaaaaaaa: pending 1 of 1 running: test'
+nt $((T + 60)) check
+record "o/r#7@ci@aaaaaaaa|$((T + 120))" 'a short outage past the deadline: still open, the deadline out by its length' \
+	"$(waits)|$(jq -r '.waits[0].deadline' "$PR_NOTIFIER_HOME/registry.json")"
+nt $((T + 120)) check
+record 'outcome=timeout last=pending' 'then the moved deadline ends it' "$(prompt | grep -o 'outcome=[a-z]* last=[a-z]*')"
+
+# Little REST budget left: no wait is read until it's back.
+wreset
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" >/dev/null
+answer '8 ci #7 aaaaaaaaaaaa: pending 1 of 1 running: test'
+echo '{"resources":{"core":{"remaining":500,"reset":1793491200}}}' >"$STUB/rest.json"
+nt "$T" check
+record "0|yes" 'at or under rest_reserve, no read, and it says so once' "$(reads)|$(logged 'waits rest-low remaining=500')"
+rm -f "$STUB/rest.json"
+nt $((T + 15)) check
+record "1|yes" 'read again once the budget is back' "$(reads)|$(logged 'waits rest-ok')"
+
+# A session whose only record was its wait, in another config root: its
+# held event keeps the root, so its wake still finds its row there.
+wreset
+echo '[]' >"$STUB/agents.json"
+agent stopped | jq -s . >"$STUB/agents-r2.json"
+CLAUDE_CONFIG_DIR=$tmp/r2 CLAUDE_CODE_SESSION_ID=$SID PATH="/opt/own:$PATH" nt "$T" wait o/r#7 --for ci --head "$HA" >/dev/null
+answer '0 ci #7 aaaaaaaaaaaa: green 1 passed'
+: >"$STUB/claude.log"
+nt "$T" check
+record "1|yes|yes" 'a wait-only session in another root is resumed there, under its own PATH' \
+	"$(wakes)|$(grep -q -- "--bg --resume $SID.*|cfg=$tmp/r2|" "$STUB/claude.log" && echo yes || echo no)|$(grep -- '--bg --resume' "$STUB/claude.log" | grep -q 'path=/opt/own:' && echo yes || echo no)"
+
+# A stopped row with no kind can't say it isn't a terminal one: held for a
+# relay, and reported stale.
+wreset
+agent stopped | jq -s 'map(del(.kind))' >"$STUB/agents.json"
+nt "$T" wait o/r#7 --for ci --head "$HA" --session "$SID" >/dev/null
+answer '0 ci #7 aaaaaaaaaaaa: green 1 passed'
+nt "$T" check
+record '0|1|yes' 'a stopped row with no kind: held, not resumed' "$(wakes)|$(held)|$(logged 'its row shows no kind')"
+nt $((T + 1900)) check 2>"$tmp/err"
+record yes 'and reported stale' "$(has "$tmp/err" 'held 31m')"
+
 # A terminal session gets a wait's wake only in place.
 wreset
 agents "$(agent interactive-exited)"

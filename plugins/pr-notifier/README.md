@@ -485,14 +485,16 @@ the turn:
 - **Reading.** Each check runs the vendored `pr-wait.sh --once --state waits/<id>.json`
   on each wait once a `wait_interval` (30 seconds), within `wait_budget`: one read, with the clocks `--settle`
   and `--idle` need kept in that file, so "CI is done on this head" has one definition
-  and one test suite, the in-turn wait's. Its exit code decides: a settled state (0, 1,
+  and one test suite, the in-turn wait's. A read is several REST calls, as many as an
+  in-turn wait's, so with `rest_reserve` requests or fewer left in the hour none starts. Its exit code decides: a settled state (0, 1,
   3, 5, 6) ends the wait with the state its last line names as the outcome (`green`,
   `failed`, `none`, `clean`, `findings`, `unable`, `idle`, `mergeable`,
   `conflicting`, `moved`, `merged`, `closed`); 8, not settled, does nothing until the
   deadline, which ends it as `timeout`, with the state last read; 2, a read that failed
   outright, ends it as `error` after three in a row.
 - **Outages.** Exit 7, a read that looks like GitHub being unavailable, suspends the
-  deadline. Once reads have looked so for `outage_window` (four minutes, the in-turn
+  deadline: an outage shorter than `outage_window` moves it out by its own length once
+  GitHub answers again. Once reads have looked so for `outage_window` (four minutes, the in-turn
   script's own retry window), the wait follows `pr-wait.sh outage-ladder` (a try 15
   minutes on, then an hour after that, then four hours), each try reading as usual for
   up to `outage_window`: a settled read ends the wait, a pending one ends the outage
@@ -509,7 +511,10 @@ the turn:
   session`, never reported stale) until the session is open and idle again, then
   relayed, since resuming it would bring it back in the background after its owner closed
   it. A wait registered `--in-place` is never resumed or stopped either, whatever its row
-  says, but on a background row its hold is reported stale like any other.
+  says, but on a background row its hold is reported stale like any other, and so is a
+  row with no kind, which can't say it isn't a terminal one. The session's root and `PATH`
+  ride on the wait's event, so a session whose only record was the wait still wakes in
+  its own root, under its own `PATH`.
 - **Seen from outside.** `status` lists each open wait with its deadline and last read,
   marks it `OVERDUE` once its deadline (in an outage, its next try), plus
   `outage_window` and `wait_grace`, has passed with the wait still open, which a running
@@ -785,7 +790,7 @@ budget of its own.
 | `pr_poll` | `true` | `false` turns the direct poll off, leaving the feed and the sweep |
 | `pr_poll_interval` | `15` | Seconds between direct polls (at least 5), less three seconds of slack for launchd's firings. The job fires every 15 seconds, so the pace rounds to its firings: up to 18 polls every 15 seconds, 19 to 33 every 30, and so on. Above 18 it slows the poll without a new plist |
 | `graphql_reserve` | `1000` | GraphQL points of the hourly budget the direct poll leaves to the sessions: it slows down to stay above them, and waits for the reset at them |
-| `rest_reserve` | `1000` | REST requests of the hourly budget the direct poll leaves: at or below it, the poll marks no PR to be read, and the feed and the sweep carry on |
+| `rest_reserve` | `1000` | REST requests of the hourly budget the direct poll and the wait reads leave: at or below it, the poll marks no PR to be read and no wait is read (a deadline passes only on a read), and the feed and the sweep carry on |
 | `sweep_interval` | `300` | Seconds between reads of each subscribed PR when no notification marks it |
 | `retry_window` | `1800` | Seconds an item a failed owner check dropped is checked again |
 | `owner_ttl` | `3600` | Seconds an owner check's yes is cached |

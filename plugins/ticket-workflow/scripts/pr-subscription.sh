@@ -8,7 +8,7 @@
 #   pr-subscription.sh subscribe <pr>
 #   pr-subscription.sh unsubscribe <pr> [--session <session id>]
 #   pr-subscription.sh usage-unwatch [--session <session id>]
-#   pr-subscription.sh wait <pr> --for ci|review --head <sha> [--timeout <dur>]
+#   pr-subscription.sh wait <pr> --for ci|review|mergeable --head <sha> [--timeout <dur>]
 #
 # <pr> is the PR's github.com URL (https://github.com/<owner>/<repo>/pull/<n>,
 # as gh pr create prints it) or <owner>/<repo>#<n>. Each acts for this
@@ -69,7 +69,7 @@ set -uo pipefail
 
 me=pr-subscription
 usage() {
-	echo "usage: pr-subscription.sh subscribe <pr> | unsubscribe <pr> [--session <session id>] | usage-unwatch [--session <session id>] | wait <pr> --for ci|review --head <sha> [--timeout <dur>]" >&2
+	echo "usage: pr-subscription.sh subscribe <pr> | unsubscribe <pr> [--session <session id>] | usage-unwatch [--session <session id>] | wait <pr> --for ci|review|mergeable --head <sha> [--timeout <dur>]" >&2
 	exit 2
 }
 say() { printf '%s: %s\n' "$me" "$*"; }
