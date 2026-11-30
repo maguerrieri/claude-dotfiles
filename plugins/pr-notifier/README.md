@@ -754,8 +754,9 @@ printf '%s' "$briefing" | "$HOME/.local/bin/pr-notifier" antigravity launch --di
   share a conversation. With no spawner, a pending wake goes to a `check` instead.
 - **Deliver** starts a turn with the wake text as its prompt (on the runner's stdin, never
   an argument of the runner's) and answers 0 once `agy`'s stream opens with `init`, once
-  the turn is still running after a minute (a slow start is no failure while the turn
-  goes on, or the wake would go again as a second turn), or once the turn has ended as a
+  the turn is still running after a minute, its runner alive (a slow start is no failure
+  while the turn goes on, or the wake would go again as a second turn; a runner killed
+  before `init` is), or once the turn has ended as a
   turn that ran does (exit 0 or 3). A turn that ends any other way before `init` (a
   conversation `agy` no longer has: it ends at once, exit 1, `conversation "<id>" not
   found`, tested) is a failure, retried after the usual backoff, as is a runner that
