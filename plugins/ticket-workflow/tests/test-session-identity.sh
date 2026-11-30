@@ -30,7 +30,8 @@ plugin=$(cd "$here/.." && pwd)
 spawn_plugin=$(cd "$plugin/../spawn" && pwd)
 skill="$plugin/skills/ticket-workflow"
 roles_dir=$(mktemp -d)
-trap 'rm -rf "$roles_dir"' EXIT
+fixture_dir=$(mktemp -d)
+trap 'rm -rf "$roles_dir" "$fixture_dir"' EXIT
 . "$here/lib.sh"
 
 # The one form every doc runs the script in, and the foreign-implementer
@@ -229,7 +230,7 @@ record 1 "scan: the old session-id lookup" "$(scan_fixture 'sid="${CLAUDE_CODE_S
 record 1 "scan: Antigravity's conversation id named" "$(scan_fixture '[ -n "$ANTIGRAVITY_CONVERSATION_ID" ] && echo pinned')"
 # The foreign form, in a file at the foreign-implementer skill's path and in
 # any other.
-foreign_fixture="$roles_dir/skills/foreign-implementer/SKILL.md"
+foreign_fixture="$fixture_dir/skills/foreign-implementer/SKILL.md"
 mkdir -p "${foreign_fixture%/*}"
 scan_foreign_fixture() { # scan_foreign_fixture <block text>
 	printf '```bash\n%s\n```\n' "$1" >"$foreign_fixture"

@@ -2,6 +2,6 @@
   "name": "ticket-workflow",
   "description": "End-to-end issue workflow (make/start/finish/spawn/epic) with a pluggable tracker (GitHub Issues or Jira) and profile",
   "author": {
-    "name": "Mario Guerrieri"
+    "name": "Mari Guerrieri"
   }
 }

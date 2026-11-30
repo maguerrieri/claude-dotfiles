@@ -213,14 +213,24 @@ record 1 "implementer: past 256 KiB after the charter, injected again" \
 	"$(injected "$(run_hook implementer PreInvocation "$(invocation_payload 0 "$transcript")")" | grep -c '^# Role: Implementer')"
 jq -nc --arg c "$text" '{type: "SYSTEM_MESSAGE", content: $c}' >>"$transcript"
 record "" "implementer: a newer copy at the end counts again" "$(run_hook implementer PreInvocation "$(invocation_payload 0 "$transcript")")"
-# The distance is from the copy itself, not from the start of its line (GNU
-# grep -b without -o), and a transcript holding a NUL is still read.
-printf '%s' "$filler$filler" >"$transcript"
-printf '%s' "$text" >>"$transcript"
-record "" "implementer: a copy at the end of one long line counts" "$(run_hook implementer PreInvocation "$(invocation_payload 0 "$transcript")")"
+# Only an injected record counts: the charter's words in the model's reply, or
+# in a command's output, don't.
+jq -nc --arg c "$text" '{type: "PLANNER_RESPONSE", content: ("It says: " + $c)}' >"$transcript"
+jq -nc --arg c "$text" '{type: "GENERIC", content: $c}' >>"$transcript"
+record 1 "implementer: the charter quoted in a reply or a command's output doesn't count" \
+	"$(injected "$(run_hook implementer PreInvocation "$(invocation_payload 0 "$transcript")")" | grep -c '^# Role: Implementer')"
+jq -nc --arg c "$(jq -nc --arg c "$text" '{type: "SYSTEM_MESSAGE", content: $c}')" '{type: "PLANNER_RESPONSE", content: $c}' >"$transcript"
+record 1 "implementer: a quoted system-message record doesn't count" \
+	"$(injected "$(run_hook implementer PreInvocation "$(invocation_payload 0 "$transcript")")" | grep -c '^# Role: Implementer')"
+# A transcript holding a NUL is still read.
 printf 'x\000y\n' >"$transcript"
-printf '%s\n' "$text" >>"$transcript"
+jq -nc --arg c "$text" '{type: "SYSTEM_MESSAGE", content: $c}' >>"$transcript"
 record "" "implementer: a transcript holding a NUL is still read" "$(run_hook implementer PreInvocation "$(invocation_payload 0 "$transcript")")"
+# An unreadable transcript injects.
+chmod 000 "$transcript"
+record 1 "implementer: an unreadable transcript injects" \
+	"$(injected "$(run_hook implementer PreInvocation "$(invocation_payload 0 "$transcript")")" | grep -c '^# Role: Implementer')"
+chmod 600 "$transcript"
 
 # A planner or coordinator also gets its one-line reminder, every turn.
 out=$(injected "$(run_hook planner PreInvocation "$(invocation_payload 0)")")
@@ -233,12 +243,16 @@ record 0 "coordinator, charter in the transcript: no charter" "$(printf '%s\n' "
 
 # --- role-marker.sh writes the marker these read -----------------------------
 
+# As the foreign-implementer skill runs it: the spawner's Claude Code ids
+# stripped, so the script keys on the conversation (test-session-identity.sh
+# runs the skill's own lines).
 rm -rf "$roles_dir"
 env -i PATH="$PATH" HOME="$tmp/home" CLAUDE_SESSION_ROLES_DIR="$roles_dir" ANTIGRAVITY_CONVERSATION_ID="$cid" \
-	CLAUDE_CODE_SESSION_ID=the-spawner "$BASH" "$plugin/scripts/role-marker.sh" pin implementer --issue 395
-record "implementer|issue: 395|" "role-marker.sh keys on ANTIGRAVITY_CONVERSATION_ID, not an inherited Claude Code id" \
+	CLAUDE_CODE_SESSION_ID=the-spawner CLAUDE_SESSION_ID=the-spawner \
+	env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_SESSION_ID "$BASH" "$plugin/scripts/role-marker.sh" pin implementer --issue 395
+record "implementer|issue: 395|" "role-marker.sh, Claude Code's ids stripped, keys on ANTIGRAVITY_CONVERSATION_ID" \
 	"$(tr '\n' '|' <"$roles_dir/$cid" 2>/dev/null)"
-record no "role-marker.sh leaves the spawner's marker alone" "$([ -e "$roles_dir/the-spawner" ] && echo yes || echo no)"
+record no "role-marker.sh then leaves the spawner's marker alone" "$([ -e "$roles_dir/the-spawner" ] && echo yes || echo no)"
 out=$(printf '%s' "$(command_payload "$spawn")" | (cd "$plugin" && CLAUDE_SESSION_ROLES_DIR="$roles_dir" PLUGIN_ROOT="$plugin" bash ./hooks/antigravity-hook.sh PreToolUse))
 record deny "round trip: a self-pin, then the guard" "$(decision "$out")"
 
@@ -249,7 +263,7 @@ record deny "round trip: a self-pin, then the guard" "$(decision "$out")"
 
 claude_manifest="$plugin/.claude-plugin/plugin.json"
 agy_manifest="$plugin/.antigravity-plugin/plugin.json"
-for field in name description author; do
+for field in name description; do
 	record "$(jq -c ".$field" "$claude_manifest")" "form: the Antigravity manifest's $field matches Claude Code's" \
 		"$(jq -c ".$field" "$agy_manifest" 2>/dev/null)"
 done

@@ -32,8 +32,8 @@ parent's session, so the PreToolUse hook denies its marker write.
 Every marker read and write goes through the plugin's `scripts/role-marker.sh`
 (the skill's Session roles; `role-marker.md` has the detail), which finds this session's id itself: the
 harness's `CLAUDE_CODE_SESSION_ID` (Claude Code 2.1.132+), else the
-`CLAUDE_SESSION_ID` this plugin's SessionStart hook exports on older CLIs
-(on Antigravity, `ANTIGRAVITY_CONVERSATION_ID` comes first). The
+`CLAUDE_SESSION_ID` this plugin's SessionStart hook exports on older CLIs,
+else Antigravity's `ANTIGRAVITY_CONVERSATION_ID`. The
 commands below run it from `$CLAUDE_TICKET_WORKFLOW_ROOT`, which the same hook
 sets. If that variable is empty, a command stops with `parameter not set`
 (bash says `parameter null or not set`);

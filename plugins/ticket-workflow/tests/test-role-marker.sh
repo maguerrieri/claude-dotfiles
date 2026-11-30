@@ -180,12 +180,15 @@ record "child=planner| parent=implementer| exit 0" "id: CLAUDE_SESSION_ID when t
 	"$(pin_with CLAUDE_SESSION_ID=child)"
 record "child=planner| parent=implementer| exit 0" "id: an empty harness id falls back" \
 	"$(pin_with CLAUDE_CODE_SESSION_ID= CLAUDE_SESSION_ID=child)"
-# On Antigravity, the conversation's id wins: agy started from a Claude Code
-# session hands that session's id down to its own shells.
-record "child=planner| parent=implementer| exit 0" "id: ANTIGRAVITY_CONVERSATION_ID wins over an inherited Claude Code id" \
-	"$(pin_with ANTIGRAVITY_CONVERSATION_ID=child CLAUDE_CODE_SESSION_ID=parent CLAUDE_SESSION_ID=parent)"
-record "child=planner| parent=implementer| exit 0" "id: an empty ANTIGRAVITY_CONVERSATION_ID falls back" \
-	"$(pin_with ANTIGRAVITY_CONVERSATION_ID= CLAUDE_CODE_SESSION_ID=child)"
+# Antigravity's conversation id comes last: Claude Code's own id still wins (a
+# Claude Code session started from an agy shell inherits the conversation id),
+# and the foreign-implementer skill strips Claude Code's ids to reach it.
+record "child=planner| parent=implementer| exit 0" "id: Claude Code's own id wins over an inherited conversation id" \
+	"$(pin_with CLAUDE_CODE_SESSION_ID=child ANTIGRAVITY_CONVERSATION_ID=parent)"
+record "child=planner| parent=implementer| exit 0" "id: ANTIGRAVITY_CONVERSATION_ID with no Claude Code id" \
+	"$(pin_with ANTIGRAVITY_CONVERSATION_ID=child)"
+record "child=planner| parent=implementer| exit 0" "id: empty Claude Code ids fall through to the conversation" \
+	"$(pin_with CLAUDE_CODE_SESSION_ID= CLAUDE_SESSION_ID= ANTIGRAVITY_CONVERSATION_ID=child)"
 record "parent=implementer| exit 1" "id: a conversation id that isn't a plain token" "$(pin_with ANTIGRAVITY_CONVERSATION_ID=../parent)"
 record "parent=implementer| exit 1" "id: none, nothing written" "$(pin_with)"
 record 1 "id: none says why" "$(grep -c 'no session id' "$tmp/err")"
