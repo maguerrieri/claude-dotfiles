@@ -776,17 +776,21 @@ record drwx------ "codex: the default --out is a new private directory in the us
 record "" "no review bot's trigger phrase in the script or the charter" \
 	"$(grep -niE '@(codex|copilot|claude|coderabbitai|gemini)\b' "$script" "$charter")"
 
-# Only the reviewer's own setup may be recorded as unavailable, which passes
-# the gate; the script and the profile both say so, and nothing else in the
-# script ends `unavailable`.
+# `unavailable` is only ever the reviewer's own setup, decided before the run;
+# the script and the profile both say so, and nothing else in the script ends
+# `unavailable`.
 profile="$plugin/skills/ticket-workflow/profiles/default.md"
-record 1 "the header says only exit 6 may be recorded as unavailable" \
-	"$(grep -c '^# Exit codes. Only 6 may be recorded as the review being unavailable' "$script")"
-record 1 "the profile says only exit 6 is recorded as unavailable" \
-	"$(grep -c 'Only `unavailable` (exit 6) is ever' "$profile")"
-record 0 "no failed or timed-out review becomes an unavailable line" \
-	"$(grep -c 'failed | timed out> twice' "$profile")"
+record 1 "the header says 6 is only the reviewer's own setup" \
+	"$(grep -c "^# Exit codes. 6, unavailable, says the reviewer's own setup stopped the review," "$script")"
+record 1 "the profile says unavailable is checked before the review, never read from a run" \
+	"$(grep -c 'review, from `/`, never read from what a run printed.' "$profile")"
 record 1 "only unavailable() prints the unavailable state" \
 	"$(grep -c 'echo "local-review: unavailable' "$script")"
+# The local pass is an additional one: its findings go to ## Self-review, and
+# the bot review or the no-bot fallback stays the gate.
+record 1 "the profile makes the local pass additional, never the gate" \
+	"$(grep -c 'is no review round and costs none, and the bot review above, or the no-bot fallback, stays' "$profile")"
+record 0 "no Local review record type or answer groups remain" \
+	"$(grep -c 'Answering <' "$profile")"
 
 finish
