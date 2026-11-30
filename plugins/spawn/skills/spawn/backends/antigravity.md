@@ -52,6 +52,20 @@ report it, and the owner looks at that record. Never fall back to a Claude
 session for the unit: the caller chose the harness, and a session on another
 one does other work under the same name.
 
+**A ticket-workflow child also needs the plugin installed in Antigravity
+itself**, with `agy plugin install` into its own plugin directory
+(`~/.gemini/config/plugins/ticket-workflow`, the global install the owner
+chose on #374). The runner allows the workflow's scripts only from a copy
+outside the launch dir, since the agent can rewrite anything inside it without
+review (*What it may run*, below). A copy loaded from the launch dir's
+`.agents/plugins/` still gives the child the skill and the hooks, but every
+script call it makes goes to `agy`'s reviewers, which can refuse it and cut the
+turn off (`cutoff`, *How a turn ends*), and the runner's plugin check, which
+reads only the global install, records `not-installed`. The check above doesn't
+look for the install, since a unit that isn't ticket work doesn't need it, so a
+caller launching ticket work checks it, and `pr-notifier antigravity status
+<handle>`'s `.plugin.state` shows what the runner found.
+
 ## Find and resume before you spawn
 
 As on the local backend, a unit that may already have a session (a retried
@@ -224,8 +238,12 @@ expand them.
 - **What it may run.** Each turn's allow list is `command(git)` and
   `command(gh)`, which a headless `agy` needs to commit, push and open a PR at
   all, a rule for each ticket-workflow script by its path in a copy outside the
-  launch dir, and one for the pr-notifier's stable path (the pr-notifier
-  README, *Antigravity*, has the list). Every other command runs sandboxed
+  launch dir (the global install above, never a copy the agent can write), and
+  one for the pr-notifier's stable path covering only `wait`, `unwait`,
+  `subscribe`, `unsubscribe` and `status` (the pr-notifier README,
+  *Antigravity*, has the list). A unit can't launch or adopt another unit:
+  `antigravity launch` and `adopt` refuse to run inside a turn, and neither
+  they nor `wake` are on its list. Every other command runs sandboxed
   first and goes to `agy`'s own reviewers, and so does any compound command
   (`cd … &&`, a pipe, `; echo $?`), which matches no rule. A call the reviewers
   refuse ends the turn as `cutoff` (below). There is no deny list, as there is
