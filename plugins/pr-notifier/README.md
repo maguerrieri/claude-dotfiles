@@ -510,20 +510,28 @@ the turn:
   minutes on, then an hour after that, then four hours), each try reading as usual for
   up to `outage_window`: a settled read ends the wait, a pending or failed one ends the
   outage, and a failed last try ends it as `unavailable`.
-- **One rule for a wait's clocks after an outage**, which every read goes through before
-  anything is judged: after a read that looked like an outage, or while a ladder is
-  under way, the wait starts its `--settle` and `--idle` clocks afresh, as an in-turn
-  re-run after an exit 7 does, and from then on reads with `--no-age`, so the PR's age
-  can't stand in for `--settle` either. Time in an outage never counts toward them: the
-  rule can only make a wait wait longer, never end early, and applying it twice (a check
-  killed before it saved) comes out the same. Each ladder try's first read also renews
-  the deadline to that moment plus the timeout, as the in-turn re-run gets a fresh
+- **One rule: a wait the notifier holds ends as the same wait run in-turn would.** A
+  short run of outage-like reads (under `outage_window`) counts toward the wait's
+  `--settle` and `--idle` clocks and its deadline, as the in-turn script's own retries
+  inside a run do. An outage of `outage_window` or more is the in-turn exit 7, and each
+  ladder try is the in-turn re-run after it: the try starts the clocks afresh, reads
+  with `--no-age` from then on (so the PR's age can't stand in for `--settle`), and
+  renews the deadline to the try's start plus the timeout, as the re-run gets a fresh
   timeout, but never past the wait's **hard end**, its timeout plus six hours from
   registration; a timeout there says `cause=outages` (an ordinary one says
   `cause=deadline`). The hard end only caps renewals: a wait past it is still read, so
-  one whose host slept through it ends on what GitHub shows. Restarting was chosen over
-  moving the clocks by the outage's length: moving kept the progress a wait made before
-  an outage, but took more state, and broke three ways in #358's review. The owner
+  one whose host slept through it ends on what GitHub shows. Restarting only ever makes
+  a wait wait longer, never end early, and done twice (a check killed before it saved)
+  comes out the same. It was chosen over moving the clocks by the outage's length,
+  which kept a wait's progress but took more state and broke three ways in #358's
+  review.
+- **What that leaves, as in-turn.** After an outage, a wait may end as `timeout` where
+  an undisturbed one would have ended otherwise (green, `idle`, `moved`, `none`): treat
+  `timeout` as "go and read the PR". And an outage shorter than `outage_window` restarts
+  nothing, so a wait whose `--settle` or `--idle` window ran out during it can end
+  `none`, `idle` or `moved` on the first good read, exactly as the in-turn wait can.
+  That is parity with the in-turn path, and #377's required-checks hold still keeps a
+  required check from reading `none`. The owner
   decided this on #358: one schedule, held here for the waits it holds, and by the
   session's own one-shot wakes only on the in-turn path.
 - **What is durable before what.** A wait's end is queued as its session's event in
@@ -589,6 +597,15 @@ cwds, stop-then-resume), which are all `deliver_claude`'s; a check pass calls it
 session, and anything else that delivers to one session (#374's `wake`) takes the lock,
 loads the files, runs `prepare_delivery`, and calls it the same way. The wake text is the
 one `lib/wake.jq` renders for every harness, and an event with no PR renders no PR block.
+
+**An event no wake renders stays held.** A wake renders a held event with a PR ref
+(`<owner>/<repo>#<n>`) and a `usage-reset` (`rendered_def` in `bin/pr-notifier`, one
+definition). Any other event, such as a kind a harness adds before `lib/wake.jq`
+renders it, is never counted as carried: a wake that delivers other events leaves it
+held, a relay doesn't record it as sent, and a session holding only such events isn't
+woken at all (`hold … reason=nothing-renders`, reported stale like any other hold) rather
+than sent an empty wake on every check. A new kind reaches its session once
+`lib/wake.jq` renders it and `rendered_def` admits it.
 
 ## The usage-limit reset wake (#367)
 

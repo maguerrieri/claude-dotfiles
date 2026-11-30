@@ -86,20 +86,34 @@ the waits it holds, and the self-scheduled wakes stay only on the fallback path.
   failure, and the next step starts. After the last step fails, the wait ends with
   `outcome=unavailable`, and the session reports `blocked:` as the in-turn path does after
   its third 7.
-- **The clocks: restarted, not moved.** One rule, which every read goes through before
-  anything is judged: after a read that looked like an outage, or while a ladder is
-  under way, the wait starts its `--settle` and `--idle` clocks afresh (its clock file
-  rewritten as a new wait's), as an in-turn re-run after an exit 7 does, and reads with
-  `--no-age` from then on, so the PR's age can't stand in for `--settle`. Each ladder
-  try's first read renews the deadline to that moment plus the timeout, as the in-turn
-  re-run gets a fresh timeout, capped at the **hard end** (registration plus the timeout
-  plus six hours); a timeout there says `cause=outages`. The hard end only caps renewals:
-  a wait past it is still read and ends on what GitHub shows. Restarting only ever makes
-  a wait wait longer, never end early, and it is idempotent across a crash. Moving the
-  clocks by the outage's length, the first design, kept the progress made before an
-  outage but needed the time of the last read, and broke three ways in review: applied
-  twice after a crash, bypassed by `pr-wait.sh`'s age shortcut, and skipped by a branch
-  that cleared the outage first.
+- **The invariant: a wait the notifier holds ends as the same wait run in-turn would.**
+  A short run of outage-like reads (under `outage_window`) counts toward `--settle`,
+  `--idle` and the deadline, as the in-turn script's retries inside a run do. An outage
+  of `outage_window` or more is the in-turn exit 7, and each ladder try is the in-turn
+  re-run after it: the try starts the clocks afresh (the clock file rewritten as a new
+  wait's), reads with `--no-age` from then on so the PR's age can't stand in for
+  `--settle`, and renews the deadline to the try's start plus the timeout, capped at the
+  **hard end** (registration plus the timeout plus six hours); a timeout there says
+  `cause=outages`. The hard end only caps renewals: a wait past it is still read and
+  ends on what GitHub shows. Restarting only ever makes a wait wait longer, never end
+  early, and it is idempotent across a crash; the renewed deadline is kept in the state
+  as well as the registry, so a check killed between the two saves can't lose it.
+- **How it got here.** The first design moved the clocks and the deadline by the
+  outage's length. It kept the progress made before an outage but needed the time of the
+  last read, and broke three ways in review: applied twice after a crash, bypassed by
+  `pr-wait.sh`'s age shortcut, and skipped by a branch that cleared the outage first. The
+  second restarted the clocks after any outage-like read, which a single transient 502
+  triggers (`--once` doesn't retry), so sporadic 502s kept a review wait from ever
+  reaching `idle` and a checkless CI wait from reaching `none`. Restarting only at a
+  ladder try is the in-turn equivalent.
+- **What it leaves, as in-turn.** After an outage, a wait may end as `timeout` where an
+  undisturbed one would have ended otherwise: a timeout says the notifier couldn't tell
+  in time, and the session reads the PR itself. An outage shorter than `outage_window`
+  restarts nothing, so a wait whose `--settle` or `--idle` window ran out during it can
+  end `none`, `idle` or `moved` on the first good read, exactly as the in-turn wait can
+  today; #377's required-checks hold still keeps a required check from reading `none`.
+  Closing that would change `pr-wait.sh`'s own retry-and-settle behavior on both paths,
+  a follow-up of its own.
 - So a session parked on the notifier sets no wakes of its own for an outage: the
   notifier's single wake brings it the eventual outcome or the outage.
 
