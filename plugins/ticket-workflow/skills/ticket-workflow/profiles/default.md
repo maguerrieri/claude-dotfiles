@@ -134,7 +134,8 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
   running for five minutes (`--idle`), so no review is coming without a request (the stale-review
   rule below, or, after a recorded retry, the fallback). **3**: the head moved; wait on the new
   one. **4**: a timeout after 30 minutes, the last state named. **6**: the PR merged or closed
-  meanwhile. **2**: an error to fix, gh's message on stderr. Copilot is the default `--bot` and the only one it has a check for so far;
+  meanwhile. **2**: an error to fix, gh's message on stderr. **7**: GitHub looks unavailable,
+  so wait it out from a wake, as START Step 8 says. Copilot is the default `--bot` and the only one it has a check for so far;
   another bot is one function in the script (Codex's is #260). Until a bot has one, wait on CI
   (`pr-wait.sh ci`) and then read its threads.
 
@@ -704,7 +705,9 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
   child's briefing is its user turn, so the cap is where the override has to live. It forbids
   only a *periodic* re-check of the child's own PR: waiting in-turn for CI or for a pending
   Copilot review (`scripts/pr-wait.sh`, START Step 8 and `REVIEW_BOT`) is not a check-in, and one-shot notification Routines a briefing
-  asks for (a spawner's own wake-up channel) are not either. A repo-level
+  asks for (a spawner's own wake-up channel) are not either, and nor are the at most three
+  one-shot wakes START Step 8 has a session set to re-run a wait that GitHub was unavailable for
+  (`pr-wait.sh`'s exit 7), which stop as soon as the wait runs. A repo-level
   `.claude/skills/steward/SKILL.md` cannot carry the same override: the harness ranks that file as
   repository content, below its own never-rules, and the check-in rule says to never cancel the
   check-in early.

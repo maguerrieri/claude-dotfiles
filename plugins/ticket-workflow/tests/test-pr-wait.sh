@@ -323,21 +323,28 @@ before=$SECONDS
 PR_WAIT_RETRY_DELAY=1 STUB_FAIL=boom run ci 7 --head "$A" --interval 0 >/dev/null
 record yes 'errors: the retry delay doubles (1s, then 2s)' "$([ $((SECONDS - before)) -ge 3 ] && echo yes || echo no)"
 
-# GitHub briefly unavailable gets a longer budget, still bounded.
-record "ci #7 aaaaaaaaaaaa: error a read failed 8 times in a row: HTTP 502: Bad Gateway|exit 2" \
-	'errors: a 5xx is retried longer (PR_WAIT_TRANSIENT_ATTEMPTS)' "$(STUB_FAIL='HTTP 502: Bad Gateway' run ci 7 --head "$A" --interval 0)"
+# GitHub briefly unavailable gets a longer budget, still bounded, and then
+# its own exit (7): the caller tries again later from a wake of its own.
+record "ci #7 aaaaaaaaaaaa: unavailable GitHub looks unavailable (a read failed 8 times in a row: HTTP 502: Bad Gateway); try again later|exit 7" \
+	'errors: a 5xx is retried longer (PR_WAIT_TRANSIENT_ATTEMPTS), then exit 7' "$(STUB_FAIL='HTTP 502: Bad Gateway' run ci 7 --head "$A" --interval 0)"
 record 8 'errors: eight tries' "$(calls)"
 record 1 'errors: and says so' "$(grep -c 'read failed (try 1 of 8)' "$tmp/err")"
+record 1 'errors: the outage line goes to stderr too' "$(grep -c 'unavailable GitHub looks unavailable' "$tmp/err")"
 for msg in 'HTTP 429: Too Many Requests' 'You have exceeded a secondary rate limit (HTTP 403)' \
 	'Post "https://api.github.com/graphql": dial tcp: lookup api.github.com: no such host' 'read: connection reset by peer'; do
-	record 3 "errors: transient: $msg" "$(PR_WAIT_TRANSIENT_ATTEMPTS=3 PR_WAIT_ATTEMPTS=1 STUB_FAIL="$msg" run ci 7 --head "$A" --interval 0 >/dev/null; calls)"
+	got=$(PR_WAIT_TRANSIENT_ATTEMPTS=3 PR_WAIT_ATTEMPTS=1 STUB_FAIL="$msg" run ci 7 --head "$A" --interval 0)
+	record "3 tries, exit 7" "errors: transient: $msg" "$(calls) tries, ${got##*|}"
 done
-record 1 'errors: a 404 is not transient' "$(PR_WAIT_ATTEMPTS=1 STUB_FAIL='gh: Not Found (HTTP 404)' run ci 7 --head "$A" --interval 0 >/dev/null; calls)"
+got=$(PR_WAIT_ATTEMPTS=1 STUB_FAIL='gh: Not Found (HTTP 404)' run ci 7 --head "$A" --interval 0)
+record "1 tries, exit 2" 'errors: a 404 is not transient, so it is an error to fix' "$(calls) tries, ${got##*|}"
 before=$SECONDS
-record "ci #7 aaaaaaaaaaaa: timeout after 2s; last: a read failing: HTTP 502: Bad Gateway|exit 4" \
-	"errors: a retry that would run past --timeout ends the wait there" \
+record "ci #7 aaaaaaaaaaaa: unavailable GitHub looks unavailable (a read still failing at the 2s deadline: HTTP 502: Bad Gateway); try again later|exit 7" \
+	"errors: an outage still failing at the deadline is exit 7 too" \
 	"$(PR_WAIT_RETRY_DELAY=5 STUB_FAIL='HTTP 502: Bad Gateway' run ci 7 --head "$A" --interval 0 --timeout 2s)"
 record yes 'errors: at once, not after the retry delay' "$([ $((SECONDS - before)) -le 3 ] && echo yes || echo no)"
+record "ci #7 aaaaaaaaaaaa: timeout after 2s; last: a read failing: boom|exit 4" \
+	"errors: any other failure at the deadline is a timeout" \
+	"$(PR_WAIT_RETRY_DELAY=5 STUB_FAIL=boom run ci 7 --head "$A" --interval 0 --timeout 2s)"
 
 fx "commits_${A}_check-runs" "$(runs hooks:completed:success)"
 fx "commits_${A}_status" "$(statuses)"
