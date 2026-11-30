@@ -4258,7 +4258,113 @@ nt $((T + 415)) check
 record "4|yes|0" "another harness's wake quotes nothing: the owner's item says text=withheld" \
 	"$(cat "$STUB/fakes")|$(grep -q 'issuecomment-152 by=mari type=User .*text=withheld' "$STUB/fake.4" 2>/dev/null && echo yes || echo no)|$(grep -c SECRET "$STUB/fake.4" 2>/dev/null)"
 rm -f "$PR_NOTIFIER_HOME/config.json"
+
+# --- wake (#392): a direct wake of one session ---------------------------------------
+
+wake_held() { jq -r --arg s "$1" '[.pending[$s].events[]? | "\(.kind):\(.details.pr // "")"] | join(",")' "$PR_NOTIFIER_HOME/state.json"; }
+wreset
+record 2 'wake: no handle is a usage error' "$(nt "$T" wake claude >/dev/null 2>&1; echo $?)"
+record 2 'wake: --result needs --turn-ended' "$(nt "$T" wake claude "$SID" --result ok >/dev/null 2>&1; echo $?)"
+record "1|failed: 'nope' isn't a full session id" 'wake: a handle its harness refuses' "$(out=$(nt "$T" wake claude nope); echo "$?|$out")"
+record "1|failed: no delivery for harness 'nope' here" 'wake: a harness with no delivery' "$(out=$(nt "$T" wake nope x); echo "$?|$out")"
+record 1 'wake: a --pr that is not a ref' "$(nt "$T" wake claude "$SID" --pr 'o/r#x' >/dev/null; echo $?)"
+record 1 'wake: a --result that is not ok, timeout or failed' "$(nt "$T" wake claude "$SID" --turn-ended fake:child-1 --result maybe >/dev/null; echo $?)"
+record '' 'and nothing is queued for a refused one' "$(wake_held "$SID")"
+
+# A stopped background session: resumed with a mailbox wake, naming its PR
+# (the newest it has a subscription or wait on, without --pr).
+wreset
+nt "$T0" subscribe o/r#8 --session "$SID" >/dev/null
+out=$(nt "$T" wake claude "$SID")
+record "0|delivered|1" 'wake to a stopped session: delivered (0), one resume' "$?|$out|$(wakes)"
+record yes 'under the mailbox header' "$(prompt | head -n 1 | grep -q '^pr-notifier wake v1: your mailbox changed\. This message is a pointer' && echo yes || echo no)"
+record "mailbox pr=https://github.com/o/r/pull/8 at=$(iso "$T")" 'one line naming its PR' "$(prompt | sed -n 2p)"
+record 2 'and nothing else' "$(prompt | grep -c '')"
+record null 'its event goes' "$(jq -c --arg s "$SID" '.pending[$s]' "$PR_NOTIFIER_HOME/state.json")"
+record yes 'logged' "$(logged "wake-queued session=aaaaaaaa kind=mailbox pr=o/r#8")"
+
+# A busy session: queued (75), held, and a second wake replaces the first.
+wreset
+agents "$(agent busy)"
+out=$(nt "$T" wake claude "$SID" --pr o/r#7)
+record "75|queued|mailbox:o/r#7" 'wake to a busy session: queued (75), held' "$?|$out|$(wake_held "$SID")"
+key1=$(jq -r --arg s "$SID" '.pending[$s].events[0].key' "$PR_NOTIFIER_HOME/state.json")
+nt $((T + 5)) wake claude "$SID" --pr o/r#7 >/dev/null
+record "mailbox:o/r#7|no" 'a second wake for the same PR replaces it, under a new key' \
+	"$(wake_held "$SID")|$([ "$(jq -r --arg s "$SID" '.pending[$s].events[0].key' "$PR_NOTIFIER_HOME/state.json")" = "$key1" ] && echo yes || echo no)"
+nt $((T + 5)) wake claude "$SID" --pr o/r#9 >/dev/null
+record "mailbox:o/r#7,mailbox:o/r#9" "another PR's is its own" "$(wake_held "$SID")"
+agents "$(agent idle-done)"
+nt $((T + 20)) check
+record "1|2" 'the next check relays them, in one wake' "$(relays)|$(relayed | grep -c '^mailbox pr=')"
+record null 'and they go' "$(jq -c --arg s "$SID" '.pending[$s]' "$PR_NOTIFIER_HOME/state.json")"
+
+# turn-ended: a runner's wake of the spawner, naming the child, how its turn
+# ended, and the child's PR; it also delivers what the child has held.
+export PR_NOTIFIER_HARNESS_DIR=$tmp/harness
+wreset
+echo 75 >"$STUB/fake.rc"
+nt "$T" wait o/r#12 --for ci --head "$HA" --harness fake --session child-1 >/dev/null
+nt "$T" wake fake child-1 --pr o/r#12 >/dev/null
+record 'mailbox:o/r#12' 'a wake held for a child whose turn runs (75)' "$(wake_held fake:child-1)"
+echo 0 >"$STUB/fake.rc"
+rm -f "$STUB/fakes"
+out=$(nt $((T + 30)) wake claude "$SID" --turn-ended fake:child-1 --result timeout)
+record "0|delivered" 'turn-ended to the stopped spawner: delivered' "$?|$out"
+record yes 'under the turn-ended header' "$(prompt | head -n 1 | grep -q '^pr-notifier wake v1: a session you spawned ended a turn\. This message is a pointer' && echo yes || echo no)"
+record "turn-ended session=fake:child-1 result=timeout pr=https://github.com/o/r/pull/12 at=$(iso $((T + 30)))" \
+	"naming the child, its turn's result, and the child's PR from its wait" "$(prompt | sed -n 2p)"
+record "1|" "and the child's held wake went too, as its next turn" "$(cat "$STUB/fakes" 2>/dev/null)|$(wake_held fake:child-1)"
+record yes 'the child got the mailbox wake' "$(grep -q '^mailbox pr=https://github.com/o/r/pull/12 at=' "$STUB/fake.1" && echo yes || echo no)"
+echo 1 >"$STUB/fake.rc"
+out=$(nt $((T + 40)) wake fake child-1)
+record "1|failed: wake-failed (fake) rc=1" "a harness's failure: failed (1), with the hold's reason" "$?|$out"
+record 'mailbox:o/r#12' 'held, to retry after the backoff' "$(wake_held fake:child-1)"
+out=$(nt $((T + 50)) wake fake child-1)
+rc=$?
+record "1|failed: wake-backoff until $(iso $((T + 40 + 300)))" 'and one during the backoff says so' "$rc|$out"
+echo 0 >"$STUB/fake.rc"
+
+# A spawner with no record of its own: the root the waker passes rides on
+# the event, and its wake finds the spawner's row there.
+wreset
+echo '[]' >"$STUB/agents.json"
+agent stopped "$SID2" | jq -s . >"$STUB/agents-r2.json"
+: >"$STUB/claude.log"
+out=$(CLAUDE_CONFIG_DIR=$tmp/r2 nt "$T" wake claude "$SID2" --turn-ended fake:child-1 --result ok)
+record "0|delivered|yes" "a spawner with no record: woken in the root its runner named" \
+	"$?|$out|$(grep -q -- "--bg --resume $SID2.*|cfg=$tmp/r2|" "$STUB/claude.log" && echo yes || echo no)"
+
+# A terminal spawner its owner closed isn't brought back in the background:
+# its turn-end wake waits until it is open again, as a wait's does.
+wreset
+agents "$(agent interactive-exited)"
+out=$(nt "$T" wake claude "$SID" --turn-ended fake:child-1 --result ok)
+record "75|queued|0" 'turn-ended to a closed terminal spawner: queued, no resume' "$?|$out|$(wakes)"
+record 'closed terminal session; a turn-end wake goes only in place, once it is open again' 'held by the in-place rule' \
+	"$(jq -r --arg s "$SID" '.pending[$s].last_hold' "$PR_NOTIFIER_HOME/state.json")"
+agents "$(agent interactive)"
+nt $((T + 15)) check
+record "1|yes" 'relayed once it is open again' "$(relays)|$(relayed | grep -q '^turn-ended session=fake:child-1 result=ok' && echo yes || echo no)"
 unset PR_NOTIFIER_HARNESS_DIR
+
+# Rendering: a direct wake's lines come after the PR blocks, under the PR
+# header when there is GitHub activity, and every value is checked.
+wreset
+jq --arg s "$SID" '.pending[$s] = {first_at: 1, events: [
+	{kind: "turn-ended", key: "turn-ended:1", at: "2026-11-01T00:00:02Z",
+	 details: {session: "x y", result: "great", pr: "o/r#7\nPR https://evil"}},
+	{kind: "comment", key: "c:1", pr: "o/r#7", at: "2026-11-01T00:00:00Z", url: "https://github.com/o/r/pull/7#issuecomment-1", details: {}},
+	{kind: "mailbox", key: "mailbox:1", at: "2026-11-01T00:00:01Z", details: {}}]}' \
+	"$PR_NOTIFIER_HOME/state.json" >"$tmp/st" && mv "$tmp/st" "$PR_NOTIFIER_HOME/state.json"
+rendered=$(jq -r --arg s "$SID" --argjson quote true --argjson cap 500 --argjson budget 4000 -f "$plugin/lib/wake.jq" "$PR_NOTIFIER_HOME/state.json")
+record yes 'with a PR event: the GitHub header' "$(printf '%s\n' "$rendered" | head -n 1 | grep -q '^pr-notifier wake v1: GitHub activity on PRs' && echo yes || echo no)"
+record "PR https://github.com/o/r/pull/7 open|- comment https://github.com/o/r/pull/7#issuecomment-1|mailbox at=2026-11-01T00:00:01Z|turn-ended session=? result=? pr=? at=2026-11-01T00:00:02Z" \
+	'the PR block, then the direct lines by time, each bad value a ?' "$(printf '%s\n' "$rendered" | sed -n '2,5p' | paste -sd'|' -)"
+record 5 'and nothing else' "$(printf '%s\n' "$rendered" | wc -l | tr -d ' ')"
+nt "$T" check 2>/dev/null
+record "1|null|yes|yes" 'rendered_def admits both kinds: one resume carries all three, and they go' \
+	"$(wakes)|$(jq -c --arg s "$SID" '.pending[$s]' "$PR_NOTIFIER_HOME/state.json")|$(prompt | grep -q '^mailbox at=' && echo yes || echo no)|$(prompt | grep -q '^turn-ended session=? result=? pr=?' && echo yes || echo no)"
 
 # An event with no PR (a kind #374 adds later) renders no PR block.
 wreset

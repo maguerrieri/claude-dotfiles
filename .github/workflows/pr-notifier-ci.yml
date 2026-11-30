@@ -19,6 +19,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Notifier tests (stubbed gh and claude; also checks the vendored owner-check.sh)
         run: bash plugins/pr-notifier/tests/test-pr-notifier.sh
+      - name: Antigravity runner tests (stubbed agy and claude)
+        run: bash plugins/pr-notifier/tests/test-agy-runner.sh
       - name: Install tests (stubbed launchctl and security)
         run: bash plugins/pr-notifier/tests/test-install.sh
 
@@ -31,3 +33,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install tests under /bin/bash 3.2
         run: PATH="/bin:/usr/bin:/usr/sbin:/sbin:$(dirname "$(command -v jq)")" /bin/bash plugins/pr-notifier/tests/test-install.sh
+      - name: Antigravity runner tests under /bin/bash 3.2
+        run: PATH="/bin:/usr/bin:/usr/sbin:/sbin:$(dirname "$(command -v jq)")" /bin/bash plugins/pr-notifier/tests/test-agy-runner.sh

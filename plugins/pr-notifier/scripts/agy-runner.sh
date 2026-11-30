@@ -298,8 +298,9 @@ cmd_deliver() {
 	# A turn is running: the wake waits for it, so two turns never share the
 	# conversation. pending tells the runner, at its turn's end, that one did.
 	if holder_live "$h"; then
+		# A check retries a held wake every 15 seconds: logged once a turn.
+		[ -f "$state/$h/pending" ] || log "$h" "pending: a wake came during the turn"
 		: >"$state/$h/pending"
-		log "$h" "pending: a wake came during the turn"
 		exit 75
 	fi
 	if [ -z "$(jq -r '.conversation_id // empty' "$(record "$h")")" ]; then
@@ -350,8 +351,13 @@ Session handle: $h"
 		"$agy_bin" "${args[@]}" </dev/null 2>"$d/turn.err") | watch_init "$h"
 	rc=${PIPESTATUS[0]}
 	case $rc in 0) result=ok ;; 3) result=timeout ;; *) result=failed ;; esac
+	# For people to read, never for a decision: agy's error line (it can print
+	# warnings first), else its last line.
 	err=
-	[ "$rc" -eq 0 ] || err=$(head -n 1 "$d/turn.err" 2>/dev/null | head -c 200 | LC_ALL=C tr -d '\000-\037\177')
+	if [ "$rc" -ne 0 ]; then
+		err=$(grep -m 1 '^error' "$d/turn.err" 2>/dev/null || grep -v '^[[:space:]]*$' "$d/turn.err" 2>/dev/null | tail -n 1)
+		err=$(printf '%s' "$err" | head -c 200 | LC_ALL=C tr -d '\000-\037\177')
+	fi
 	rm -f "$d/turn.err"
 	edit_record "$h" --argjson rc "$rc" --arg r "$result" --arg e "$err" --arg at "$(now_iso)" '
 		.last = ((.turn // {}) + {ended_at: $at, rc: $rc, result: $r} + (if $e == "" then {} else {error: $e} end))
