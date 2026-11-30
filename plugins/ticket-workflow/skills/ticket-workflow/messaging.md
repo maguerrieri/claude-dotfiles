@@ -346,11 +346,12 @@ either direction, as it doesn't reach a cloud child. Its edge works so:
   #418) each mean it was cut off mid-step. The runner reads `cutoff` from a
   count of denied actions in the turn's result, and can miss a cancel, so
   keep a backstop: an `ok`
-  turn counts as cut off when the child was mid-work and the turn left
-  nothing to show for it: its newest ping on its PR (or issue) isn't a
-  `done:`, `blocked:` or `declined:` for its current head, the turn posted no
-  new ping, and `pr-notifier status --json` shows no open wait of the
-  child's. A child that had handed back, or replied to the owner after
+  turn counts as cut off when the child was mid-work at its end: its newest
+  ping on its PR (or issue) isn't a `done:`, `blocked:` or `declined:` posted
+  after its PR's current head was committed (the comment's `created_at`
+  against the head commit's committer date; a `pushed:`, `resumed:` or
+  `filed:` is mid-work), and `pr-notifier status --json` shows no open wait
+  of the child's. A child that had handed back, or replied to the owner after
   doing so, isn't cut off, and a wait that ended just before your read wakes
   the child itself, so a second wake from you is only a repeat it handles.
   For any cut-off turn: when its PR's head still has CI running or a requested

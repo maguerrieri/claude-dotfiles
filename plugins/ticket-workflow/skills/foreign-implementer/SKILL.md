@@ -27,8 +27,8 @@ isn't for you. Follow the ticket-workflow skill's START instead.
 
 ## Where the files are
 
-`<root>` is this plugin's root: the directory two levels above this file, the
-one holding `skills/` and `scripts/`. Read each file below whole, by its
+`<root>` is this plugin's root: two levels above the directory holding this
+file (`../..` from it), the one holding `skills/` and `scripts/`. Read each file below whole, by its
 absolute path:
 
 - `<root>/skills/ticket-workflow/SKILL.md`: Step 0 (it selects the tracker and
@@ -76,13 +76,22 @@ run the rest:
   git …`, `… | jq …`): split each into one call per command, and read a
   command's exit status from what your harness reports. Where one command
   needs a value from another (a head sha, a PR number), run the first, read
-  its output, and write the value into the second yourself.
+  its output, and write the value into the second yourself. Two compound forms
+  are allowed, both below, and both go to the reviewers.
 - **Each command names its target**, since your working directory may not be
-  the PR's repo: `git -C <worktree> <args>` for everything in your worktree
-  (`git -C <checkout> worktree add …` to make it), `gh <args> -R
-  <owner>/<repo>`, and `-R <owner>/<repo>` on each script that takes it
-  (`pr-wait.sh`, `owner-review.sh`, `owner-check.sh`, `owner-comment.sh`). A
-  `--jq` filter stays inside its `gh` call, as the files write it.
+  the PR's repo:
+  - `git -C <worktree> <args>` for everything in your worktree (`git -C
+    <checkout> worktree add …` to make it);
+  - `gh pr`, `gh issue` and `gh repo` with `-R <owner>/<repo>`;
+  - `gh api`, which takes no `-R`, with the owner and repo written into its
+    path and fields (`repos/<owner>/<repo>/…`, `-f owner=<owner> -f
+    repo=<repo>`) in place of the `{owner}` and `{repo}` placeholders the
+    files use, which `gh` would fill from your working directory. A `--jq`
+    filter stays inside its `gh` call, as the files write it;
+  - each script as its own usage line says: `pr-wait.sh … -R
+    <owner>/<repo>`; `owner-check.sh`, `owner-comment.sh` and
+    `trusted-author.sh` with `-R <host>/<owner>/<repo>` (`github.com/…` for
+    most); `owner-review.sh` with the PR's URL, which names its repo.
 - **The workflow's scripts as `bash <root>/scripts/<name>.sh <args>`**, with
   `<root>` written out as an absolute path, not a variable or `~` (quoting it
   is fine). The runner's allow list for each turn covers exactly that form for
@@ -101,14 +110,19 @@ run the rest:
 - **A command that can't name a directory** (the project's tests, a build)
   runs with your worktree as its working directory: by your harness's own
   working-directory option for the call, where it has one, or because you
-  were launched or resumed in the worktree. Otherwise `cd <worktree> &&
-  <command>` is the one compound form allowed, and expect it to go to the
-  reviewers. Never run one from another directory, where it tests someone
-  else's checkout.
-- **Input on stdin**: `trusted-author.sh`, `branch-name.sh` and `commit-id.sh`
-  take their value through the quoted heredoc START Step 2 shows, which keeps
-  it off the command line. Whether an allow rule matches a call with a heredoc is
-  untested, so expect those calls to go to the reviewers.
+  were launched or resumed in the worktree. Otherwise run it as `cd
+  <worktree> && <command>`, the first compound form allowed. Never run one
+  from another directory, where it tests someone else's checkout.
+- **`REVIEW_BOT`'s read-only queries** (the round count, the gates' reads),
+  which pipe a paginated `gh api … --slurp` into `jq` and hold JSON in quoted
+  shell variables, run as the files write them, with the owner and repo
+  written in: the second compound form allowed. They post nothing, and the
+  values they pass along go through quoted variables, never text you paste.
+- **Input on stdin**: `trusted-author.sh`, `branch-name.sh`, `commit-id.sh`
+  and `text-value.sh` take their value through the quoted heredoc START Step 2
+  shows, which keeps it off the command line. Whether an allow rule matches a
+  call with a heredoc is untested, so expect those calls to go to the
+  reviewers.
 
 The commands in this skill are already written that way.
 
@@ -142,7 +156,7 @@ never from the issue body except where START itself reads one there:
 |---|---|
 | The role marker: `role-marker.sh`, the one-issue guard, the self-pin, the `notify:` record | Nothing. There is no marker here. You own the issue your launch prompt names and no other (*Your inputs*, item 3). |
 | A `pushed:`, `done:` or `blocked:` ping by SendMessage | A comment on your PR (*Pings*). |
-| `EnterWorktree` | Nothing, and no `cd` either: every command names the worktree itself (`git -C <worktree> …`; *One plain command per call*). |
+| `EnterWorktree` | Nothing, and no `cd` either (but for a command that can't name a directory): every command names the worktree itself (`git -C <worktree> …`; *One plain command per call*). |
 | `/code-review high` | A manual adversarial read of the whole diff (START Step 7's fallback), recorded as `manual adversarial read` in the PR body's `## Self-review` lines. |
 | The ledger | Skip it. |
 | `pr-subscription.sh` | Waits: `pr-notifier wait` with `--harness <harness> --session <handle>`, your own, which the notifier requires inside your turn (*Waits*). Subscribe and unsubscribe: skip them. The notifier doesn't yet wake a session of another harness on its PR's activity (#398), so after your hand-back an owner's comment on the PR reaches you only when your spawner wakes you or the owner types here. Your hand-back says so. |
@@ -169,7 +183,7 @@ Follow START in `SKILL.md`, with these differences:
 - **Step 3:** path (a) or (b) as written, its commands split as *One plain
   command per call* says (`git -C <checkout> fetch …`, `git -C <checkout>
   worktree add …`), with no `EnterWorktree` or `cd`: every later command names
-  the worktree itself. If your working directory is already the worktree, on
+  the worktree itself, but for a command that can't name a directory. If your working directory is already the worktree, on
   `<branch>`, you were launched or resumed in it: keep working there.
 - **Step 4:** say the path in your reply. The tracker's `START` op is optional.
 - **Steps 5 and 6:** as written, with the tests run in your worktree as *One
@@ -188,10 +202,12 @@ Follow START in `SKILL.md`, with these differences:
   read.
   You run no local reviewer (`REVIEW_BOT`'s *Local reviewer*,
   `local-review.sh`): its `agy` reviewer refuses to run while any plugin is
-  installed in your Antigravity config, which holds this one. Where a `Local
-  review:` line is in force, take `REVIEW_BOT`'s cloud review step as if the
-  line named no reviewer, and say in your hand-back that the PR has no local
-  review records. Your spawner's own review step is unchanged.
+  installed in your Antigravity config, which holds this one. So where a
+  `Local review:` line is in force, the review gate wants records you can't
+  make. Run the cloud review step only if the line says `+ cloud`, and hand
+  back with `blocked: <header> — Local review: needs a Claude Code session`
+  in place of `done:`, leaving the call to the owner. Your spawner's own
+  review step is unchanged.
 - **Step 9:** no ledger and no subscribe. Sweep the PR first (`notifier.md`,
   *Handle a wake*, steps 3 and 4), then request the owner's review with
   `owner-review.sh request`, as written. Post `done: <header>` on the PR, then
