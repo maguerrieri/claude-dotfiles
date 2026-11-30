@@ -424,15 +424,19 @@ cmd_usage_unwatch() {
 }
 
 usage_unwatch() { # usage_unwatch <session id> <reason> [keep-signup]: drops the watch, what it read, a reset wake not yet delivered, and a sign-up not yet taken in; 1 if there was none
-	local sid=$1 spooled=
+	local sid=$1 spooled= f
 	# A sign-up the hook left that no check has taken in yet would make the
 	# next check watch the session again (a replaced session, beside its
 	# successor), so an explicit drop cancels it too, watch or not. The
 	# notifier's own retirement of an auto watch (keep-signup) doesn't: this
 	# pass took the sign-ups in first, so one there now is a newer cut-off's.
-	if [ "${3:-}" != keep-signup ] && [ -f "$home/signups/$sid.json" ]; then
-		rm -f "$home/signups/$sid.json"
-		spooled=1
+	if [ "${3:-}" != keep-signup ]; then
+		# taken/ holds one a check took in but didn't save (usage_signups).
+		for f in "$home/signups/$sid.json" "$home/signups/taken/$sid.json"; do
+			[ -f "$f" ] || continue
+			rm -f "$f"
+			spooled=1
+		done
 	fi
 	if ! jq -e --arg s "$sid" 'any((.usage_watches // [])[]; .session_id == $s)' "$work_registry" >/dev/null; then
 		[ -z "$spooled" ] || log "usage-unwatch session=$(short "$sid") reason=$2 dropped=sign-up"
@@ -1089,7 +1093,7 @@ session_gone() { # session_gone <session id> <config dir> <pending|usage>: for a
 	# listing can't be trusted to show a deletion: returns 0 with gone_why
 	# the hold's reason. Then dropped, returning 1. Its gone_since lives in
 	# state under the key given: deliver keeps it with the held events, and
-	# usage_queue with the watch, for a watched session with none.
+	# usage_pass with the watch, for a watched session with none.
 	local sid=$1 cfg=$2 w=$3 gone mins doubt
 	gone_why=
 	gone=$(jq -r --arg s "$sid" --arg w "$w" '.[$w][$s].gone_since // empty' "$work_state")
@@ -1166,28 +1170,29 @@ resume_path() { # resume_path <session id>: its recorded PATH, then any of wake_
 		| reduce .[] as $e ([]; if any(.[]; . == $e) then . else . + [$e] end) | join(":")'
 }
 
-finish_wake() { # finish_wake <session id> <how> [log detail] [event ids, a JSON list]: the wake landed, so the events it carried go
+finish_wake() { # finish_wake <session id> <how> [log detail] [event ids, a JSON list] [reached]: the wake landed, so the events it carried go
 	# The ids ("<pr>|<key>") default to every held event. A relay that lands
 	# a check late carried only the events held when it was sent, so any
-	# queued since stay for the next wake.
-	local sid=$1 ids=${4:-} ref
+	# queued since stay for the next wake. reached is when the wake reached
+	# the session (epoch): this check's time for a resume or a relay it
+	# confirmed, the default; a late relay's time in the transcript.
+	local sid=$1 ids=${4:-} reached=${5:-$now} ref
+	case $reached in '' | *[!0-9]*) reached=$now ;; esac
 	[ -n "$ids" ] || ids=$(jq -c --arg s "$sid" '[.pending[$s].events[] | "\(.pr)|\(.key)"]' "$work_state")
 	jq -c --arg s "$sid" --argjson ids "$ids" \
 		'[.pending[$s].events[] | select("\(.pr)|\(.key)" as $i | $ids | index($i))]' "$work_state" >"$run_tmp/landed"
 	log "wake session=$(short "$sid") how=$2 prs=$(jq -r '[.[].pr | strings] | unique | join(",")' "$run_tmp/landed") events=$(jq -r length "$run_tmp/landed")$(jq -r 'if any(.[]; .kind == "usage-reset") then " usage-reset=yes" else "" end' "$run_tmp/landed")${3:+ $3}"
 	# A reset wake that landed is the session's woken mark (the rehit count
 	# reads it), and counts toward its root's usage_batch for usage_spacing
-	# (usage_queue). The mark's time is when the wake was queued, not this
-	# check's: a relay can land late, after its check, and the session can
-	# run into a limit again before a later check notices, and no turn can
-	# take a wake before it was queued.
+	# (usage_queue). The mark's time is when the wake reached the session
+	# (reached): a cut-off before then is the session's own turn running into
+	# the limit, not the wake's, however long the wake waited in the queue.
 	if jq -e 'any(.[]; .kind == "usage-reset")' "$run_tmp/landed" >/dev/null; then
 		ref=$(session_cfg "$sid")
 		edit "$work_state" --arg s "$sid" --arg k "${ref:-default}" --argjson now "$now" --argjson sp "$usage_spacing" \
-			--slurpfile ev "$run_tmp/landed" '
+			--argjson at "$reached" --slurpfile ev "$run_tmp/landed" '
 			([$ev[0][] | select(.kind == "usage-reset")] | last) as $w
 			| ($w.key | sub("\\Ausage-reset:"; "")) as $u
-			| (($w.at // "") | tostring | try fromdateiso8601 catch $now) as $at
 			| (if .usage[$s] then .usage[$s] |= (.woken = {uuid: $u, at: $at} | del(.queued)) else . end)
 			| .usage_roots[$k] = ((.usage_roots[$k] // {}) | .woken = ([(.woken // [])[] | select(. > $now - $sp)] + [$now]))'
 	fi
@@ -1329,16 +1334,24 @@ session_mode() { # session_mode <transcript...>: the permission mode it last rec
 }
 
 landed() { # landed <message id> <transcript...>: the message is a turn in the session
+	landed_at "$@" >/dev/null
+}
+
+landed_at() { # landed_at <message id> <transcript...>: prints when the session took the message (epoch, or nothing if its time can't be read); 1 if it hasn't
 	# The receiving session writes each peer message it takes as a user turn
-	# whose origin carries the sender's msg_id. A message held for approval,
-	# refused, or queued for a session that has since stopped isn't one. A
-	# transcript that moved since it was found makes grep fail even after a
-	# match elsewhere, so its status doesn't count (pipefail).
+	# whose origin carries the sender's msg_id, timestamped when it took it.
+	# A message held for approval, refused, or queued for a session that has
+	# since stopped isn't one. A transcript that moved since it was found
+	# makes grep fail even after a match elsewhere, so its status doesn't
+	# count (pipefail).
 	local id=$1
 	shift
 	[ $# -gt 0 ] || return 1
 	{ grep -hF -- "$id" "$@" 2>/dev/null || :; } |
-		jq -enR --arg m "$id" '[inputs | fromjson? | select(type == "object" and .type == "user" and .origin.msg_id? == $m)] | length > 0' >/dev/null
+		jq -enrR --arg m "$id" '[inputs | fromjson? | select(type == "object" and .type == "user" and .origin.msg_id? == $m)]
+			| if length == 0 then empty
+			  else [.[] | (.timestamp // "") | tostring | sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch empty] | min // ""
+			  end'
 }
 
 relay_prompt() { # relay_prompt <address> <text>: what the relay session is asked to do
@@ -1455,9 +1468,9 @@ relay() { # relay <session id> <config dir> <pid>: 0 once the wake is a turn in 
 			relay_failed "$sid" "$mode" "sent as $id, but no turn took it within ${relay_wait}s (held, refused or stopped)" maybe
 			# Later checks look for this message first (deliver), so one the
 			# session takes late counts as the wake for what it carried.
-			edit "$work_state" --arg s "$sid" --arg id "$id" --argjson max "$relay_outstanding" '
+			edit "$work_state" --arg s "$sid" --arg id "$id" --argjson max "$relay_outstanding" --argjson now "$now" '
 				.pending[$s].relay_msgs = (((.pending[$s].relay_msgs // [])
-					+ [{id: $id, events: [.pending[$s].events[] | "\(.pr)|\(.key)"]}]) | .[-$max:])'
+					+ [{id: $id, at: $now, events: [.pending[$s].events[] | "\(.pr)|\(.key)"]}]) | .[-$max:])'
 			return 2
 		fi
 		sleep 1
@@ -1491,8 +1504,39 @@ find_transcripts() { # find_transcripts <config dir> <session id>: sets found_tr
 	while IFS= read -r f; do [ -z "$f" ] || found_transcripts+=("$f"); done < <(transcripts "$1" "$2")
 }
 
+drop_cwd_gone() { # drop_cwd_gone <session id> <cwd>: a stopped session whose resume would be refused (exit 1) with the prompt queued: usually FINISH removed its worktree
+	log "drop session=$(short "$1") reason=cwd-gone cwd=$(jq -rn --arg c "$2" '$c | @json')"
+	drop_session "$1" cwd-gone
+}
+
+reconcile_relays() { # reconcile_relays <session id> <config dir>: confirms the relays the session took since their check; 1 if it has no held events left
+	# Relays sent but not yet taken (relay_msgs, the last five) may have been
+	# taken since: a held message, approved. Each one that was is the wake for
+	# whatever it carried that is still held, and reached the session when
+	# its transcript says it took it (else when it was sent, the earliest it
+	# could have). A later relay doesn't replace an earlier one, which the
+	# session can still take first.
+	local sid=$1 ids late evs reached files=()
+	ids=$(jq -r --arg s "$sid" '.pending[$s].relay_msgs // [] | .[].id' "$work_state")
+	[ -n "$ids" ] || return 0
+	find_transcripts "$2" "$sid"
+	files=(${found_transcripts[@]+"${found_transcripts[@]}"})
+	while IFS= read -r late; do
+		[ -n "$late" ] || continue
+		reached=$(landed_at "$late" ${files[@]+"${files[@]}"}) || continue
+		[ -n "$reached" ] || reached=$(jq -r --arg s "$sid" --arg m "$late" --argjson now "$now" \
+			'[.pending[$s].relay_msgs[]? | select(.id == $m) | .at | numbers] | first // $now | floor' "$work_state")
+		evs=$(jq -c --arg s "$sid" --arg m "$late" '.pending[$s] as $p
+			| [($p.relay_msgs // [])[] | select(.id == $m) | .events[]]
+			| map(select(. as $i | any($p.events[]; "\(.pr)|\(.key)" == $i)))' "$work_state")
+		edit "$work_state" --arg s "$sid" --arg m "$late" '.pending[$s].relay_msgs |= map(select(.id != $m))'
+		[ "$evs" = "[]" ] || finish_wake "$sid" relay-late "msg=$late" "$evs" "$reached"
+		jq -e --arg s "$sid" '.pending[$s] != null' "$work_state" >/dev/null || return 1
+	done <<<"$ids"
+}
+
 deliver() { # deliver <session id>: the spike's state table, first match wins
-	local sid=$1 cfg row id cwd pid status st kind next tries outstanding why ids late evs inflight updated tempo worker at files=() uhold
+	local sid=$1 cfg row id cwd pid status st kind next tries outstanding why inflight updated tempo worker at uhold
 	# A watched session a usage limit cut off, whose reset wake hasn't
 	# landed: a wake now starts a turn the limit rejects, which costs nothing
 	# but loses the wake (the #367 spike). So its events wait, and go with
@@ -1504,23 +1548,11 @@ deliver() { # deliver <session id>: the spike's state table, first match wins
 	uhold=$(usage_hold "$sid")
 	[ -n "$uhold" ] || ! over_budget "$sid" || return
 	cfg=$(session_cfg "$sid")
-	# Relays sent but not yet taken (relay_msgs, the last five) may have been
-	# taken since: a held message, approved. Each one that was is the wake for
-	# whatever it carried that is still held. A later relay doesn't replace an
-	# earlier one, which the session can still take first.
-	ids=$(jq -r --arg s "$sid" '.pending[$s].relay_msgs // [] | .[].id' "$work_state")
-	if [ -n "$ids" ]; then
-		find_transcripts "$cfg" "$sid"
-		files=(${found_transcripts[@]+"${found_transcripts[@]}"})
-		while IFS= read -r late; do
-			[ -n "$late" ] && landed "$late" ${files[@]+"${files[@]}"} || continue
-			evs=$(jq -c --arg s "$sid" --arg m "$late" '.pending[$s] as $p
-				| [($p.relay_msgs // [])[] | select(.id == $m) | .events[]]
-				| map(select(. as $i | any($p.events[]; "\(.pr)|\(.key)" == $i)))' "$work_state")
-			edit "$work_state" --arg s "$sid" --arg m "$late" '.pending[$s].relay_msgs |= map(select(.id != $m))'
-			[ "$evs" = "[]" ] || finish_wake "$sid" relay-late "msg=$late" "$evs"
-			jq -e --arg s "$sid" '.pending[$s] != null' "$work_state" >/dev/null || return
-		done <<<"$ids"
+	reconcile_relays "$sid" "$cfg" || return
+	# A late relay that carried the reset wake ended the usage hold.
+	if [ -n "$uhold" ]; then
+		uhold=$(usage_hold "$sid")
+		[ -n "$uhold" ] || ! over_budget "$sid" || return
 	fi
 	row=$(session_row "$cfg" "$sid") || {
 		hold "$sid" "${uhold:-listing-failed}"
@@ -1538,11 +1570,22 @@ deliver() { # deliver <session id>: the spike's state table, first match wins
 	fi
 	jq -e --arg s "$sid" '.pending[$s].gone_since == null' "$work_state" >/dev/null ||
 		edit "$work_state" --arg s "$sid" '.pending[$s] |= del(.gone_since)'
+	IFS=$us read -r id cwd pid status st kind <<<"$row"
 	if [ -n "$uhold" ]; then
+		# Stopped with its cwd gone, it can't be resumed at its reset either:
+		# dropped now, after the same fresh read the stopped path below makes,
+		# rather than held until the reset, a week for seven_day.
+		if [ -z "$pid" ] && { [ -z "$cwd" ] || [ ! -d "$cwd" ]; }; then
+			row=$(session_row "$cfg" "$sid" fresh) || row=
+			IFS=$us read -r id cwd pid status st kind <<<"$row"
+			if [ -n "$row" ] && [ -z "$pid" ] && { [ -z "$cwd" ] || [ ! -d "$cwd" ]; }; then
+				drop_cwd_gone "$sid" "$cwd"
+				return
+			fi
+		fi
 		hold "$sid" "$uhold"
 		return
 	fi
-	IFS=$us read -r id cwd pid status st kind <<<"$row"
 	# A reset wake goes to a background session only (usage_queue); its row's
 	# kind is read again here, since the row it was queued on may be gone. A
 	# terminal session's reset wake is dropped, its PR events kept.
@@ -1568,10 +1611,7 @@ deliver() { # deliver <session id>: the spike's state table, first match wins
 			return
 		fi
 		if [ -z "$cwd" ] || [ ! -d "$cwd" ]; then
-			# Stopped, and its resume would be refused (exit 1) with the
-			# prompt queued: usually FINISH removed its worktree.
-			log "drop session=$(short "$sid") reason=cwd-gone cwd=$(jq -rn --arg c "$cwd" '$c | @json')"
-			drop_session "$sid" cwd-gone
+			drop_cwd_gone "$sid" "$cwd"
 			return
 		fi
 		# A worker the fallback stopped but didn't see exit (stop-pending)
@@ -1893,13 +1933,15 @@ usage_note() { # usage_note <session id> <config dir> <what usage_entry printed>
 			edit "$work_state" --arg s "$sid" --argjson now "$now" '.usage[$s].read_at = $now | .usage[$s] |= del(.missing_since)'
 			return
 		fi
-		# A rehit is a new cut-off after the previous cut-off's own reset wake
-		# went out, and no older than it: one that landed (woken, dated by its
-		# queueing), or one relayed that may have landed late, after its
-		# check, which deliver hasn't reconciled yet (its relay_msgs, dated by
-		# the queued event). A cut-off after one that got no wake (past
-		# usage_rehits, or skipped), or older than the wake, is the session's
-		# own turns running into the limit again, not the wake's.
+		# A rehit is a new cut-off no older than the moment the previous
+		# cut-off's own reset wake reached the session (woken, which
+		# finish_wake dates: a resume's dispatch, a relay's receipt in the
+		# transcript). usage_pass confirms relays taken since their check
+		# before this reads the cut-off, so a wake taken late is woken here
+		# too. A cut-off after one that got no wake (past usage_rehits, or
+		# skipped), or from before its wake reached the session (a busy
+		# session's own turn while the wake waited), is the session's own
+		# turns running into the limit again, not the wake's.
 		#
 		# An account-wide rehit holds its root: hold_until is the latest wake
 		# time of such rehits, and hold_at the newest such cut-off's time,
@@ -1910,12 +1952,7 @@ usage_note() { # usage_note <session id> <config dir> <what usage_entry printed>
 		# account worked after it.
 		edit "$work_state" --arg s "$sid" --arg k "$key" --argjson e "$e" --argjson now "$now" --argjson slack "$usage_slack" "$usage_defs"'
 			(.usage[$s] // {}) as $u
-			| ([(.pending[$s].events // [])[] | select(.kind == "usage-reset" and .key == "usage-reset:\($u.cut.uuid // "")")
-			    | (.at // "") | tostring | (try fromdateiso8601 catch null)] | map(numbers) | first) as $qat
-			| ($u.cut != null
-			   and ((($u.woken.uuid // "") == $u.cut.uuid and $e.at >= $u.woken.at)
-			        or (($u.queued // "") == $u.cut.uuid and $qat != null and $e.at >= $qat
-			            and any((.pending[$s].relay_msgs // [])[]; any(.events[]?; . == "null|usage-reset:\($u.cut.uuid)"))))) as $rehit
+			| ($u.cut != null and ($u.woken.uuid // "") == $u.cut.uuid and $e.at >= $u.woken.at) as $rehit
 			| .usage[$s] = ($u + {cut: $e, read_at: $now, rehits: (($u.rehits // 0) + (if $rehit then 1 else 0 end)),
 			                      rehit: $rehit}
 			                | del(.missing_since, .skipped, .queued))
@@ -1971,17 +2008,10 @@ usage_queue() { # queues a reset wake for each watched session whose limit has r
 		# A background session only: a terminal one would come back in the
 		# background, as for subscriptions (#312). A listing that fails, or
 		# that has no row for the session, is tried again on the next pass:
-		# a row missing for a moment can hide a terminal session. One missing
-		# for hold_bound is gone, and dropped as deliver drops one: here for a
-		# session with no held events, which deliver never reads.
+		# a row missing for a moment can hide a terminal session, and one
+		# missing for hold_bound is dropped (usage_pass, deliver).
 		row=$(session_row "$cfg" "$sid") || continue
-		if [ -z "$row" ]; then
-			jq -e --arg s "$sid" '.pending[$s] != null' "$work_state" >/dev/null ||
-				session_gone "$sid" "$cfg" usage || true
-			continue
-		fi
-		jq -e --arg s "$sid" '.usage[$s].gone_since == null' "$work_state" >/dev/null ||
-			edit "$work_state" --arg s "$sid" '.usage[$s] |= del(.gone_since)'
+		[ -n "$row" ] || continue
 		IFS=$us read -r rid rcwd rpid rstatus rst rkind <<<"$row"
 		if [ "$rkind" != background ]; then
 			log "usage-skip session=$(short "$sid") kind=${rkind:-unknown}: not a background session, so not woken"
@@ -2009,18 +2039,23 @@ usage_signups() { # takes in the sign-ups hooks/usage-signup.sh left, each as an
 	# (usage-watch) stays a standing one. With usage_watch off, they're
 	# dropped unread.
 	#
-	# Each file is moved aside before it is read, so a sign-up the hook
-	# writes meanwhile lands at the name again, for the next check, and is
-	# never deleted unread. The hook's PATH is the claude process's, which
-	# can differ from the tool PATH a subscribe records from the session's
-	# Bash tool, so it is only a fallback: it never replaces a PATH already
-	# recorded for the session.
+	# Each file is moved aside, to taken/, before it is read, so a sign-up
+	# the hook writes meanwhile lands at the name again, for the next check,
+	# and is never deleted unread. It's deleted only once this check has
+	# saved the registry that took it in (signups_done): a check that dies
+	# first leaves it in taken/, where the next one reads it again. The
+	# hook's PATH is the claude process's, which can differ from the tool
+	# PATH a subscribe records from the session's Bash tool, so it is only a
+	# fallback: it never replaces a PATH already recorded for the session.
 	local f g dir=$home/signups sid
 	[ -d "$dir" ] || return 0
+	mkdir -p "$dir/taken" 2>/dev/null || return 0
 	for f in "$dir"/*.json; do
 		[ -f "$f" ] || continue
-		g=$run_tmp/signup.json
-		mv -f "$f" "$g" 2>/dev/null || continue
+		mv -f "$f" "$dir/taken/" 2>/dev/null || continue
+	done
+	for g in "$dir/taken"/*.json; do
+		[ -f "$g" ] || continue
 		if [ "$usage_on" = true ] &&
 			jq -e --arg re "$session_jq_re" '(.session_id | type == "string" and test($re)) and (.at | type == "number")
 				and (.config_dir == null or (.config_dir | type == "string")) and (.path == null or (.path | type == "string"))' \
@@ -2036,12 +2071,15 @@ usage_signups() { # takes in the sign-ups hooks/usage-signup.sh left, each as an
 					   + (if $old != null and ($old.auto != true) then {} else {auto: true, signed_at: ($u.at | floor)} end)]'
 			log "usage-watch session=$(short "$sid") root=$(jq -r '.config_dir // "default"' "$g") via=hook"
 		fi
-		rm -f "$g"
 	done
 }
 
+signups_done() { # deletes the sign-ups this check took in, once the registry that holds them is saved
+	rm -f "$home/signups/taken/"*.json 2>/dev/null || :
+}
+
 usage_pass() { # reads each watched session's last turn, once a usage_interval, then queues the reset wakes due
-	local sid cfg read_at
+	local sid cfg read_at row
 	usage_signups
 	if [ "$usage_on" != true ]; then
 		# Off: a reset wake queued before it was turned off goes too, so no
@@ -2062,13 +2100,42 @@ usage_pass() { # reads each watched session's last turn, once a usage_interval, 
 		read_at=$(jq -r --arg s "$sid" '.usage[$s].read_at // 0 | floor' "$work_state")
 		# Five seconds of slack, so a check that launchd starts a moment early still reads.
 		[ $((now - read_at)) -ge $((usage_interval - 5)) ] || continue
+		# A watch lives while its session does. One whose root lists no row
+		# for it is dropped after hold_bound, as deliver drops one with held
+		# events (which this leaves to deliver), whatever its cut-off; seeing
+		# the row again ends that clock. A listing that fails decides nothing.
+		if row=$(session_row "$cfg" "$sid"); then
+			if [ -n "$row" ]; then
+				jq -e --arg s "$sid" '.usage[$s].gone_since == null' "$work_state" >/dev/null ||
+					edit "$work_state" --arg s "$sid" '.usage[$s] |= del(.gone_since)'
+			elif ! jq -e --arg s "$sid" '.pending[$s] != null' "$work_state" >/dev/null; then
+				session_gone "$sid" "$cfg" usage || continue
+			fi
+		fi
+		# A relay the session took since its check is its wake, dated by its
+		# receipt, so the cut-off read next is judged against it (usage_note).
+		# A PR's final wake among them may end its last subscription, and the
+		# watch with it.
+		reconcile_relays "$sid" "$cfg" || :
+		jq -e --arg s "$sid" 'any((.usage_watches // [])[]; .session_id == $s)' "$work_registry" >/dev/null || continue
 		usage_note "$sid" "$cfg" "$(usage_entry "$cfg" "$sid")"
-		# An auto watch whose transcript showed no cut-off within hold_bound
-		# of its sign-up (the hook fires for an API 429 too) has nothing to wait for.
+		# An auto watch lasts one cut-off episode. One whose transcript showed
+		# no cut-off within hold_bound of its sign-up (the hook fires for an
+		# API 429 too) has nothing to wait for. Nor has one whose cut-off will
+		# get no wake (a terminal session's, skipped, or one past
+		# usage_rehits) once that cut-off's reset has passed. The session's
+		# next cut-off signs it up again.
 		if jq -e --arg s "$sid" --argjson now "$now" --argjson b "$hold_bound" --slurpfile st "$work_state" '
 			any((.usage_watches // [])[]; .session_id == $s and .auto == true and ($now - (.signed_at // 0)) >= $b)
 			and ($st[0].usage[$s].cut == null)' "$work_registry" >/dev/null; then
 			usage_unwatch "$sid" no-cut keep-signup
+		elif jq -e --arg s "$sid" --argjson now "$now" --argjson slack "$usage_slack" --argjson max "$usage_rehits" \
+			--slurpfile st "$work_state" "$usage_defs"'
+			any((.usage_watches // [])[]; .session_id == $s and .auto == true)
+			and ($st[0].usage[$s] // {} | .cut != null
+			     and ((.skipped // "") == .cut.uuid or (.rehits // 0) >= $max)
+			     and $now >= (.cut | wake_at($slack)))' "$work_registry" >/dev/null; then
+			usage_unwatch "$sid" episode-over keep-signup
 		fi
 	done <"$run_tmp/watches"
 	usage_queue
@@ -2103,7 +2170,7 @@ cmd_check() {
 	claude_path=$(command -v "$claude_bin" 2>/dev/null) || claude_path=$claude_bin
 	if jq -e '(.subscriptions | length) == 0 and ((.usage_watches // []) | length) == 0' "$work_registry" >/dev/null &&
 		jq -e '(.pending // {} | length) == 0' "$work_state" >/dev/null &&
-		! ls "$home/signups/"*.json >/dev/null 2>&1; then
+		! ls "$home/signups/"*.json >/dev/null 2>&1 && ! ls "$home/signups/taken/"*.json >/dev/null 2>&1; then
 		# Logged once an hour, not every 15 seconds: the line shows the job
 		# runs, and job.last shows it too.
 		if [ $((now - $(jq -r '.idle_logged_at // 0 | floor' "$work_state"))) -ge 3600 ]; then
@@ -2133,6 +2200,7 @@ cmd_check() {
 	done <"$run_tmp/sessions"
 	report_stale
 	save_files
+	signups_done
 }
 
 case ${1:-} in

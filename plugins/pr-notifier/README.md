@@ -86,7 +86,8 @@ macOS user and shared by all of that user's config roots:
   install found on `wake_path`, which the job reads `config.json` with
   ([INSTALL.md](INSTALL.md)).
 - `signups/`: one file per session the `StopFailure` hook signed up, written without the
-  lock and taken in (and removed) by the next `check` (*The usage-limit reset wake*).
+  lock and taken in by the next `check`, which moves it to `signups/taken/` and removes it
+  once it has saved the registry (*The usage-limit reset wake*).
 - `lock/`: held by any command that writes, so a `subscribe` never races a `check`.
   `subscribe` and `unsubscribe` wait up to five minutes for it; `check` skips its turn
   if it's held. A lock whose holder died, or that has been held over 30 minutes (a dead
@@ -534,11 +535,14 @@ sessions), never by spending an allowance to cause one:
   `PATH` is the claude process's, which can differ from the tool `PATH` a subscribe records
   from the session's Bash tool, so it is a fallback only: it never replaces one already
   recorded. The hook never takes the lock, which a check can hold for minutes, and never
-  runs the notifier: a hook is fire-and-forget. The next check moves the file aside, so a
-  sign-up written meanwhile isn't lost, and takes it in as an **auto watch**, which
-  lasts one cut-off: it ends once a model reply newer than the sign-up shows the session
-  going again, or after `hold_bound` with no cut-off in the transcript (an API 429 fires
-  the hook too), and the next cut-off signs the session up again. `usage-watch`, run by
+  runs the notifier: a hook is fire-and-forget. The next check moves the file aside, to
+  `signups/taken/`, so a sign-up written meanwhile isn't lost, and deletes it only once it
+  has saved the registry, so a check that dies first leaves it for the next. It takes it in
+  as an **auto watch**, which lasts one cut-off: it ends once a model reply newer than the
+  sign-up shows the session going again, after `hold_bound` with no cut-off in the
+  transcript (an API 429 fires the hook too), or once the cut-off's reset has passed with no
+  wake to come (a terminal session's, skipped, or one past `usage_rehits`), and the next
+  cut-off signs the session up again. `usage-watch`, run by
   hand, makes a **standing** watch instead, which only an unwatch ends. `usage-unwatch`
   drops either, and so does `unsubscribe --with-usage-watch` when that ends the session's
   last subscription (a session still subscribed to another PR is still at work), under the
@@ -546,10 +550,11 @@ sessions), never by spending an allowance to cause one:
   sign-up no check has taken in yet, so a replaced session isn't watched again. The
   notifier's own retirement of an auto watch keeps one, since a sign-up still waiting then
   came after that check took the others in: a newer cut-off's. The notifier drops a watch
-  along with its session (no row for `hold_bound`, or a cwd that's gone: *Delivery*), a
-  usage hold notwithstanding, and for a watched session with no held events once its reset
-  has passed; with its last subscription when a PR's final wake ends that; and when the
-  session's transcript stays missing for `hold_bound`.
+  along with its session (no row for `hold_bound`, or a stopped one whose cwd is gone:
+  *Delivery*), a usage hold notwithstanding: each read checks a watched session's row,
+  whatever its cut-off, and a row seen again ends that clock. It also drops one with its
+  last subscription when a PR's final wake ends that, and when the session's transcript
+  stays missing for `hold_bound`.
 - **Reading.** Each check reads each watched session's newest transcript file, at most
   once a `usage_interval`: its last megabyte, for the last `user` or `assistant` entry not
   on a sidechain. A cut-off (the entry above, with a numeric `resetsAt`) is recorded with
@@ -570,7 +575,8 @@ sessions), never by spending an allowance to cause one:
   after `hold_bound`. A cut-off no reset wake will follow (a terminal session's, or one
   past `usage_rehits`) holds them only until the reset. Only the wake waits: a relay
   the session took late is still confirmed (so a merged PR's subscription ends then, not
-  at the reset), and a session with no row is still dropped after `hold_bound`.
+  at the reset), a session with no row is still dropped after `hold_bound`, and a stopped
+  one whose cwd is gone is dropped at once, since it couldn't be resumed at the reset either.
 - **Waking.** Once `resetsAt` plus `usage_slack` has passed (and never sooner than five
   minutes after the cut-off itself, in case a reset was already past), a `usage-reset`
   event joins the session's held events and goes through the usual delivery: a relay to a
@@ -590,10 +596,13 @@ sessions), never by spending an allowance to cause one:
 - **Rehits.** A session whose next turn after a reset wake landed is another cut-off ran
   into a limit again (another limit still applied, or a spend cap). It waits for that
   limit's reset, and after `usage_rehits` (3) such wakes in a row it gets none until a turn
-  of its own goes through. Only a wake that went out counts, one that landed or one
-  relayed that may have landed late, and only a cut-off no older than that wake's
-  queueing: a cut-off while the wake is still queued (the session's own turn ran into the
-  limit) drops that queued wake and waits for its own reset instead. When the limit it ran
+  of its own goes through. Only a wake that reached the session counts, and only a cut-off
+  no older than the moment it did: a resume's dispatch, or the turn in which the session
+  took a relay, which the transcript dates (a relay taken after its check is confirmed
+  before the cut-off is judged). A cut-off from before then (the session's own turn
+  running into the limit while its wake waited, read before or after the wake went out) is
+  no rehit: the session waits for that cut-off's own reset instead, and a wake still
+  queued for the old one is dropped. When the limit it ran
   into is account-wide (`five_hour`, `seven_day`), the root's other reset wakes wait for
   that reset too, since they would only run into it as well, unless a watched session's
   reply newer than every such rehit's cut-off shows the limit is gone sooner (an older one,

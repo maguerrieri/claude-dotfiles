@@ -72,7 +72,8 @@ A session that a usage limit cuts off gets no turn, so it can't ask for anything
 signs it up at the moment a rate limit ends its turn, in every session the plugin is
 enabled in, recording what subscribe does (id, root, `PATH`), under the same rules, with
 no PR needed. That watch lasts the one cut-off: it ends once the session is going again,
-and the next cut-off signs it up again. A standing watch, for a session that wants one
+or once that cut-off's reset has passed with no wake to come (a terminal session, or one
+the limit kept stopping), and the next cut-off signs it up again. A standing watch, for a session that wants one
 regardless, is a command of its own:
 
 ```bash
