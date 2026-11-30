@@ -60,6 +60,7 @@ for sentence in \
 	'Do not arm a periodic PR check-in' \
 	'a cap there above your round count is a raise, whoever wrote it' \
 	'Act too on a cap call your spawner sends about your own PR' \
+	'while a stop call on your PR still stands, no raise resumes you' \
 	'Land what the owner asks for on your PR'; do
 	record 1 "SPAWN_CAP payload carries: $sentence" \
 		"$(printf '%s\n' "$payload" | grep -cF -- "$sentence")"
@@ -153,5 +154,24 @@ record 1 "At the cap carries every unfixed held finding forward" \
 record 1 "the held-findings check reads the newest disposition comment's lines" \
 	"$(has "$finish_md" 'lines of the newest disposition comment (the ones its `<m>` counts)')"
 record 1 "EPIC reports a stopped row as terminal" "$(has "$epic_md" 'reported **stuck** with what was tried, **stopped** by your')"
+
+# The fixes the raise to cap 11 bought (#360's held findings, case by case).
+# Prose wraps, so match these on the joined text.
+joined() { tr '\n' ' ' <"$1" | sed -E 's/ +/ /g'; }
+record 1 "a stop of any age keeps a raised child handed back (Raising the cap)" \
+	"$(joined "$profile" | grep -cF 'A stop outweighs it: when the newest `Cap call:` comment on its PR from the login its spawn tree posts as is a stop, whatever its age, the child doesn')"
+record 1 "a stop of any age keeps a raised child handed back (implementer charter)" \
+	"$(joined "$skill/roles/implementer.md" | grep -cF 'A stop outweighs any raise: while the newest `Cap call:` comment on your PR from your spawn tree')"
+record 1 "a lift is never relayed" "$(joined "$profile" | grep -cF 'A lift is never relayed:')"
+record "" "no doc keeps the relayed lift" \
+	"$(cat "$skill"/*.md "$skill"/*/*.md | tr '\n' ' ' | sed -E 's/ +/ /g' |
+		grep -oF -e "relays it to that epic's coordinator" -e 'and the coordinator posts the lift')"
+record 1 "a lift returns a stopped row's blocked-by rows to Step 5's gate" \
+	"$(has "$epic_md" "and each row blocked-by it goes back to Step 5's gate")"
+record 1 "on cloud a late lift needs a new EPIC run" "$(has "$epic_md" 'needs a new EPIC run')"
+record 1 "a split defers the findings that moved out" \
+	"$(joined "$profile" | grep -cF '`<anchor> — not changing — on #<follow-up>, by <spawner>: split`')"
+record 1 "only declines and deferrals keep the owner's approval standing" \
+	"$(grep '^4\. \*\*START is complete\.\*\*' "$finish_md" | grep -cF 'Only declines and deferrals keep the approval standing')"
 
 finish
