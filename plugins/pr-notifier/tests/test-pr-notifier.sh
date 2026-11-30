@@ -4267,7 +4267,7 @@ record 2 'wake: no handle is a usage error' "$(nt "$T" wake claude >/dev/null 2>
 record 2 'wake: --result needs --turn-ended' "$(nt "$T" wake claude "$SID" --result ok >/dev/null 2>&1; echo $?)"
 record "1|failed: 'nope' isn't a full session id" 'wake: a handle its harness refuses' "$(out=$(nt "$T" wake claude nope); echo "$?|$out")"
 record "1|failed: no delivery for harness 'nope' here" 'wake: a harness with no delivery' "$(out=$(nt "$T" wake nope x); echo "$?|$out")"
-record 1 'wake: a --pr that is not a ref' "$(nt "$T" wake claude "$SID" --pr 'o/r#x' >/dev/null; echo $?)"
+record "1|failed: 'o/r#x' isn't <owner>/<repo>#<n>" 'wake: a --pr that is not a ref, named' "$(out=$(nt "$T" wake claude "$SID" --pr 'o/r#x'); echo "$?|$out")"
 record 1 'wake: a --result that is not ok, timeout or failed' "$(nt "$T" wake claude "$SID" --turn-ended fake:child-1 --result maybe >/dev/null; echo $?)"
 record '' 'and nothing is queued for a refused one' "$(wake_held "$SID")"
 
@@ -4382,6 +4382,15 @@ record yes 'which says what the direct lines after the PR blocks mean' \
 record "PR https://github.com/o/r/pull/7 open|- comment https://github.com/o/r/pull/7#issuecomment-1|mailbox at=2026-11-01T00:00:01Z|turn-ended session=? result=? pr=? at=2026-11-01T00:00:02Z" \
 	'the PR block, then the direct lines by time, each bad value a ?' "$(printf '%s\n' "$rendered" | sed -n '2,5p' | paste -sd'|' -)"
 record 5 'and nothing else' "$(printf '%s\n' "$rendered" | wc -l | tr -d ' ')"
+# A direct header followed by a usage-reset line says what that line means.
+rendered=$(jq --arg s "$SID" '.pending[$s].events = [
+	{kind: "mailbox", key: "mailbox:1", at: "2026-11-01T00:00:01Z", details: {}},
+	{kind: "usage-reset", key: "usage-reset:u", at: "2026-11-01T00:00:03Z",
+	 details: {limit: "five_hour", reset: "2026-11-01T00:00:00Z", cut: "2026-10-31T20:00:00Z"}}]' "$PR_NOTIFIER_HOME/state.json" |
+	jq -r --arg s "$SID" --argjson quote true --argjson cap 500 --argjson budget 4000 -f "$plugin/lib/wake.jq")
+record "yes|mailbox at=2026-11-01T00:00:01Z|usage-reset limit=five_hour reset=2026-11-01T00:00:00Z cut=2026-10-31T20:00:00Z" \
+	'a mailbox wake with a usage-reset: the mailbox header, saying what the usage-reset line means' \
+	"$(printf '%s\n' "$rendered" | head -n 1 | grep -q '^pr-notifier wake v1: your mailbox changed\..*The usage-reset line after them means' && echo yes || echo no)|$(printf '%s\n' "$rendered" | sed -n '2,3p' | paste -sd'|' -)"
 nt "$T" check 2>/dev/null
 record "1|null|yes|yes" 'rendered_def admits both kinds: one resume carries all three, and they go' \
 	"$(wakes)|$(jq -c --arg s "$SID" '.pending[$s]' "$PR_NOTIFIER_HOME/state.json")|$(prompt | grep -q '^mailbox at=' && echo yes || echo no)|$(prompt | grep -q '^turn-ended session=? result=? pr=?' && echo yes || echo no)"

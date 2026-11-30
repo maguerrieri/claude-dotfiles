@@ -9,15 +9,21 @@
 #       handle once the first turn is seen to start, and exits 0; or prints
 #       failed: <why> and exits 1
 #   pr-notifier antigravity status [<handle>]
-#       its launch record (or every one), as JSON, with running and pending
+#       its launch record (or every one), as JSON, with running and pending;
+#       exit 1 when any record can't be read (listed as {handle, unreadable})
+#   pr-notifier antigravity adopt <handle> [--spawner <session id>]
+#       a new spawner takes the session over: its turn ends wake that one
+#       (the calling session, with its root, unless --spawner)
 #
 # And, for lib/harness-antigravity.sh only:
 #   agy-runner.sh known <handle>     0 when a launch record has that handle
 #   agy-runner.sh deliver <handle>   the wake text on stdin, as the next
 #                                    turn's prompt: 0 once that turn is seen
 #                                    to start, 75 while a turn is running
-#                                    (marked pending), 69 when its launch
-#                                    directory is gone, anything else failed
+#                                    (marked pending), 69 when nothing can
+#                                    wake it again (its launch directory or
+#                                    record gone, or no conversation id),
+#                                    anything else failed
 #   agy-runner.sh turn <handle>      one turn, detached; never by hand
 #
 # A handle is issued here, before the first turn, since agy reveals its
@@ -69,7 +75,7 @@ session_vars=(CLAUDE_SESSION_ID CLAUDE_CODE_SESSION_ID CLAUDE_CODE_MESSAGING_SOC
 	CLAUDE_CODE_SESSION_ATTENDED CLAUDE_PID CLAUDECODE CLAUDE_JOB_DIR)
 
 usage() {
-	sed -n '/^#   pr-notifier antigravity launch/,/^#       its launch record/p' "$self" | sed 's/^#//' >&2
+	sed -n '/^#   pr-notifier antigravity launch/,/^#       (the calling session, with its root, unless --spawner)/p' "$self" | sed 's/^#//' >&2
 	exit 2
 }
 fail() { echo "failed: $*"; exit 1; }
@@ -99,7 +105,8 @@ edit_record() { # edit_record <handle> <jq args...>: rewrites the launch record 
 	# Writers overlap: a turn's init watcher, and a finished turn's runner
 	# recording its turn-end wake while the next turn's runner starts. So each
 	# edit holds record.lock, briefly; one a dead writer left (over a minute
-	# old) is taken over, and after ten seconds the edit goes ahead anyway.
+	# old) is taken over, so an edit waits up to 75 seconds, long enough for
+	# that, and only then goes ahead without it.
 	local f l i=0 got= rc
 	f=$(record "$1")
 	l=$state/$1/record.lock
@@ -107,7 +114,7 @@ edit_record() { # edit_record <handle> <jq args...>: rewrites the launch record 
 	while :; do
 		if mkdir "$l" 2>/dev/null; then got=1; break; fi
 		[ -z "$(find "$l" -maxdepth 0 -mmin +1 2>/dev/null)" ] || rmdir "$l" 2>/dev/null
-		[ "$i" -lt 100 ] || break
+		[ "$i" -lt 750 ] || break
 		sleep 0.1
 		i=$((i + 1))
 	done
@@ -226,7 +233,10 @@ wait_start() { # wait_start <handle> <turns before> <runner pid>: 0 once its tur
 			echo "its runner exited before its turn started (see $state/$h/runner.log)"
 			return 1
 		elif [ "$waited" -ge "$start_wait" ]; then
-			echo "its runner hadn't started its turn after ${start_wait}s"
+			# Reported failed, so it must not start the turn later: a retry or
+			# a second launch would then share the work with it.
+			kill "$pid" 2>/dev/null
+			echo "its runner hadn't started its turn after ${start_wait}s, and was stopped"
 			return 1
 		fi
 		sleep 1
@@ -307,8 +317,12 @@ cmd_launch() {
 cmd_deliver() {
 	local h=${1:-} before pid
 	[ $# -eq 1 ] || usage
-	known "$h" || { echo "no Antigravity session has the handle '$h'"; exit 1; }
+	# No launch record (its state removed): nothing can wake it again (69).
+	known "$h" || { echo "no Antigravity session has the handle '$h'"; exit 69; }
 	private_state || { echo "$state can't be made private"; exit 1; }
+	# A record that can't be read says nothing about the session, so nothing
+	# below may read it as gone: a failure, retried.
+	jq -e 'type == "object"' "$(record "$h")" >/dev/null 2>&1 || { echo "its launch record can't be read"; exit 1; }
 	# A turn is running: the wake waits for it, so two turns never share the
 	# conversation. pending tells the runner, at its turn's end, that one did.
 	if holder_live "$h"; then
@@ -324,9 +338,11 @@ cmd_deliver() {
 		echo "its launch directory is gone"
 		exit 69
 	fi
+	# No conversation id, with no turn running: its first turn ended without
+	# showing one, so there is nothing to resume, now or later (69).
 	if [ -z "$(jq -r '.conversation_id // empty' "$(record "$h")")" ]; then
 		echo "no conversation to resume: its first turn never showed one"
-		exit 1
+		exit 69
 	fi
 	before=$(jq -r '.turns // 0' "$(record "$h")")
 	pid=$(detach_turn "$h") || { echo "can't start its runner"; exit 1; }
@@ -440,31 +456,71 @@ run_cli() { # run_cli <config dir or ""> <pr-notifier args...>: as the spawner's
 	"${cmd[@]}" bash "$c" "$@" </dev/null
 }
 
-status_of() { # status_of <handle>: its launch record, with running (a live runner holds its lock) and pending
-	jq --argjson run "$(holder_live "$1" && echo true || echo false)" \
-		--argjson p "$([ -f "$state/$1/pending" ] && echo true || echo false)" '. + {running: $run, pending: $p}' "$(record "$1")"
+status_of() { # status_of <handle>: its launch record, with running (a live runner holds its lock) and pending; 1 if it can't be read
+	jq -e --argjson run "$(holder_live "$1" && echo true || echo false)" \
+		--argjson p "$([ -f "$state/$1/pending" ] && echo true || echo false)" \
+		'select(type == "object") | . + {running: $run, pending: $p}' "$(record "$1")" 2>/dev/null
 }
 
 cmd_status() {
-	local f h
+	# Its exit code is its answer, as everywhere here: 1 when any launch
+	# record can't be read, which the listing also shows, as {handle,
+	# unreadable: true}. A caller that finds and resumes from the listing
+	# must never read a record it couldn't read as "no session", and launch
+	# a second one over a live one.
+	local f h out bad=0 all='[]'
 	[ $# -le 1 ] || usage
 	if [ $# -eq 1 ]; then
 		known "$1" || fail "no Antigravity session has the handle '$1'"
-		status_of "$1"
+		status_of "$1" || fail "$1's launch record can't be read"
 		return
 	fi
 	for f in "$state"/*/record.json; do
 		[ -f "$f" ] || continue
 		h=$(basename "$(dirname "$f")")
 		known "$h" || continue
-		status_of "$h"
-	done | jq -s 'sort_by(.launched_at)'
+		if out=$(status_of "$h"); then
+			all=$(jq -c --argjson r "$out" '. + [$r]' <<<"$all")
+		else
+			bad=1
+			echo "agy-runner: $h's launch record can't be read" >&2
+			all=$(jq -c --arg h "$h" '. + [{handle: $h, unreadable: true}]' <<<"$all")
+		fi
+	done
+	jq 'sort_by(.launched_at // "")' <<<"$all"
+	return "$bad"
+}
+
+cmd_adopt() { # adopt <handle> [--spawner <session id>]: a session takes over as the one its turn ends wake
+	# A fresh coordinator taking over an epic, say: the launch record names the
+	# session that launched the child, which may be gone, so the new one
+	# records itself (the calling session, with its root, unless --spawner).
+	# Each turn's end reads the record afresh, so a turn running now wakes
+	# the new spawner when it ends.
+	local h=${1:-} spawner=${CLAUDE_CODE_SESSION_ID:-} cfg old
+	[ $# -eq 1 ] || [ $# -eq 3 ] || usage
+	if [ $# -eq 3 ]; then
+		[ "$2" = --spawner ] || usage
+		spawner=$3
+	fi
+	known "$h" || fail "no Antigravity session has the handle '$h'"
+	jq -e 'type == "object"' "$(record "$h")" >/dev/null 2>&1 || fail "$h's launch record can't be read"
+	spawner=$(lc "$spawner")
+	[[ $spawner =~ $session_re ]] || fail "--spawner '$spawner' isn't a Claude Code session's full id (none from CLAUDE_CODE_SESSION_ID either)"
+	cfg=${CLAUDE_CONFIG_DIR:-}
+	[ "${cfg%/}" != "$HOME/.claude" ] || cfg=
+	old=$(jq -r '.spawner.session_id // "none"' "$(record "$h")")
+	edit_record "$h" --arg sp "$spawner" --arg cfg "$cfg" \
+		'.spawner = {session_id: $sp, config_dir: (if $cfg == "" then null else $cfg end)}' || fail "can't write its launch record"
+	log "$h" "adopt spawner=$spawner was=$old"
+	echo "$h"
 }
 
 command -v jq >/dev/null 2>&1 || { echo "agy-runner: jq not found on PATH" >&2; exit 2; }
 case ${1:-} in
 launch) shift; cmd_launch "$@" ;;
 status) shift; cmd_status "$@" ;;
+adopt) shift; cmd_adopt "$@" ;;
 known) shift; [ $# -eq 1 ] && known "$1" ;;
 deliver) shift; cmd_deliver "$@" ;;
 turn) shift; cmd_turn "$@" ;;

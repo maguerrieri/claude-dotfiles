@@ -15,7 +15,7 @@
 #   pr-notifier usage-unwatch [--session <id>]
 #   pr-notifier wake <harness> <handle> [--pr <owner>/<repo>#<n>]
 #                    [--turn-ended <harness>:<handle> [--result ok|timeout|failed]]
-#   pr-notifier antigravity launch|status ...  (scripts/agy-runner.sh)
+#   pr-notifier antigravity launch|status|adopt ...  (scripts/agy-runner.sh)
 #   pr-notifier status [--json]
 #   pr-notifier check
 #
@@ -84,7 +84,7 @@ usage: pr-notifier subscribe <owner>/<repo>#<n> [--session <handle>] [--harness 
        pr-notifier usage-unwatch [--session <id>]
        pr-notifier wake <harness> <handle> [--pr <owner>/<repo>#<n>]
                         [--turn-ended <harness>:<handle> [--result ok|timeout|failed]]
-       pr-notifier antigravity launch|status ...
+       pr-notifier antigravity launch|status|adopt ...
        pr-notifier status [--json]
        pr-notifier check
 USAGE_EOF
@@ -213,7 +213,10 @@ usage_defs='def wake_at($slack): ([.resets_at, (.at + 300)] | max) + $slack; '
 # root's for an account-wide rehit, each ending at a known reset, hours or
 # days out; and a closed terminal session holding a wait's wake, which ends
 # when its owner opens it again (#358).
-usage_wait_re='\A(usage-limit [a-z0-9_]+ (until |reset, but its root is held until )|closed terminal session)'
+# An Antigravity session busy with a turn (#392) isn't stuck either: a turn
+# runs up to its print timeout (an hour by default, six at most), and its
+# runner's hard stop ends one that hangs.
+usage_wait_re='\A(usage-limit [a-z0-9_]+ (until |reset, but its root is held until )|closed terminal session|busy \(antigravity\)\z)'
 # A full session id, for jq, anchored at both ends of the string: in jq, ^
 # and $ are line anchors, so a value with a line break could pass them.
 session_jq_re='\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z'
@@ -867,7 +870,8 @@ cmd_wake() {
 		wake_fail "${err#pr-notifier: }"
 	}
 	if [ -n "$pr" ]; then
-		pr=$(parse_ref "$pr") || wake_fail "'$pr' isn't <owner>/<repo>#<n>"
+		err=$pr
+		pr=$(parse_ref "$pr") || wake_fail "'$err' isn't <owner>/<repo>#<n>"
 	fi
 	kind=mailbox
 	if [ -n "$ended" ]; then
@@ -876,7 +880,8 @@ cmd_wake() {
 		*:*) h=${ended%%:*} ;;
 		*) h=claude ;;
 		esac
-		ended=$(session_key "$h" "${ended#"$h":}" 2>/dev/null) || wake_fail "--turn-ended '$ended' isn't a session's <harness>:<handle>"
+		err=$ended
+		ended=$(session_key "$h" "${ended#"$h":}" 2>/dev/null) || wake_fail "--turn-ended '$err' isn't a session's <harness>:<handle>"
 		case $result in '' | ok | timeout | failed) ;; *) wake_fail "--result must be ok, timeout or failed" ;; esac
 	fi
 	# A Claude session's root: the caller's CLAUDE_CONFIG_DIR, under subscribe's

@@ -706,6 +706,7 @@ is the harness that calls it.
 printf '%s' "$briefing" | "$HOME/.local/bin/pr-notifier" antigravity launch --dir <dir> \
     [--name <name>] [--spawner <session id>] [--allow <rule>]... [--print-timeout <dur>] [--plugin-root <dir>]
 "$HOME/.local/bin/pr-notifier" antigravity status [<handle>]
+"$HOME/.local/bin/pr-notifier" antigravity adopt <handle> [--spawner <session id>]
 ```
 
 - **Launch** issues the session's handle, `agy-<8 hex>`, before the first turn, since
@@ -716,7 +717,14 @@ printf '%s' "$briefing" | "$HOME/.local/bin/pr-notifier" antigravity launch --di
   lines to the first prompt only, `Harness: antigravity` and `Session handle: <handle>`,
   the directives ticket-workflow's foreign-implementer skill (#393) reads, since nobody
   else knows the handle in time. `status` prints the launch record, or every one, as JSON,
-  with `running` and `pending`.
+  with `running` and `pending`, and exits 1 when any record can't be read, listing it as
+  `{handle, unreadable: true}`, so a caller finding sessions to resume never reads an
+  unreadable one as none.
+- **Adopt.** A turn's end wakes the session the launch record names as spawner, so a new
+  spawner taking a session over (a fresh coordinator for an epic, say) first runs
+  `antigravity adopt <handle>`, which records the calling session, with its root, or
+  `--spawner`'s, and then wakes it. A turn running then wakes the new spawner when it
+  ends, since each turn's end reads the record afresh.
 - **Each turn** is `agy -p <prompt> [--conversation <id>] --output-format stream-json
   --print-timeout <dur> --settings <allow list>`, run in the launch directory as its own
   session (`setsid`), with none of a Claude session's variables (`CLAUDE_CODE_SESSION_ID`,
@@ -752,17 +760,26 @@ printf '%s' "$briefing" | "$HOME/.local/bin/pr-notifier" antigravity launch --di
   `pr-notifier wake claude <spawner> --turn-ended antigravity:<handle> --result <…>`, which
   also delivers the held wake as the next turn. So no wake is dropped and two turns never
   share a conversation. With no spawner, a pending wake goes to a `check` instead.
-- **Deliver** starts a turn with the wake text as its prompt (on the runner's stdin, never
-  an argument of the runner's) and answers 0 once `agy`'s stream opens with `init`, once
+- **Deliver** starts a turn with the wake text as its prompt and answers 0 once `agy`'s stream opens with `init`, once
   the turn is still running after a minute, its runner alive (a slow start is no failure
   while the turn goes on, or the wake would go again as a second turn; a runner killed
   before `init` is), or once the turn has ended as a
   turn that ran does (exit 0 or 3). A turn that ends any other way before `init` (a
   conversation `agy` no longer has: it ends at once, exit 1, `conversation "<id>" not
   found`, tested) is a failure, retried after the usual backoff, as is a runner that
-  never started its turn. One whose launch directory is gone answers 69, and the notifier
-  drops the session. A conversation `agy` no longer has can't be told by exit code from
-  any other failure, so it is retried hourly and reported stale, never dropped.
+  never started its turn (which is then stopped, so it can't start the turn late). A
+  session nothing can wake again answers 69, and the notifier drops it: its launch
+  directory gone, its launch record gone, or no conversation id, its first turn having
+  ended without showing one. A conversation `agy` no longer has can't be told by exit code
+  from any other failure, so it is retried hourly and reported stale, never dropped. A
+  session held because its turn is running isn't reported stale, however long the turn.
+- **The prompt's path.** The wake text reaches the runner on its stdin, never as one of
+  its arguments, and is kept in memory only. But `agy -p` takes the prompt as its own
+  argument, so while a turn runs, its prompt (a briefing, or a wake's text) is in `agy`'s
+  command line, which any local user's `ps` shows, as a resume's prompt is in
+  `claude --bg --resume`'s. `agy`'s `--input-format stream-json` would take it on stdin,
+  but its message schema isn't documented (a message needs an `event` field; untested
+  beyond that), so the runner doesn't use it yet.
 - **The turn-end wake** runs the CLI the turn started from, or the stable path once a
   plugin update has pruned that version's directory during a turn of up to six hours.
 - **State**: one directory per user, `$PR_NOTIFIER_HOME/antigravity`, mode 700, this
