@@ -293,7 +293,9 @@ the check never puts it on a command line, and passes only
 `^[A-Za-z0-9][A-Za-z0-9._/-]*$` in the C locale that `git check-ref-format
 --branch` also accepts. START Step 2's *Branch names* is the one place the docs
 define it; every other phase points there, so don't restate the pattern. The
-foreign-implementer skill (#402) states the same pattern. Its tests: `bash
+foreign-implementer skill that PR #402 adds states the same pattern in its own
+Step 2; once both have landed, that step should call the script too. Its
+tests: `bash
 plugins/ticket-workflow/tests/test-branch-name.sh`, which also checks that the
 skill writes the pattern only once.
 
