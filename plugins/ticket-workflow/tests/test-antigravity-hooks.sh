@@ -202,6 +202,19 @@ record 0 "implementer, first call: no Notify: line without a notify record" "$(p
 record "" "implementer, a later call: nothing" "$(run_hook implementer PreInvocation "$(invocation_payload 1)")"
 record "" "implementer, a later call (as a string): nothing" "$(run_hook implementer PreInvocation "$(invocation_payload 3 | jq -c '.invocationNum = "3"')")"
 record 1 "implementer, invocationNum left out: a first call" "$(injected "$(run_hook implementer PreInvocation "$(invocation_payload none)")" | grep -c '^# Role: Implementer')"
+# Only the top-level field counts: a nested one that comes first doesn't make
+# a first call a later one.
+nested=$(printf '{"meta":{"invocationNum":2},%s' "$(invocation_payload 0 | cut -c2-)")
+record 1 "implementer: a nested invocationNum before the top-level 0 doesn't hide a first call" \
+	"$(injected "$(run_hook implementer PreInvocation "$nested")" | grep -c '^# Role: Implementer')"
+# A plugin root whose path holds a backslash keeps it in the injected text.
+odd="$tmp/odd\\tdir"
+mkdir -p "$odd"
+cp -R "$plugin/hooks" "$plugin/scripts" "$plugin/skills" "$odd/"
+out=$(rm -rf "$roles_dir"; mkdir -p "$roles_dir"; printf 'implementer\n' >"$roles_dir/$cid"
+	printf '%s' "$(invocation_payload 0)" | (cd "$odd" && CLAUDE_SESSION_ROLES_DIR="$roles_dir" bash ./hooks/antigravity-hook.sh PreInvocation))
+record 1 "a plugin root with a backslash in its path stays as written" \
+	"$(injected "$out" | grep -cF "live under \`$odd/skills/ticket-workflow/\`")"
 record 1 "a marker with a notify line: re-injected too" \
 	"$(injected "$(run_hook $'implementer\nissue: 395\nnotify: repo #374: epic' PreInvocation "$(invocation_payload 0)")" | grep -c 'Your `Notify:` target is `repo #374: epic`')"
 record "" "a role that isn't one: nothing" "$(run_hook wizard PreInvocation "$(invocation_payload 0)")"

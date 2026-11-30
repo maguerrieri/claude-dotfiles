@@ -84,9 +84,10 @@ def normalize:
 
 # The path, then a word that isn't `show`: one whose text doesn't show (it holds
 # a $, a backtick or an emptied quoted string), or any plain word that isn't a
-# path or an option.
+# path or an option. The script's one option, --antigravity, comes before its
+# subcommand, so it is skipped and the word after it is the one tested.
 def write_re:
-  "ROLE_MARKER_SH(?![\\w.-])[ \\t]+(?!show(?![^\\s;&|()<>]))"
+  "ROLE_MARKER_SH(?![\\w.-])[ \\t]+(?:--antigravity[ \\t]+)?(?!show(?![^\\s;&|()<>]))"
   + "(?:[^\\s;&|()<>]*(?:[$`]|\"\"|'')|(?![-+])[^\\s;&|()<>/.]+(?![^\\s;&|()<>]))";
 
 (.agent_id // "") != ""

@@ -54,15 +54,6 @@ PreToolUse | PreInvocation) ;;
 *) exit 0 ;;
 esac
 
-# Only a turn's first model call injects. protojson leaves out a zero, so a
-# payload without the field is a first call too.
-if [ "$event" = PreInvocation ]; then
-	num_re='"invocationNum"[[:space:]]*:[[:space:]]*"?([0-9]+)'
-	if [[ $input =~ $num_re ]] && [ "${BASH_REMATCH[1]}" != 0 ]; then
-		exit 0
-	fi
-fi
-
 # Is this conversation pinned? Every "conversationId" field the payload holds
 # is tried, since a tool's arguments could carry one too, and jq then reads the
 # top-level one below. A JSON string can't hold the unescaped quotes the
@@ -130,6 +121,8 @@ PreToolUse)
 		            | map(select(. != "")) | join("\n\n"))}' 2>/dev/null
 	;;
 PreInvocation)
+	# Only a turn's first model call injects, read from the top-level field.
+	# protojson leaves out a zero, so a payload without it is a first call too.
 	invocation=$(printf '%s' "$input" | jq -r '.invocationNum // 0' 2>/dev/null) || exit 0
 	[ "$invocation" = 0 ] || exit 0
 	text=
@@ -175,15 +168,20 @@ PreInvocation)
 			# since the check above finds a copy by them.
 			rest=${charter#*$'\n'}
 			first="$opening (pinned by this conversation's self-pin; attached again on a turn's first model call when the conversation holds no recent copy). It governs this conversation."
-			rest=$(printf '%s\n' "$rest" | awk -v r="$root" '
+			# The root reaches awk through the environment, which keeps its
+			# backslashes, where -v would read them as escapes.
+			rest=$(printf '%s\n' "$rest" | AGY_HOOK_ROOT="$root" awk '
 				/^Skill files the charter names/ {
-					print "Skill files the charter names (`messaging.md`, `phases/…`, `roles/…`) live under `" r "/skills/ticket-workflow/`. Read each one whole, by its path."
+					print "Skill files the charter names (`messaging.md`, `phases/…`, `roles/…`) live under `" ENVIRON["AGY_HOOK_ROOT"] "/skills/ticket-workflow/`. Read each one whole, by its path."
 					next
 				}
 				{ print }')
 			text="$first"$'\n'"$rest"$'\n\n'"$harness_note"
 		fi
 	fi
+	# The planner's or coordinator's one-line reminder goes in on every turn,
+	# not deduped like the charter: Claude Code's UserPromptSubmit adds the same
+	# line to every prompt.
 	reminder=$(printf '{"session_id":"%s","hook_event_name":"UserPromptSubmit"}' "$cid" |
 		bash "$hook_dir/role-prompt-reminder.sh" 2>/dev/null)
 	if [ -n "$reminder" ]; then
