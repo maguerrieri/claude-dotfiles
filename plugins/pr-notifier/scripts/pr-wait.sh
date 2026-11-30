@@ -29,8 +29,9 @@
 # it reads first.
 #
 # Exit codes, so a caller never mistakes "still running" for "broken":
-#   0  done and green: ci, every check passed; review, the bot's review of
-#      <sha> lists no findings; mergeable, MERGEABLE
+#   0  done and green: ci, every check passed, each status check the base
+#      branch requires among them; review, the bot's review of <sha> lists
+#      no findings; mergeable, MERGEABLE
 #   1  done and failed: ci, a check failed (it stops at the first; the last
 #      line names each with its conclusion, and action_required is a run
 #      waiting for a maintainer's approval, not a fault in the code); review,
@@ -39,10 +40,13 @@
 #      (gh's error is on stderr), something to fix; never "not yet"
 #   3  head moved: the PR's head moved off <sha>, has moved past it (a later
 #      commit), or never showed it within --settle
-#   4  timed out, with the last state seen
+#   4  timed out, with the last state seen (for ci, a check the base
+#      requires that never reported is named there)
 #   5  nothing to wait for: ci, no check registered on <sha> within --settle
-#      of its push; review, the bot couldn't review <sha> ("unable"), or
-#      showed no sign of reviewing it for --idle ("idle")
+#      of its push, and the base requires none (or GitHub won't show which
+#      it requires, a warning on stderr); review, the bot couldn't
+#      review <sha> ("unable"), or showed no sign of reviewing it for --idle
+#      ("idle")
 #   6  the PR merged or closed while it waited (the last line says which)
 #   7  GitHub looks unavailable: a read kept failing with HTTP 5xx or 429, a
 #      rate limit or a network error, through its retries or up to the
@@ -78,9 +82,27 @@
 # within --settle of the push. Other apps' suites are left out (a Vercel,
 # Cloudflare or Claude app's sit queued with no runs for good), and so is the
 # review bot's own run (copilot-pull-request-reviewer), which is `review`'s
-# to wait for, and which fails whenever Copilot is out of quota. Only the run
+# to wait for, and which fails whenever Copilot is out of quota, unless the
+# base branch requires it (below), which makes it CI. Only the run
 # from GitHub's own dynamic workflow is left out: a job a PR names the same
 # counts as CI, so a failing one can't hide behind the name.
+#
+# ci also holds for every status check the PR's base branch requires, from
+# its rulesets (rules/branches/<base>) and its classic branch protection (the
+# branch's own protection field), both read with read access alone. Until a
+# check run of that name (from the app the rule names, if it names one) or a
+# commit status of that context reports on <sha>, the wait is pending, its
+# line naming the check as "not reported yet", so a workflow GitHub never
+# created ends at the timeout (4), never at green or none. On #354 and #368
+# the push-triggered runs passed while the pull_request-triggered ones, main's
+# required check among them, were never created (#377). Ruleset rules that
+# gate a merge on required workflows or code scanning name no check to wait
+# for, so ci can't vouch for them: it warns once per base that has one, and a
+# session then reads the PR's merge state (pr-wait.sh mergeable, whose second
+# field reads BLOCKED while a gate still holds the PR) before taking green as
+# mergeable. Nor does ci ever vouch for a merge gate that isn't a check:
+# required deployments, reviews or signatures, or a merge queue. The merge
+# state shows those too.
 #
 # Output: one stdout line per state change, "<subcommand> #<pr> <sha12>:
 # <state>[ <detail>]", ending with the final state, so the same call works as
@@ -88,7 +110,9 @@
 # stream (one event per line). The final line is also the answer: for
 # mergeable its detail is "<mergeable> <mergeStateStatus>" in gh's uppercase
 # spelling (MERGEABLE BEHIND, say). A timeout or an error also goes to
-# stderr.
+# stderr. Each state is exactly one line: a control character in the text
+# GitHub supplies (a check's name, which a PR picks itself) prints as a
+# space. Even so, read the outcome from the exit code, not the line.
 #
 # Why a script: a hand-rolled wait loop whose check errors spins silently.
 # On sprue-works/cbeams#104 one used `gh --jq --arg`, which gh rejects
@@ -330,7 +354,11 @@ transient() { # did the last failed read look like GitHub being briefly unavaila
 	# gh's own words for a network it can't reach are "error connecting to
 	# api.github.com" and "check your internet connection"; the Go errors
 	# behind them show only with its debug output on.
-	grep -qiE 'HTTP (5[0-9][0-9]|429)|rate limit|timed? ?out|connection (reset|refused)|error connecting to|check your internet connection|unexpected EOF|no such host|TLS handshake|dial tcp|network is unreachable|got no answer' \
+	# A secondary rate limit is a 403, worded "You have exceeded a secondary
+	# rate limit" now and "You have triggered an abuse detection mechanism"
+	# before; without the second phrase, that 403 read as a plain one, which
+	# the required-checks reads leave out (unreadable, below).
+	grep -qiE 'HTTP (5[0-9][0-9]|429)|rate limit|abuse detection|timed? ?out|connection (reset|refused)|error connecting to|check your internet connection|unexpected EOF|no such host|TLS handshake|dial tcp|network is unreachable|got no answer' \
 		"$tmp/last-err" 2>/dev/null
 }
 
@@ -466,13 +494,87 @@ verified_bot_suites() {
 	printf '%s' "$unsure" >"$tmp/unsure.json"
 }
 
+# The status checks the PR's base branch requires, as [{context, app}] in
+# $tmp/required.json: its rulesets' required_status_checks rules and its
+# classic branch protection's required checks, read once per base (a
+# retarget reads again). Rules that gate a merge on workflows (required
+# workflows, code scanning) name no check to wait for, so they only draw a
+# warning, once per base. Both reads need only read
+# access: classic protection's own endpoint needs admin, but the branch
+# itself carries the required checks. A source GitHub won't show (a 404, or
+# a 403 that isn't a rate limit) is left out with a warning, once per base,
+# as before this hold existed, rather than ending the wait; any other
+# failure is a failed read. An app id that isn't positive (classic
+# protection's -1 for any app) is no app.
+required_base=
+rules_base=
+unreadable() { # was the last failed read a plain 403 or 404?
+	! transient && grep -qE 'HTTP 40[34]' "$tmp/last-err" && rm -f "$tmp/last-err"
+}
+required_checks() { # required_checks <base branch>
+	local base=$1 branch_path rules branch ungated
+	[ "$base" != "$required_base" ] || return 0
+	# Each segment encoded on its own, so the slashes stay path separators
+	# and nothing in a name (#, %, gh's {branch}) reads as anything else.
+	branch_path=$(j -rn --arg b "$base" '$b | split("/") | map(@uri) | join("/")') || return 1
+	# The rulesets' answer is kept once read, so a retry of the branch read
+	# doesn't read them, or warn, again.
+	if [ "$base" != "$rules_base" ]; then
+		if rules=$(rest_list "repos/$repo/rules/branches/$branch_path"); then
+			printf '%s' "$rules" | j -c '[.[] | select(.type == "required_status_checks")
+				| .parameters.required_status_checks[]?
+				| {context, app: (.integration_id | if type == "number" and . > 0 then . else null end)}]' \
+				>"$tmp/required-rules.json" || return 1
+			ungated=$(printf '%s' "$rules" | j -r '[.[] | .type | select(. == "workflows" or . == "code_scanning")] | unique | join(" and ")') ||
+				return 1
+			[ -z "$ungated" ] ||
+				echo "pr-wait.sh: $base also has $ungated rules, which name no check ci can wait for, so ci can't vouch for them: read the PR's merge state (pr-wait.sh mergeable) before taking green as mergeable" >&2
+		elif unreadable; then
+			echo "pr-wait.sh: can't read the rulesets of $base, so ci doesn't wait for the checks they require" >&2
+			echo '[]' >"$tmp/required-rules.json"
+		else
+			return 1
+		fi
+		rules_base=$base
+	fi
+	# Classic protection lists its checks twice: checks, with their app ids,
+	# and contexts, the names alone (older GitHub Enterprise sends contexts
+	# alone). GitHub sends the two in sync today, so taking every context
+	# either one lists covers no case seen live; it only keeps a reply that
+	# lists one in contexts alone from losing it.
+	if branch=$(api "repos/$repo/branches/$branch_path"); then
+		branch=$(printf '%s' "$branch" | j -c '.protection // {}
+			| if .enabled == true and ((.required_status_checks.enforcement_level // "off") != "off")
+			  then .required_status_checks
+			       | [(.checks // [])[] | {context, app: (.app_id | if type == "number" and . > 0 then . else null end)}] as $checks
+			       | $checks + [(.contexts // [])[] | select(. as $x | any($checks[]; .context == $x) | not) | {context: ., app: null}]
+			  else [] end') || return 1
+	elif grep -q 'Branch not found' "$tmp/last-err" 2>/dev/null && unreadable; then
+		echo "pr-wait.sh: GitHub has no branch $base, so ci reads no branch protection for it" >&2
+		branch='[]'
+	elif unreadable; then
+		echo "pr-wait.sh: can't read the branch protection of $base, so ci doesn't wait for the checks it requires" >&2
+		branch='[]'
+	else
+		return 1
+	fi
+	printf '%s\n' "$branch" | j -cs --slurpfile r "$tmp/required-rules.json" '$r[0] + .[0] | unique' >"$tmp/required.json" || return 1
+	required_base=$base
+}
+
 poll_ci() {
-	local runs suites statuses summary fresh
+	local runs suites statuses summary fresh base
+	base=$(printf '%s' "$pr_json" | j -r '.base.ref // ""') || return 1
+	if [ -z "$base" ]; then
+		fail "GitHub's reply for PR #$pr has no base branch"
+		return 1
+	fi
+	required_checks "$base" || return 1
 	# Each list goes to jq as a file (--slurpfile), never an argument: Linux
 	# caps one argument at 128 KB, which a head's check runs can pass. Only
 	# the fields used are kept, since a check run's output can be large.
 	runs=$(rest_list "repos/$repo/commits/$sha/check-runs" --key check_runs) || return 1
-	printf '%s' "$runs" | j -c 'map({name, status, conclusion, suite: .check_suite.id})' >"$tmp/runs.json" || return 1
+	printf '%s' "$runs" | j -c 'map({name, status, conclusion, suite: .check_suite.id, app: .app.id})' >"$tmp/runs.json" || return 1
 	suites=$(rest_list "repos/$repo/commits/$sha/check-suites" --key check_suites) || return 1
 	printf '%s' "$suites" | j -c 'map(select(.app.slug == "github-actions") | {id, status})' >"$tmp/suites.json" || return 1
 	# Every page: a failing context past the first 100 would otherwise read
@@ -487,14 +589,28 @@ poll_ci() {
 	# settled, since GitHub can leave such a suite queued for good. So does a
 	# bot-named run whose suite GitHub lists no workflow run for yet (unsure),
 	# which then counts as CI.
+	# A check the base requires that hasn't reported on the head (missing) is
+	# pending however long it takes, so a workflow GitHub never created can't
+	# read as green or as none: the wait ends at its timeout instead, naming
+	# it. A check run reports one by its name and, where the rule names an
+	# app, that app; a commit status by its context alone, since REST doesn't
+	# say which app posted a status. A bot's own run that the base requires
+	# is CI like any other, since GitHub's merge gate waits for it.
 	fresh=true
 	! settled || fresh=false
 	summary=$(j -rn --slurpfile R "$tmp/runs.json" --slurpfile S "$tmp/suites.json" --slurpfile T "$tmp/statuses.json" \
-		--slurpfile V "$tmp/botsuites.json" --slurpfile U "$tmp/unsure.json" --argjson bots "$bot_runs" --argjson fresh "$fresh" '
+		--slurpfile V "$tmp/botsuites.json" --slurpfile U "$tmp/unsure.json" --slurpfile Q "$tmp/required.json" \
+		--argjson bots "$bot_runs" --argjson fresh "$fresh" '
 		def failed: test("^(failure|cancelled|timed_out|action_required|startup_failure)$");
-		def isbot: . as $r | any($bots[]; . == $r.name) and any($V[0][]; . == $r.suite);
+		def required: . as $r | any($Q[0][]; .context == $r.name and (.app == null or .app == $r.app));
+		def isbot: . as $r | any($bots[]; . == $r.name) and any($V[0][]; . == $r.suite) and (required | not);
 		def unsure: . as $r | $fresh and any($bots[]; . == $r.name) and any($U[0][]; . == $r.suite);
 		$R[0] as $runs | $S[0] as $suites | $T[0] as $st
+		| ([$Q[0][] | . as $q
+		    | select((any($runs[]; .name == $q.context and ($q.app == null or .app == $q.app))
+		              or any($st[]; .context == $q.context)) | not)
+		    | .context] | unique
+		   | if length > 0 then ["required check(s) not reported yet: \(join(", "))"] else [] end) as $missing
 		| [$runs[] | select(isbot | not)] as $mine
 		| ([$runs[] | select(isbot) | .suite] - [$mine[] | .suite]) as $botsuites
 		| ([$mine[] | {name, suite, s: (if unsure or .status != "completed" or .conclusion == "stale" then "pending"
@@ -510,7 +626,9 @@ poll_ci() {
 		  elif ($p | length) > 0 or ($waiting | length) > 0 then
 		    "pending " + ([if ($p | length) > 0 then "\($p | length) of \($c | length) running: \($p | map(.name) | join(", "))" else empty end,
 		                   if ($waiting | length) > 0 then "\($waiting | length) GitHub Actions workflow run(s) with jobs still to start" else empty end]
-		                  | join("; "))
+		                  + $missing | join("; "))
+		  elif ($missing | length) > 0 then
+		    "pending " + $missing[0] + (if ($c | length) > 0 then " (\($c | length) passed so far)" else "" end)
 		  elif ($c | length) == 0 then "none"
 		  else "green \($c | length) passed" end') || return 1
 	state=${summary%% *}
@@ -557,7 +675,7 @@ bot_copilot() {
 		| (.body // "") as $b
 		| [.id, .submitted_at,
 		   ($b | test("^\\s*(<!--[^>]*-->\\s*)?(## Copilot review overview\\s*)?Copilot was unable to review")),
-		   ((first($b | capture("###[ \\t]+(?<v>(🟢|🟡|🔵)[^\\n]*)")) // {v: ""}).v),
+		   ((first($b | capture("###[ \\t]+(?<v>(🟢|🟡|🔵)[^\\n]*)")) // {v: ""}).v | gsub("[[:cntrl:]]"; " ")),
 		   ([$b | scan("(Suppressed comments|Previously missed|Open) \\(([0-9]+)\\)") | .[1] | tonumber] | add // 0)]
 		| map(tostring) | join("\u001f")') || return 1
 	[ -z "$newest" ] || IFS=$sep read -r id at unable verdict sections <<<"$newest"
@@ -660,8 +778,15 @@ poll() { # one read of everything the subcommand needs
 }
 
 emit() { # a read that fails before the head is known prints "-" in its place
-	local shown=${sha:0:12}
-	printf '%s #%s %s: %s%s\n' "$sub" "$pr" "${shown:--}" "$state" "${detail:+ $detail}"
+	local shown=${sha:0:12} said
+	# The detail carries text from GitHub (check names, status contexts, a
+	# review's verdict, gh's error), and a PR names its own checks. A newline
+	# there would split the state line in two, and a caller reading the last
+	# line would read the wrong state (#380's notifier read "green" for a
+	# failed check), so every control character becomes a space. tr works on
+	# bytes, which never cuts a UTF-8 character: its bytes are all 0x80 and up.
+	said=$(printf '%s%s' "$state" "${detail:+ $detail}" | LC_ALL=C tr '\000-\037\177' ' ')
+	printf '%s #%s %s: %s\n' "$sub" "$pr" "${shown:--}" "$said"
 }
 
 remaining() { echo $((timeout - (SECONDS - start))); }
