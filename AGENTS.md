@@ -147,39 +147,56 @@ crosses to a foreign harness. Nothing on that edge is posted to GitHub: the
 owner chose local messages over PR comments on #374, since the comments were
 noise on the PR and exposed the tree's traffic on a public repo. It is a skill
 rather than a phase file because both harnesses load a plugin's skills
-natively: `agy plugin install` converts this plugin, and `codex plugin
-marketplace add` reads this marketplace (#383's spike). The spawner's side,
-taking those pings as wakes and sending its own lines to the child as a
-`pr-notifier wake`'s text, is `messaging.md`'s *A child on another
-harness*. The plugin goes into the Antigravity config of the user the sessions
-run as, since `agy` has no per-run config switch, and while any plugin is
-installed there the local review's `agy` reviewer (*Local reviews*, below)
-refuses to run, until its check allows this one. The install is a converted snapshot, not a link, so a
-change here reaches Antigravity only once the plugin is installed again
-(`agy plugin uninstall ticket-workflow`, then `agy plugin install
-<checkout>/plugins/ticket-workflow`). The skill's frontmatter sets
-`disable-model-invocation: true`, which keeps it out of the model's skill
-list in Claude Code and in Antigravity alike: on Antigravity, asking for it by
-name gets "not available" (#395's test), and an agent can still read the file
-by its path. So a foreign launch's prompt tells the child to read the skill's
-`SKILL.md` whole by that path (`messaging.md`, *A child on another harness*).
-agy's converter keeps each skill's name and turns each command into a
-`<plugin>-cmd-<name>` skill (as an install of 0.53.0 shows), so since #326
+natively: `agy plugin install` installs this plugin's folder (below), and
+`codex plugin marketplace add` reads this marketplace (#383's spike). The
+spawner's side, taking those pings as wakes and sending its own lines to the
+child as a `pr-notifier wake`'s text, is `messaging.md`'s *A child on another
+harness*. The skill's frontmatter sets `disable-model-invocation: true`, so a
+Claude Code session's model never sees or loads it. Antigravity honors the
+flag too: it leaves the skill out of the model's skill list, and the model
+can't load it through its skill mechanism, while a copy without that line is
+listed (tested live on agy 1.5.20, #395). Reading the file by its path still
+works, and that is the design, not a workaround: a foreign launch's prompt
+tells the child to read the skill's `SKILL.md` whole by its path
+(`messaging.md`, *A child on another harness*), and the role hooks' injected
+charter and deny note name it by its absolute path (`role-marker.md`, *On
+Antigravity*). Every other skill is listed under its own name. Since #326
 made the entry points skills, an Antigravity session lists `start-ticket`,
-`role` and the rest under their own names, with their Claude Code triggers,
-where it used to list `ticket-workflow-cmd-start-ticket` and so on. Each
-still hands off to the `ticket-workflow` skill, whose description sends a
-session on another harness to this one.
-A test can hold the install, and with it
-the block on that reviewer, to seconds: install, copy the
-converted plugin (`~/.gemini/config/plugins/ticket-workflow`) into a scratch
-folder's `.agents/plugins/ticket-workflow/`, uninstall at once (and delete the
-`import_manifest.json` the install leaves), then run `agy -p` from that folder.
-The copy loads there, and `agy plugin list` run there reports no plugins (both
-tested on agy 1.5.20, #393). Run it only while `agy plugin list` shows no
-`ticket-workflow` already, such as one imported from Claude Code (`Source:
-claude-code`): its uninstall would remove that install, and the manifest is
-shared with every other import.
+`role` and the rest with their Claude Code triggers, where agy's converter
+(which turns each command into a `<plugin>-cmd-<name>` skill, as an install
+of 0.53.0 shows) used to give it `ticket-workflow-cmd-start-ticket` and so
+on. Each still hands off to the `ticket-workflow` skill, whose description
+sends a session on another harness to this one.
+
+The plugin's folder is itself a native Antigravity plugin (#395).
+`.antigravity-plugin/plugin.json` marks it, and a root `hooks.json` runs the
+role hooks there through `hooks/antigravity-hook.sh` (`role-marker.md`, *On
+Antigravity*; its tests: `bash plugins/ticket-workflow/tests/test-antigravity-hooks.sh`,
+which also fail when that side falls out of step with Claude Code's hooks).
+Only Antigravity reads those two files, and Claude Code reads only
+`hooks/hooks.json`. So `agy plugin install plugins/ticket-workflow`, from a
+checkout of `main`, installs the folder as it is, byte for byte, with no
+conversion. That path and layout are what PR #388's reviewer check compares an
+installed copy with. The install is a snapshot, not a link, so a change here
+reaches Antigravity only once the plugin is installed again (`agy plugin
+uninstall ticket-workflow`, then `agy plugin install
+<checkout>/plugins/ticket-workflow`). Run that only while `agy plugin list`
+shows no `ticket-workflow` you didn't install that way, such as one imported
+from Claude Code (`Source: claude-code`): the uninstall would remove that
+import. The version lives only in
+`.claude-plugin/plugin.json`, which the install copies too, so a bump still
+touches one file. The hooks do
+nothing in a conversation with no role marker. The plugin goes into the
+Antigravity config of the user the sessions run as, since `agy` has no per-run
+config switch, and while any plugin is installed there PR #388's local Antigravity reviewer
+refuses to run, until its check allows this one. A test needs no install: copy
+`plugins/ticket-workflow/` into a scratch folder's
+`.agents/plugins/ticket-workflow/` and run `agy -p` from that folder. Antigravity
+loads a workspace plugin's skills and runs its hooks there with no trust step,
+and `agy plugin list` run there reports no plugins. An uninstall leaves
+`~/.gemini/config/import_manifest.json` behind, and that manifest is shared
+with every other import, so leave it in place (all tested on agy 1.5.20, #393
+and #395).
 
 ## Development workflow
 
