@@ -341,7 +341,12 @@ either direction, as it doesn't reach a cloud child. Its edge works so:
   never act on it, but read the child's comments, as above, and go by the
   result. `ok` means the child ended the turn itself (a hand-back, a park on
   a wait, a reply to the owner, a wake with nothing to do): your poll decides
-  its row, as for any child. Anything else (`timeout`, `failed`) means it was
+  its row, as for any child. But a turn that Antigravity's print mode
+  cancelled, after refusing one of the child's commands, still reads `ok`
+  until the runner gives such a turn a result of its own (#418). So an `ok`
+  turn that left no new ping, no open wait of the child's in `pr-notifier
+  status --json` and no hand-back counts as cut off. Any other result
+  (`timeout`, `failed`, or that new one) means it was
   cut off mid-step. When its PR's head still has CI running or a requested
   bot review pending, it was most likely cut off waiting on that (its harness
   can end a turn before `pr-wait.sh` does): wait for that to settle yourself
@@ -362,9 +367,10 @@ either direction, as it doesn't reach a cloud child. Its edge works so:
   notifier that can't wake that harness (`wake` and each harness's delivery
   arrive with the notifier's own changes, epic #374). Report the row stuck
   with what it printed. The child takes each record only from the tree's
-  login. A `restack:` it hasn't met when the turn your wake started ends `ok`
-  halts its layer, as an idle child's does in EPIC Step 7's *Restack a layer*.
-  A turn cut off before then is woken again, as above.
+  login. A `restack:` it hasn't met when the turn your wake started ends `ok`,
+  and not cut off by the test above, halts its layer, as an idle child's does
+  in EPIC Step 7's *Restack a layer*. A turn cut off before then is woken
+  again, as above.
 - **Wake it with no record** when nothing else will tell it: when its PR
   merges or closes (it then runs its cleanup and pings `merged:`), and when
   the owner asks you to pass on a comment they left on its PR after its

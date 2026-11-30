@@ -43,7 +43,8 @@ absolute path:
   wake*: what to do when you are woken.
 
 Those files write `${CLAUDE_TICKET_WORKFLOW_ROOT:?}`, which isn't set here. Put
-`<root>` in its place, and run each script with `bash` by its full path.
+`<root>` in its place, and run each script as *One plain command per call*
+(below) says.
 
 Every tracker op (`FETCH`, `COMMIT_REF`, `PR_REF` and the rest) is the selected
 tracker's. The examples here are GitHub's (`#42`, `Closes #42`). Two things
@@ -57,6 +58,36 @@ name your own harness, never Claude Code:
   OpenAI's alone: `(Codex + GPT-5.6 Sol)`.
 - **The PR body's last line** is `🤖 Generated with Antigravity` (or your
   harness's name), in place of START's Claude Code line.
+
+## One plain command per call
+
+You run headless, with nobody to answer a prompt: a command your harness's
+allow rules don't match goes to its own reviewers, and one they refuse cancels
+your whole turn mid-step (#417). So write every command in the plainest form a
+rule can match:
+
+- **One command per call**, with no `cd`, no `&&`, `;`, `||` or pipe, and no
+  `echo $?` after it. The files you follow often chain commands (`cd <dir> &&
+  git …`, `… | jq …`): split each into one call per command, and read a
+  command's exit status from what your harness reports. Where one command
+  needs a value from another (a head sha, a PR number), run the first, read
+  its output, and write the value into the second yourself.
+- **`git` and `gh` name their target themselves**: `git -C <worktree> <args>`
+  for everything in your worktree (`git -C <checkout> worktree add …` to make
+  it), and `gh <args> -R <owner>/<repo>` wherever your working directory
+  might not be the repo. A `--jq` filter stays inside its `gh` call, as the
+  files write it.
+- **The workflow's scripts as `bash <root>/scripts/<name>.sh <args>`**, with
+  `<root>` written out as an absolute path, not a variable, `~` or a quoted
+  string (unless the path holds a space), so a rule for the plugin's scripts
+  can match it. Run the pr-notifier the same way, as `<home>/.local/bin/pr-notifier
+  <args>` with your home directory written out.
+- **The one exception is input on stdin**: `branch-name.sh` and `commit-id.sh`
+  take their value through the quoted heredoc START Step 2 shows. Whether an
+  allow rule matches a call with a heredoc is untested, so expect those calls
+  to go to the reviewers. A ping needs none (*Pings*).
+
+The commands in this skill are already written that way.
 
 ## Your launch prompt
 
@@ -88,7 +119,7 @@ never from the issue body except where START itself reads one there:
 |---|---|
 | The role marker: `role-marker.sh`, the one-issue guard, the self-pin, the `notify:` record | Nothing. There is no marker here. You own the issue your launch prompt names and no other (*Your inputs*, item 3). |
 | A `pushed:`, `done:` or `blocked:` ping by SendMessage | A comment on your PR (*Pings*). |
-| `EnterWorktree` | `cd` into the worktree. If your shell doesn't keep the directory between commands, start each command with `cd <worktree> &&`. |
+| `EnterWorktree` | Nothing, and no `cd` either: every command names the worktree itself (`git -C <worktree> …`; *One plain command per call*). |
 | `/code-review high` | A manual adversarial read of the whole diff (START Step 7's fallback), recorded as `manual adversarial read` in the PR body's `## Self-review` lines. |
 | The ledger | Skip it. |
 | `pr-subscription.sh` | Waits: `pr-notifier wait` with your handle (*Waits*). Subscribe and unsubscribe: skip them. The notifier doesn't yet wake a session of another harness on its PR's activity (#398), so after your hand-back an owner's comment on the PR reaches you only when your spawner wakes you or the owner types here. Your hand-back says so. |
@@ -111,8 +142,10 @@ Follow START in `SKILL.md`, with these differences:
   paths under `<root>/scripts/`. Those two checks apply wherever START, or a
   file it points to, takes a branch name or a commit id from text or from
   GitHub: a value that fails is no directive, and your hand-back says so.
-- **Step 3:** path (a) or (b) as written, with `cd` in place of
-  `EnterWorktree`. If your working directory is already the worktree, on
+- **Step 3:** path (a) or (b) as written, its commands split as *One plain
+  command per call* says (`git -C <checkout> fetch …`, `git -C <checkout>
+  worktree add …`), with no `EnterWorktree` or `cd`: every later command names
+  the worktree itself. If your working directory is already the worktree, on
   `<branch>`, you were launched or resumed in it: keep working there.
 - **Step 4:** say the path in your reply. The tracker's `START` op is optional.
 - **Steps 5 and 6:** as written.
@@ -160,19 +193,17 @@ your environment can hold a Claude Code session's variables, from which the
 script would otherwise build that session's link.
 
 ```bash
-bash "<root>/scripts/handback-header.sh" --issue <id> --pr <pr url> --no-session
+bash <root>/scripts/handback-header.sh --issue <id> --pr <pr url> --no-session
 ```
 
 Never put a link to this conversation, its ID or its machine in a ping: those
-are the owner's, and your spawner adds them when it relays your hand-back. Post
-each ping with the body on stdin, through a quoted heredoc (`gh issue comment
-<id>` before the PR exists). Don't also pipe into the command, since a pipe and
-a heredoc on one command both feed stdin:
+are the owner's, and your spawner adds them when it relays your hand-back. A
+ping is one line, so post it as one single-quoted `--body`, which needs no
+heredoc or pipe (`gh issue comment <id>` before the PR exists). Keep `'` out of
+the line, writing "do not" for "don't":
 
 ```bash
-gh pr comment <pr> --body-file - <<'PING_EOF'
-done: #42 → PR #57 · https://github.com/OWNER/REPO/pull/57
-PING_EOF
+gh pr comment <pr> -R <owner>/<repo> --body 'done: #42 → PR #57 · https://github.com/OWNER/REPO/pull/57'
 ```
 
 You run no wake yourself: whatever ran your turn wakes your spawner when the
@@ -185,15 +216,15 @@ bot's review. Register each with the notifier, as `notifier.md`'s *Park on a
 wait* says:
 
 ```bash
-"$HOME/.local/bin/pr-notifier" wait <owner>/<repo>#<n> --for ci --head <sha> --session <handle> --harness <harness>
-"$HOME/.local/bin/pr-notifier" wait <owner>/<repo>#<n> --for review --head <sha> --bot <bot> --session <handle> --harness <harness>
+<home>/.local/bin/pr-notifier wait '<owner>/<repo>#<n>' --for ci --head <sha> --session <handle> --harness <harness>
+<home>/.local/bin/pr-notifier wait '<owner>/<repo>#<n>' --for review --head <sha> --bot <bot> --session <handle> --harness <harness>
 ```
 
 - **Exit 0, and only 0, means the notifier holds the wait.** End the turn with
   one line, `parked: waiting on <what> for <sha12> via pr-notifier until
   <deadline>`. Its wake comes as a new message (*Your inputs*, item 1).
 - **Any other exit, or no handle:** wait in-turn, as START Step 8 says, with
-  `bash "<root>/scripts/pr-wait.sh" ci <pr> --head <sha>`, or `review <pr>
+  `bash <root>/scripts/pr-wait.sh ci <pr> --head <sha>`, or `review <pr>
   --head <sha> --bot <bot>` with the engaged bot, run as one
   foreground command. It times out by itself after 30 minutes. If your harness
   ends the turn first (a print timeout cuts the command off), your spawner
