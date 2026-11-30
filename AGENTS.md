@@ -412,7 +412,9 @@ on 2026-11-30, with codex-cli 0.172.0 and agy 1.5.20:
   "deny"`), and agy reads that file once at start, so rewriting it mid-run
   changes nothing. A `.agents/` in a parent directory isn't read. Deny a
   `run_command` whose `BypassSandbox` is true too: agy retries a blocked
-  command that way. agy has no per-run switch for MCP servers or plugins.
+  command that way. The sandboxed terminal can't read the home directory but
+  can read and write `/tmp`, so keep the gate inline in `hooks.json`, not in a
+  script file there. agy has no per-run switch for MCP servers or plugins.
   `-p` takes the prompt as its value, so the flags may go before it.
 - `codex review` and `codex exec review` refuse a prompt together with
   `--base`, `--commit` or `--uncommitted`, so a scoped review's range travels

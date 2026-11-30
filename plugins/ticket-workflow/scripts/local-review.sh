@@ -65,15 +65,17 @@
 # user's config and rules (--ignore-user-config, --ignore-rules), so none of
 # its MCP servers start, and the features that reach out (the account's
 # connectors, browser and computer use, plugins, hooks, web search).
-# Antigravity runs with --sandbox, whose terminal commands can't read outside
-# the workspace (the canary again), and --add-dir on the bundle's real path
-# (`pwd -P`; its terminal sandbox doesn't follow a symlinked mount such as
-# macOS's /var → /private/var). Its own tools aren't sandboxed (its read_file
-# read the canary, and search_web reached the web), so a PreToolUse hook in
-# the workspace's .agents/hooks.json allows the terminal alone and never a
-# call to leave the sandbox, from a gate script outside the workspace (it
-# needs jq). It has no switch to leave its MCP servers and plugins out of one
-# run, so it runs only while `agy mcp list` and `agy plugin list` show none.
+# Antigravity runs with --sandbox, whose terminal commands can't read the
+# home directory (the canary again) but can read and write /tmp, and --add-dir
+# on the bundle's real path (`pwd -P`; its terminal sandbox doesn't follow a
+# symlinked mount such as macOS's /var → /private/var). Its own tools aren't
+# sandboxed (its read_file read the canary, and search_web reached the web),
+# so a PreToolUse hook in the workspace's .agents/hooks.json, read once at
+# start, allows the terminal alone and never a call to leave the sandbox. Its
+# gate is the hook's inline command (it needs jq), never a file the terminal
+# could rewrite. It has no switch to leave its MCP servers and plugins out of
+# one run, so it runs only while `agy mcp list` and `agy plugin list` show
+# none.
 # Each CLI itself still runs as this user, with its own login, under
 # `env -i` with only the variables a CLI needs to find its login and config
 # and to reach its API (HOME, PATH, the locale, TMPDIR, CODEX_HOME, the XDG
@@ -82,7 +84,7 @@
 # still copy a secret it reached into its answer, which the calling session
 # reads into its transcript, the reviewer writes to <file>.unscanned, and only
 # a clean check renames that to review.out or review.err. One holding a
-# credential-shaped string that isn't in the bundle word for word becomes
+# credential-shaped string the bundle didn't hold before the run becomes
 # <file>.withheld, is never printed, and the call ends `withheld`. An
 # interrupted run leaves only the .unscanned names.
 #
@@ -210,14 +212,18 @@ esac
 found=$(command -v "$bin" 2>/dev/null) || die "$reviewer isn't installed here ('$bin' not found)"
 [ -f "$found" ] || die "$reviewer is not a file here ('$found')"
 case $found in /*) ;; *) found="$PWD/$found" ;; esac # it runs from the bundle
-bindir=$(dirname "$found")
-realdir=$(dirname "$(readlink -f "$found" 2>/dev/null || echo "$found")")
+# Canonical paths (no ., .. or symlinked directory), so the guard below
+# compares like with like.
+bindir=$(cd "$(dirname "$found")" && pwd -P) || die "can't resolve the directory of '$found'"
+realdir=$(cd "$(dirname "$(readlink -f "$found" 2>/dev/null || echo "$found")")" && pwd -P) ||
+	die "can't resolve where '$found' is installed"
+home=$(cd "${HOME:-/}" 2>/dev/null && pwd -P) || home=${HOME:-/}
 # Codex's sandbox must read these two directories to run its own binary, so
 # they can't be ones that hold this user's files: never /, the home directory
 # or an ancestor of it.
 for d in "$bindir" "$realdir"; do
 	case $d in /?*) ;; *) die "won't let the reviewer's sandbox read '$d' (not an absolute path below /)" ;; esac
-	case ${HOME:-/}/ in "$d"/*) die "won't let the reviewer's sandbox read '$d', which holds the home directory" ;; esac
+	case $home/ in "$d"/*) die "won't let the reviewer's sandbox read '$d', which holds the home directory" ;; esac
 done
 
 # The environment the reviewer runs with: only what a CLI needs to find its
@@ -356,28 +362,27 @@ done
 # its search_web reached the web. So a PreToolUse hook in the workspace's
 # .agents/hooks.json, which it reads once at start, allows the terminal alone,
 # and denies a terminal call that asks to leave the sandbox (it retries a
-# blocked command with BypassSandbox) and every other tool. The gate script
-# lives outside the workspace, where its sandboxed terminal can't change it.
+# blocked command with BypassSandbox) and every other tool. The gate is the
+# hook's own command, inline, not a script file: its sandboxed terminal can
+# write /tmp (and so a default --out) as well as its workspace, but a change
+# to hooks.json after the start changes nothing.
 if [ "$reviewer" = agy ]; then
-	gate="$out/agy-gate.sh"
-	cat >"$gate" <<'GATE_EOF' || die "can't write $gate"
-#!/bin/sh
-# local-review.sh's PreToolUse gate for Antigravity: the terminal, confined by
-# its sandbox, is the one tool a review may use, and never to leave it.
+	gate=$(
+		cat <<'GATE_EOF'
 in=$(cat)
 name=$(printf '%s' "$in" | jq -r '.toolCall.name // empty' 2>/dev/null)
-bypass=$(printf '%s' "$in" | jq -r '[.toolCall.args // {} | to_entries[]
-	| select((.key | test("bypass|sandbox"; "i")) and .value != false and .value != null and .value != "")]
-	| length' 2>/dev/null)
+bypass=$(printf '%s' "$in" | jq -r '[.toolCall.args // {} | to_entries[] | select((.key | test("bypass|sandbox"; "i")) and .value != false and .value != null and .value != "")] | length' 2>/dev/null)
 if [ "$name" = run_command ] && [ "$bypass" = 0 ]; then
 	echo '{"decision":"allow"}'
 else
 	echo '{"decision":"deny","reason":"A local review may only run read-only terminal commands in its sandboxed workspace."}'
 fi
 GATE_EOF
+	)
 	mkdir -p "$bundle/.agents" || die "can't make $bundle/.agents"
-	printf '{"local-review-gate":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"/bin/sh %s","timeout":10}]}]}}\n' \
-		"'$gate'" >"$bundle/.agents/hooks.json" || die "can't write the agy tool gate"
+	jq -n --arg cmd "$gate" \
+		'{"local-review-gate": {PreToolUse: [{matcher: "*", hooks: [{type: "command", command: $cmd, timeout: 10}]}]}}' \
+		>"$bundle/.agents/hooks.json" || die "can't write the agy tool gate"
 fi
 
 copy() { # copy <path>: the file at the head, into the bundle at its path
@@ -466,12 +471,15 @@ EOF
 # The credential-shaped strings the PR itself carries, snapshotted before the
 # reviewer starts (the check after the run explains why).
 creds='gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|ya29\.[0-9A-Za-z_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----'
-matches() { # matches <file|dir>: each credential-shaped string in it, once, read as text
+matches() { # matches <file|dir>: each credential-shaped string in it, once, read as bytes
 	# -a: GNU grep prints only "binary file matches" for a file with a NUL.
-	# An `sk-` match keeps the character before it, which goes.
-	grep -rhaoE -- "$creds" "$1" | sed -E 's/^[^A-Za-z0-9]+(sk-)/\1/' | sort -u
+	# LC_ALL=C: under a UTF-8 locale, BSD grep matches nothing on a line with
+	# an invalid byte. An `sk-` match keeps the character before it, which goes.
+	LC_ALL=C grep -rhaoE -- "$creds" "$1" | LC_ALL=C sed -E 's/^[^A-Za-z0-9]+(sk-)/\1/' | LC_ALL=C sort -u
 }
-{ matches "$bundle" || true; } >"$out/bundle.creds" || die "can't write $out/bundle.creds"
+# Kept in memory, not in a file: Antigravity's terminal can write /tmp, where
+# a default --out lives, so a file there could gain a string mid-run.
+pr_creds=$(matches "$bundle") || true
 
 # The reviewer writes to .unscanned names. Only the credential check below
 # renames them to review.out and review.err, so a run that is interrupted
@@ -560,8 +568,9 @@ pid=''
 # (renamed, never printed), and the call ends `withheld`. A token-shaped
 # string the PR itself carries (a test fixture, say) reached the reviewer
 # from the PR and leaks nothing, so it doesn't count: those are the ones in
-# bundle.creds, taken from the bundle before the run and kept outside it,
-# where the reviewer (Antigravity may write in its workspace) can't add one.
+# $pr_creds, taken from the bundle before the run and kept in this script's
+# memory, where the reviewer (Antigravity may write in its workspace and in
+# /tmp) can't add one.
 # A private key's header always counts, since the key under it is what would
 # leak. Only `sk-` needs a boundary before it, so a hyphenated word ending in
 # "sk" isn't one.
@@ -569,12 +578,16 @@ leaks() { # leaks <file>: succeeds when <file> holds a credential-shaped string 
 	local found m
 	# grep exits 1 for no match; anything else (an unreadable file) counts as
 	# a leak, so a check that couldn't run never passes an answer on.
-	found=$(set +o pipefail; grep -haoE -- "$creds" "$1"; [ $? -le 1 ] || echo '-----BEGIN unreadable') 2>/dev/null
-	found=$(printf '%s\n' "$found" | sed -E 's/^[^A-Za-z0-9]+(sk-)/\1/' | grep -v '^$' | sort -u)
+	found=$(
+		set +o pipefail
+		LC_ALL=C grep -haoE -- "$creds" "$1"
+		[ $? -le 1 ] || echo '-----BEGIN unreadable'
+	) 2>/dev/null
+	found=$(printf '%s\n' "$found" | LC_ALL=C sed -E 's/^[^A-Za-z0-9]+(sk-)/\1/' | grep -v '^$' | LC_ALL=C sort -u)
 	[ -n "$found" ] || return 1
 	while IFS= read -r m; do
 		case $m in -----BEGIN*) return 0 ;; esac
-		grep -qxF -- "$m" "$out/bundle.creds" || return 0
+		printf '%s\n' "$pr_creds" | LC_ALL=C grep -qxF -- "$m" || return 0
 	done <<EOF
 $found
 EOF
@@ -633,19 +646,21 @@ if [ -n "$withheld" ]; then
 	echo "local-review: withheld"
 	exit 3
 fi
-# Codex's sandbox helper re-runs the binary, which fails this way when the
-# profile can't reach where Codex is installed: a layout to support, not a
-# failed review to retry.
-if [ "$reviewer" = codex ] && [ "$status" != 0 ] && grep -q 'sandbox-exec: execvp()' "$out/review.err" 2>/dev/null; then
-	echo "local-review.sh: Codex's sandbox couldn't run Codex from $bindir or $realdir: this install layout isn't supported yet (tested: Homebrew's codex cask); the end of its log ($out/review.err):" >&2
-	tail -n 5 "$out/review.err" >&2
-	echo "local-review: failed"
-	exit 2
-fi
 if [ "$status" = timeout ]; then
 	echo "local-review.sh: $reviewer timed out after $timeout; what it wrote is in $out" >&2
 	echo "local-review: timed out"
 	exit 4
+fi
+# Codex's sandbox helper re-runs the binary, which fails this way when the
+# profile can't reach where Codex is installed: a layout to support, not a
+# failed review to retry. Only Codex's own error line counts, with no answer
+# written, since the log also echoes the PR's text.
+if [ "$reviewer" = codex ] && [ "$status" -ne 0 ] && [ -z "$(tr -d '[:space:]' <"$out/review.out")" ] &&
+	grep -qE "fs sandbox helper failed with status .*sandbox-exec: execvp\(\) of '[^']*' failed" "$out/review.err" 2>/dev/null; then
+	echo "local-review.sh: Codex's sandbox couldn't run Codex from $bindir or $realdir: this install layout isn't supported yet (tested: Homebrew's codex cask); the end of its log ($out/review.err):" >&2
+	tail -n 5 "$out/review.err" >&2
+	echo "local-review: failed"
+	exit 2
 fi
 failed=''
 if [ "$status" -ne 0 ]; then
