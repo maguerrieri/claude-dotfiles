@@ -252,6 +252,24 @@ object. Build JSON for such a call with `jq -n --arg`, or write it in single
 quotes, which 3.2 leaves alone. Found while writing #353's tests, which
 passed under bash 5 and failed under 3.2.
 
+## Prompts built from outside text: an at sign attaches a file
+
+Claude Code attaches the file that an at sign followed by a path names to the
+prompt that mentions it, with no tool call and no permission prompt. It does so
+for the prompt of a `claude --bg --resume`, whether the path is absolute or
+relative to the session's directory, and for a headless `claude -p` prompt read
+from stdin, even from `/` under `--safe-mode` with no tools. Only an at sign at
+the start of a line or after whitespace does it, before a plain path, one that
+starts `./` or `~/`, or a double-quoted one. One that follows `(`, `>`, `*`,
+`:`, `=`, a letter or a quotation mark attaches nothing, and neither does the
+fullwidth form (U+FF20). So a prompt that carries text from GitHub, or from
+anyone but the user, never carries its at signs as written, or a comment that
+names a secret's file puts the secret in a session's transcript. pr-notifier's
+`lib/wake.jq` makes every at sign of a quote fullwidth. This file shows no
+example on purpose: it is imported into every session's instructions, and an
+import is written the same way. Tested on Claude Code 2.1.332 with harmless
+files (#353).
+
 ## In-turn waits: `scripts/pr-wait.sh`
 
 A skill step that waits on a PR (its CI, a review bot's review, GitHub's
