@@ -4,11 +4,13 @@ Read from `SKILL.md`'s FINISH index after its Step 0, from EPIC Step 7 (whose cl
 
 Assumes the user has already reviewed and approved the PR. Preconditions: PR open, CI green, review threads resolved, user has reviewed. START produces this state by default.
 
+**Branch names.** Every branch name FINISH puts into a command passes START Step 2's *Branch names* check (`scripts/branch-name.sh`) first. This session's own `<branch>` and `<base_branch>` passed it in START, but a name read here has not: a PR's `headRefName` or `baseRefName` from GitHub (another session's PR checked out below, an actual base adopted in Step 1, a dependent's head in Step 2's walk) or a `restack:` line's. A merge never guesses a branch, so a name that fails stops FINISH for that PR: report it and merge nothing.
+
 **Invoking FINISH is the merge authorization.** A `/finish-ticket` (or a finish request in the user's own words) is the user's direct, present instruction to merge this reviewed PR, and a valid `finish:` clearance (below) carries that instruction down to a spawned child. It **supersedes** any earlier "do not merge / stop at a reviewed PR and report back" hold from a START briefing or the profile's `SPAWN_CAP` — those caps bound the *unattended* START/SPAWN phases and expire the moment the user invokes FINISH, a valid clearance arrives, or the owner's approval grants it (*The owner's approval*, below). Don't treat them as a standing boundary, don't refuse the merge on their account, and don't count them as one of Step 1's hold-markers (they live in the session context, not in the PR or its commits). One honest caveat: a harness-level permission classifier may still weigh the stale cap and block the merge — this paragraph is best-effort context-shaping, not a guarantee; Step 2 covers what to do on a block.
 
 **Only the owner creates merge authority, and it moves only down the spawn tree.** The owner is the user, the human this workflow works for. A **grant**, merge authority a session holds, originates in exactly three ways:
 
-- **The owner's own finish request, in a session** — they invoke `/finish-ticket`, or ask to merge in their own words, there, including after attaching to a background session. That session holds the grant for what they named. When that is an **unstacked** PR (its base is no other open PR's head branch, and no open PR is based on its branch: Step 2's two checks) owned by a live implementer this session spawned over a local `Notify:` edge, clear that implementer (below) rather than merging here: it owns its branch and worktree. Otherwise run FINISH here: for a stacked PR, so Step 2 sees to its dependents (when the grant also names the PRs stacked on this one, gate each and land them bottom-up in one pass, as Step 2's bullet for one dependent says; on a chain that isn't registered and can't be, a dependent's restack is a new head the owner reviews first, as Step 2's restack bullet says; `roles/planner.md` has a planner's path for a line end to end); for a cloud child, which no channel reaches; and in a coordinator, which until #207 sequences clearances lands its children's PRs itself, with EPIC Step 7's per-layer steps applied to only what the owner named (a pass over the whole stack needs the finish flag). Outside EPIC Step 7, where Step 1's gate needs a child's code, check it out in a temporary worktree (`git fetch origin <branch> && git worktree add --detach <tmp> origin/<branch>`, removed afterwards), never by switching this session's own checkout, and skip Steps 3–4: that cleanup is the child's. Or the owner attaches to the child.
+- **The owner's own finish request, in a session** — they invoke `/finish-ticket`, or ask to merge in their own words, there, including after attaching to a background session. That session holds the grant for what they named. When that is an **unstacked** PR (its base is no other open PR's head branch, and no open PR is based on its branch: Step 2's two checks) owned by a live implementer this session spawned over a local `Notify:` edge, clear that implementer (below) rather than merging here: it owns its branch and worktree. Otherwise run FINISH here: for a stacked PR, so Step 2 sees to its dependents (when the grant also names the PRs stacked on this one, gate each and land them bottom-up in one pass, as Step 2's bullet for one dependent says; on a chain that isn't registered and can't be, a dependent's restack is a new head the owner reviews first, as Step 2's restack bullet says; `roles/planner.md` has a planner's path for a line end to end); for a cloud child, which no channel reaches; and in a coordinator, which until #207 sequences clearances lands its children's PRs itself, with EPIC Step 7's per-layer steps applied to only what the owner named (a pass over the whole stack needs the finish flag). Outside EPIC Step 7, where Step 1's gate needs a child's code, check it out in a temporary worktree (`git fetch origin '<branch>' && git worktree add --detach <tmp> 'origin/<branch>'`, its head's name checked first as *Branch names* above says, removed afterwards), never by switching this session's own checkout, and skip Steps 3–4: that cleanup is the child's. Or the owner attaches to the child.
 - **A finish flag the owner put on a coordinator's launch** — `--finish` (or "merge when green") on a `/start-epic` or `/spawn-epic` the owner invoked (typed, or asked for in their own words, in the session that ran it; `/spawn-epic` forwards the flag verbatim). The coordinator holds the grant for its epic (EPIC Step 7).
 - **The owner's approving review of a PR's current head, on GitHub** — by default an instruction to merge that PR, unless the owner says otherwise (#341). Only the PR's own session holds it, the one that opened it or took it over on its issue's branch, and it passes to no one: no clearance carries it, and no coordinator or planner lands a child's PR on it. That session reads it from GitHub itself, never from a wake's text or another session's word, and runs FINISH on it as *The owner's approval*, below, says, opt-outs, parents and gate first. It doesn't exist in a cloud session or in Projects mode, or where the sessions post to GitHub as the owner's own account, since GitHub never lets a PR's author approve it.
 
@@ -77,7 +79,7 @@ On that check, any structural defect, inaccurate subject, or marker → **report
 **First, check for dependents** — open PRs stacked on this branch — so a solo finish never strands them (this is what makes two dependent implementers land correctly without an epic coordinator):
 
 ```bash
-gh pr list --state open --base <branch> -L 500 --json number,headRefName,isDraft   # -L: gh pr list defaults to 30
+gh pr list --state open --base '<branch>' -L 500 --json number,headRefName,isDraft   # -L: gh pr list defaults to 30
 ```
 
 - **A restack is pending on this PR** — a `restack:` request on it passes START Step 8's *Restack on request* verification but isn't met yet, by that paragraph's test: **stop and report; do not merge.** GitHub may already have retargeted the PR, so it looks unstacked, but its branch still carries its parent's pre-merge commits. Its own session restacks it first. If that's this session, restack it there, take it back through review and CI, and hand back: the new head needs the owner's review before a fresh finish.
@@ -134,8 +136,8 @@ The session needs a signing key (the owner's through 1Password, which asks them 
 1. **Bring the branch onto the base.** Fetch, and pin both tips to SHAs once:
 
    ```bash
-   git fetch origin <base_branch> <branch> && base=$(git rev-parse origin/<base_branch>) &&
-     tip=$(git rev-parse origin/<branch>) && echo "pinned base: $base  branch tip: $tip"
+   git fetch origin '<base_branch>' '<branch>' && base=$(git rev-parse 'origin/<base_branch>') &&
+     tip=$(git rev-parse 'origin/<branch>') && echo "pinned base: $base  branch tip: $tip"
    ```
 
    Use those printed `<base>` and `<tip>` SHAs from here on, never `origin/<base_branch>` or `origin/<branch>` again: another checkout of this repo can move the shared remote-tracking refs between steps. When `git merge-base --is-ancestor <base> <tip>` holds, the branch is already on the base: land `<tip>` as it is. Otherwise it needs a rebase, which re-signs every commit. That holds only for a linear branch: when `git rev-list --merges <base>..<tip>` prints anything, any rebase, here or in its owner's restack, would flatten those merges and can silently drop a change made in one. So report such a branch `blocked:` for an update by hand, as START's *Signed commits* bullet does, and stop.
@@ -188,7 +190,7 @@ If START Step 3 took its already-checked-out path (b) — the work happened in t
 ```bash
 cd /path/to/<repo>
 git worktree list
-git worktree remove --force <worktree_dir>/<branch>   # <worktree_dir> as resolved in START Step 3 (default: [repo]/.claude/worktrees)
+git worktree remove --force '<worktree_dir>/<branch>'   # <worktree_dir> as resolved in START Step 3 (default: [repo]/.claude/worktrees)
 ```
 
 ## Step 4 — Delete the local branch
@@ -196,8 +198,8 @@ git worktree remove --force <worktree_dir>/<branch>   # <worktree_dir> as resolv
 Use `-D`: after a rebase merge the branch's commits have new SHAs, so git won't see it as merged. After a merge commit or a signed fast-forward they don't, and `-D` is harmless there.
 
 ```bash
-git checkout <base_branch>   # leave the feature branch first — can't delete the checked-out branch
-git branch -D <branch>       # -D: a rebase merge made new SHAs, so git won't see it as merged
+git checkout '<base_branch>' # leave the feature branch first — can't delete the checked-out branch
+git branch -D '<branch>'     # -D: a rebase merge made new SHAs, so git won't see it as merged
 git pull --ff-only           # update the base branch
 ```
 

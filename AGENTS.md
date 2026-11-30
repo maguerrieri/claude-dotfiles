@@ -280,6 +280,23 @@ example on purpose: it is imported into every session's instructions, and an
 import is written the same way. Tested on Claude Code 2.1.332 with harmless
 files (#353).
 
+## Branch names in commands: `scripts/branch-name.sh`
+
+A branch name ticket-workflow puts into a shell command passes
+`plugins/ticket-workflow/scripts/branch-name.sh` first, wherever it came from:
+an issue's `Base branch:` line, a dependency PR's head, a `restack:` comment, a
+PR's `baseRefName` read back, or a briefing a spawner may have copied one of
+those into. git allows `;`, quotes and `$(` in a branch name, and SPAWN Step 1's
+pattern check alone, stated in prose, left START taking an issue's line
+unchecked (#404). The script reads the name on stdin from a quoted heredoc, so
+the check never puts it on a command line, and passes only
+`^[A-Za-z0-9][A-Za-z0-9._/-]*$` in the C locale that `git check-ref-format
+--branch` also accepts. START Step 2's *Branch names* is the one place the docs
+define it; every other phase points there, so don't restate the pattern. The
+foreign-implementer skill (#402) states the same pattern. Its tests: `bash
+plugins/ticket-workflow/tests/test-branch-name.sh`, which also checks that the
+skill writes the pattern only once.
+
 ## Waits on a PR: `scripts/pr-wait.sh`, parked or in-turn
 
 A skill step that waits on a PR (its CI, a review bot's review, GitHub's

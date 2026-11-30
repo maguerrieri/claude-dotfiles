@@ -137,7 +137,7 @@ bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/gh-rest-list.sh" 'repos/{owner}/{
 
 **Create** (`gh pr create`). Add `-F draft=true` for a draft.
 ```bash
-gh api 'repos/{owner}/{repo}/pulls' -f base=<base_branch> -f head=<branch> -f title="<title>" -F body=@- --jq '{number, url: .html_url}' <<'PR_BODY_EOF'
+gh api 'repos/{owner}/{repo}/pulls' -f base='<base_branch>' -f head='<branch>' -f title="<title>" -F body=@- --jq '{number, url: .html_url}' <<'PR_BODY_EOF'
 <body>
 PR_BODY_EOF
 ```
@@ -169,7 +169,7 @@ bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/gh-rest-list.sh" 'repos/{owner}/{
 
 **Edit** (`gh pr edit`): the base with `-f base=<new_base>`, the body from stdin as at create.
 ```bash
-gh api -X PATCH 'repos/{owner}/{repo}/pulls/<pr>' -f base=<new_base>
+gh api -X PATCH 'repos/{owner}/{repo}/pulls/<pr>' -f base='<new_base>'
 gh api -X PATCH 'repos/{owner}/{repo}/pulls/<pr>' -F body=@- <<'PR_BODY_EOF'
 <body>
 PR_BODY_EOF
@@ -177,7 +177,7 @@ PR_BODY_EOF
 
 **List by base** (`gh pr list --state open --base <branch>`):
 ```bash
-bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/gh-rest-list.sh" 'repos/{owner}/{repo}/pulls' -f state=open -f base=<branch> | jq -c '.[] | {number, headRefName: .head.ref, isDraft: .draft, author: {login: .user.login}, isCrossRepository: ((.head.repo.full_name // "") != .base.repo.full_name)}'
+bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/gh-rest-list.sh" 'repos/{owner}/{repo}/pulls' -f state=open -f base='<branch>' | jq -c '.[] | {number, headRefName: .head.ref, isDraft: .draft, author: {login: .user.login}, isCrossRepository: ((.head.repo.full_name // "") != .base.repo.full_name)}'
 ```
 
 **List by head** (`gh pr list --head <branch>`: EPIC Step 6, *Resume before spawning* with

@@ -220,7 +220,10 @@ parent's in its restack (START Step 8).
 
 **Turning parallel PRs into a line.** Pick the order first (above). Then
 move the layers one at a time from the bottom up, starting with the second,
-so each rebases onto its parent's final head and none restacks twice:
+so each rebases onto its parent's final head and none restacks twice. Check
+each head branch name you read with START Step 2's *Branch names*
+(`scripts/branch-name.sh`) before a command below uses it, and leave a
+layer whose name fails out of the line:
 
 1. retarget it onto the layer below it: `gh pr edit <pr> --base <the
    parent's head branch>`;
