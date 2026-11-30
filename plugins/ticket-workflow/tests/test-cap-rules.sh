@@ -224,8 +224,10 @@ record 1 "only declines and deferrals keep the owner's approval standing" \
 # disposition comment follows the records and carries `<m>`.
 record 1 "FINISH's held-findings check skips a Local review: record" \
 	"$(grep '^- \*\*Held findings\.\*\*' "$finish_md" | grep -cF "posted by the tree's login (never a \`Local review:\` record")"
-record 1 "FINISH blocks on a record's held line that no disposition comment followed" \
-	"$(grep '^- \*\*Held findings\.\*\*' "$finish_md" | grep -cF 'A `held` line in a `Local review:` record from that login with no disposition comment posted after it blocks the merge too')"
+record 1 "FINISH blocks on a record's unanswered held line, or an unlanded fixing line on the head" \
+	"$(grep '^- \*\*Held findings\.\*\*' "$finish_md" | grep -cF 'A `Local review:` record from that login blocks the merge too while it has a `held` line that no disposition comment posted after it answers, or names the PR'"'"'s head and has a `fixing` line')"
+record 1 "a second login's Local review: record stops FINISH as a taken-over PR" \
+	"$(has "$finish_md" 'which shows as a `Cap call:`, a disposition comment or a `Local review:` record from a second login with write access')"
 record 1 "while an earlier disposition comment holds findings, each head posts a fresh one" \
 	"$(has "$profile" 'every head while an earlier disposition comment still holds findings (a raise resumed you,')"
 record 1 "a Local review: record is not a disposition comment" \

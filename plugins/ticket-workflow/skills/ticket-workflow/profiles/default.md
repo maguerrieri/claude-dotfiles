@@ -935,15 +935,17 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
   - **A record is not a disposition comment.** It never carries an `agree, held at the round
     cap` line, and FINISH Step 1's held-findings check, which reads the newest disposition
     comment from the tree's login, skips it, though it blocks on a record's `held` line that no
-    disposition comment followed. So post the round's one disposition comment, as *At the cap*
+    disposition comment followed, and on a `fixing` line in a record on the PR's head, whose fix
+    hasn't landed. So post the round's one disposition comment, as *At the cap*
     defines it, wherever *At the cap* or a spawner's stop has you answer by disposition, and on
     every head while an earlier disposition comment still holds findings (a raise resumed you,
     and a fix it lands must leave that comment's list even when the head's review is clean).
     Post it after every reviewer's record on the head (and your answer to any cloud bot's review
     of it): a line for every finding those records and that review count, each one a record holds as
-    `agree, held at the round cap`, and every held finding no push has fixed and nobody has
-    decided carried forward as that bullet says. Its held lines are the `Review rounds:` line's
-    `<m>`, as everywhere else.
+    `agree, held at the round cap`, every held finding no push has fixed and nobody has
+    decided carried forward as that bullet says, and each one a push has fixed since as
+    `<anchor> — fixed in <sha> — …`, so a clean round's comment still names what it
+    supersedes. Its held lines are the `Review rounds:` line's `<m>`, as everywhere else.
   - **Rounds.** A local review counts as a round only when it reviews a new head, by the same
     rule as a bot's: a head no earlier counted review, local or cloud, carried. A second record
     on the same head (another reviewer, a narrower scope) adds nothing, a `not needed` or
@@ -953,7 +955,10 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     only once the current head's local records are posted, which is what "no review pending"
     means here. Like every record here, a `Local review:` comment counts only from the tree's
     login, by REST's `.user.login` (*Owner requests*), never by its text, so one shaped like it
-    from any other login is no review and no round. Read the count off the PR with this query,
+    from any other login is no review and no round. That is deliberately narrower than
+    `trusted-author.sh`, whose login test also passes the owner's admin login: a review record
+    says a review ran in this tree, and a comment of the owner's shaped like one must not
+    become a review nobody ran. Read the count off the PR with this query,
     never *Count the rounds*' query, which can't see local records. `<bot login>` is the cloud bot that reviewed the PR (the engaged bot
     under `+ cloud`, or one that reviewed anyway), as *Count the rounds* says, and empty when none
     did. The query needs both reads, each kept only when `gh` exits 0, since a read that fails
