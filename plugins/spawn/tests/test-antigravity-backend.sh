@@ -439,5 +439,12 @@ record yes "the runner takes launch --dir and --name" \
 	"$(grep -q 'pr-notifier antigravity launch --dir <dir> \[--name <name>\]' "$runner" && echo yes || echo no)"
 record yes "the notifier takes wake <harness> <handle>" \
 	"$(grep -q 'pr-notifier wake <harness> <handle>' "$cli" && echo yes || echo no)"
+# Every turn result the notifier's wake takes (its usage's --result list) has
+# its line in the doc's *How a turn ends*, so a new result can't go unexplained.
+results=$(sed -n 's/.*--result \([a-z|]*\)\].*/\1/p' "$cli" | head -n 1 | tr '|' ' ')
+record yes "the notifier's usage names the turn results" "$([ -n "$results" ] && echo yes || echo no)"
+for r in $results; do
+	record yes "How a turn ends explains result $r" "$(grep -q "^  - \`$r\`: " "$md" && echo yes || echo no)"
+done
 
 finish
