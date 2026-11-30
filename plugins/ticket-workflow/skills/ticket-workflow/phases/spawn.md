@@ -127,7 +127,7 @@ Ticket-only notes layered on top of `spawn`:
   [ -n "${launch_dir:-}" ] || launch_dir=$(git worktree list --porcelain 2>/dev/null | head -1 | sed 's/^worktree //')
   dir=$(CDPATH='' cd -- "${launch_dir:-$PWD}" 2>/dev/null && pwd -P) || dir=${launch_dir:-$PWD}   # the runner records the physical path
   records=$(mktemp); rc=0
-  if [ -x "$HOME/.local/bin/pr-notifier" ]; then "$HOME/.local/bin/pr-notifier" antigravity status > "$records" 2> "$records.err" || rc=$?; else echo '[]' > "$records"; fi
+  if [ -x "$HOME/.local/bin/pr-notifier" ]; then "$HOME/.local/bin/pr-notifier" antigravity status > "$records" 2> "$records.err" || rc=$?; else rc=127; echo '[]' > "$records"; fi
   state=$(find "${PR_NOTIFIER_AGY_HOME:-${PR_NOTIFIER_HOME:-$HOME/.local/state/pr-notifier}/antigravity}" -mindepth 1 -maxdepth 1 -name 'agy-*' 2>/dev/null | wc -l | tr -d ' ')
   echo "antigravity status: exit $rc; unreadable records: $(jq -s '[.[][]? | select(.unreadable? == true)] | length' "$records" 2>/dev/null || echo '?'); runner state on disk: $state; stderr: $(head -n 1 "$records.err" 2>/dev/null)"
   for ids in '["#42", "42"]'; do   # one per issue of the fan-out, both spellings each: '["#42", "42"]' '["#43", "43"]' …
@@ -142,9 +142,9 @@ Ticket-only notes layered on top of `spawn`:
   ```
 
   It prints one array per issue, in the loop's order. Its first line decides first, since a runner that can't answer must never read as one that listed nothing:
-  - `exit 0`, or no pr-notifier at all: the records.
+  - `exit 0`: the records.
   - `exit 1` with unreadable records above 0: the runner answered, but listed a record it couldn't read as `{handle, unreadable: true}`, with no name to say whose it is. A stopped foreign session may hold an issue unseen, so launch nothing this run, and report each such handle.
-  - Anything else means the runner couldn't answer: `exit 2` with the notifier's usage text (`usage: pr-notifier`) is a notifier without the runner, and another exit (the stable path's 127 with no plugin behind it, a missing `jq`) one that can't run. The runner's state on disk then decides. With none (`runner state on disk: 0`), no foreign session was ever launched from this machine, so a run whose harness is `claude` goes on, and names the failure in its report. With any, a stopped foreign session may hold an issue unseen, so launch nothing this run, and report why. A run whose harness is `antigravity` launches nothing either way, since its launch goes through that same runner.
+  - Anything else means the runner couldn't answer: `exit 2` with the notifier's usage text (`usage: pr-notifier`) is a notifier without the runner, and another exit (127 for no pr-notifier at its stable path, or one there with no plugin behind it; a missing `jq`) one that can't run. The runner's state on disk then decides. With none (`runner state on disk: 0`), no foreign session was ever launched from this machine, so a run whose harness is `claude` goes on, and names the failure in its report. With any, a stopped foreign session may hold an issue unseen, so launch nothing this run, and report why. A run whose harness is `antigravity` launches nothing either way, since its launch goes through that same runner.
 
   Then, per issue:
   - **Only the newest record is the issue's session.** A session the notifier dropped keeps its launch record after the fresh launch that replaced it, so several records can match one issue. Act on the newest by `launched_at`, the last of its array, and report the older ones.

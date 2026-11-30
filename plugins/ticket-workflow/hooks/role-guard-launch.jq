@@ -4,7 +4,9 @@
 # An issue spawn is a session whose prompt *leads* with an issue-spawning
 # command: /start-ticket, /start-epic, /spawn-tickets, /spawn-epic (or their
 # /ticket-workflow: forms), or /make-ticket with a --spawn or --start routing
-# flag. A helper session's prompt leads with its task, so it passes.
+# flag, or the Antigravity runner's launch of a prompt that sends a foreign
+# child to the foreign-implementer skill (`pr-notifier antigravity launch`,
+# #396). A helper session's prompt leads with its task, so it passes.
 #
 # For Bash this is a small tokenizer, not a shell parser. Comments, quoted
 # strings, and heredoc bodies are single tokens, so a command that is only
@@ -21,7 +23,10 @@ def spawn_lead: "\\A\\s*/(?:ticket-workflow:)?(?:start-ticket|start-epic|spawn-t
 # /make-ticket's routing flag sits right after the command, at the end of the
 # command's line (directive lines can follow it), or at the end.
 def make_route: "\\A\\s*/(?:ticket-workflow:)?make-ticket(?:\\s+--(?:spawn|start)(?![\\w-])|(?![\\w-])[^\\n]*\\s--(?:spawn|start)[ \\t]*(?:\\n|\\z)|(?![\\w-])[\\s\\S]*\\s--(?:spawn|start)\\s*\\z)";
-def leads: test(spawn_lead) or test(make_route);
+# A foreign launch's prompt (SPAWN Step 3, launch-model.md's *A foreign
+# launch*) leads by sending the child to the foreign-implementer skill by path.
+def foreign_lead: "\\A\\s*Read\\s+\\S*foreign-implementer/SKILL\\.md(?![\\w-])";
+def leads: test(spawn_lead) or test(make_route) or test(foreign_lead);
 
 # The body of a heredoc token (<<'EOF' ... EOF) or of a heredoc command
 # substitution ($(cat <<'EOF' ... EOF)): everything between the operator's
@@ -161,10 +166,28 @@ def launch_spawns($tokens; $i):
             if startswith("<<") then stdin_text else prompt_text($tokens; $i) end | leads))
     end;
 
+# The Antigravity runner's launch (`pr-notifier antigravity launch …`, the
+# pr-notifier's stable path or any path to it) takes its prompt on stdin: a
+# heredoc or here-string on the command, or the words piped into it.
+def is_notifier: test("\\A\"?(?:[^\\s\"']*/)?pr-notifier\"?\\z");
+def notifier_spawns($tokens; $i):
+  ($tokens[$i + 1:]) as $rest
+  | ([ $rest | to_entries[] | select(.value | is_sep) | .key ] | first // ($rest | length)) as $end
+  | $rest[:$end] as $args
+  | command_start($tokens; $i) as $s
+  | if ($args | length) < 2 or ($args[0] | text) != "antigravity" or ($args[1] | text) != "launch" then false
+    else any($args[] | select(startswith("<<")); stdin_text | leads)
+      or ($s > 0 and $tokens[$s - 1] == "|"
+        and any($tokens[command_start($tokens; $s - 1) + 1:$s - 1][];
+          if startswith("<<") then stdin_text else prompt_text($tokens; $i) end | leads))
+    end;
+
 def bash_spawns:
   [ (.tool_input.command // "") | tokenize[]
     | select(startswith("#") | not) | gsub("\\\\\\n"; "") | select(. != "") ] as $tokens
-  | any(range(0; $tokens | length); . as $i | ($tokens[$i] | is_claude) and launch_spawns($tokens; $i));
+  | any(range(0; $tokens | length); . as $i
+      | (($tokens[$i] | is_claude) and launch_spawns($tokens; $i))
+        or (($tokens[$i] | is_notifier) and notifier_spawns($tokens; $i)));
 
 if .tool_name == "Bash" then bash_spawns
 else (.tool_input.prompt // "") | leads

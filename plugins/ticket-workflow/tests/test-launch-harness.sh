@@ -341,8 +341,13 @@ for sh in "${shells[@]}"; do
 	rm -rf "$tmp/home/.local/state" "$tmp/agyhome"
 	rm -rf "$tmp/nohome" && mkdir -p "$tmp/nohome"
 	out=$(lookup "$sh" HOME="$tmp/nohome")
-	record 'antigravity status: exit 0; unreadable records: 0; runner state on disk: 0; stderr: |' "$sh: no pr-notifier at all is an empty list" \
+	record 'antigravity status: exit 127; unreadable records: 0; runner state on disk: 0; stderr: |' "$sh: no pr-notifier at all reads as one that can't answer, with an empty list" \
 		"$(printf '%s\n' "$out" | head -n 1)|$(printf '%s\n' "$out" | sed 1d | jq -r 'map(.handle) | join(",")')"
+	# With no notifier but runner state left on disk, the line shows it, so
+	# the docs' state rule stops the run rather than reading it as listed.
+	mkdir -p "$tmp/nohome/.local/state/pr-notifier/antigravity/agy-0000000d"
+	record 'antigravity status: exit 127; unreadable records: 0; runner state on disk: 1; stderr: ' "$sh: no pr-notifier, but runner state on disk" \
+		"$(lookup "$sh" HOME="$tmp/nohome" | head -n 1)"
 	leftover=$(find "$tmp" -mindepth 1 -maxdepth 1 -name 'tmp.*' | wc -l | tr -d ' ')
 	record 0 "$sh: the lookup removes its temp files" "$leftover"
 done
