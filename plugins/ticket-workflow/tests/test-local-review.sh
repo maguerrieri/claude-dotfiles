@@ -30,9 +30,16 @@ script="$plugin/scripts/local-review.sh"
 charter="$plugin/skills/ticket-workflow/roles/reviewer.md"
 tmp=$(mktemp -d)
 tmp=$(cd "$tmp" && pwd -P)
+# agy refuses an --out in a shared temporary directory (its sandbox can write
+# /tmp), so its runs write under a private scratch directory in ~/.cache, and
+# its default --out lands there too.
+mkdir -p "$HOME/.cache"
+priv=$(mktemp -d "$HOME/.cache/test-local-review.XXXXXX")
+priv=$(cd "$priv" && pwd -P)
+export XDG_CACHE_HOME="$priv/cache"
 cleanup() {
 	[ -f "$tmp/stub/child.pid" ] && kill "$(cat "$tmp/stub/child.pid")" 2>/dev/null
-	rm -rf "$tmp"
+	rm -rf "$tmp" "$priv"
 }
 trap cleanup EXIT
 . "$here/lib.sh"
@@ -89,6 +96,11 @@ printf 'OpenAI Codex v0.0-stub\n--------\nworkdir: %s\nmodel: %s\nsandbox: %s\n-
 if [ -n "${STUB_BINARY:-}" ]; then printf 'x\000y %s' "$STUB_ANSWER"; else printf '%s' "${STUB_ANSWER-1. [nit] a.sh:1 — a stub finding}"; fi
 echo 'stub log line' >&2
 [ -z "${STUB_LOG:-}" ] || echo "$STUB_LOG" >&2
+# Swap the answer file, as a reviewer that can write its --out could.
+case "${STUB_TAMPER:-}" in
+symlink) rm -f ../review.out.unscanned && ln -s "$d/home-canary" ../review.out.unscanned ;;
+hardlink) rm -f ../review.out.unscanned && ln "$d/home-canary" ../review.out.unscanned ;;
+esac
 exit "${STUB_EXIT:-0}"
 STUB_EOF
 cat >"$stub/agy" <<'STUB_EOF'
@@ -117,7 +129,7 @@ STUB_EOF
 chmod +x "$stub/codex" "$stub/agy"
 export LOCAL_REVIEW_CODEX="$stub/codex" LOCAL_REVIEW_AGY="$stub/agy" LOCAL_REVIEW_GRACE=1
 # The script runs the reviewer under env -i, so the stubs' own settings pass by name.
-export LOCAL_REVIEW_KEEP_ENV="STUB_DIR STUB_ANSWER STUB_EXIT STUB_SLEEP STUB_CHILD STUB_MODEL STUB_SANDBOX STUB_LOG STUB_MCP STUB_PLUGINS STUB_PLANT STUB_BINARY"
+export LOCAL_REVIEW_KEEP_ENV="STUB_DIR STUB_ANSWER STUB_EXIT STUB_SLEEP STUB_CHILD STUB_MODEL STUB_SANDBOX STUB_LOG STUB_MCP STUB_PLUGINS STUB_PLANT STUB_BINARY STUB_TAMPER"
 
 run() { # run <args...>: runs the script from the repo; prints its exit code
 	rm -f "$stub"/*.argv "$stub"/*.cwd "$stub"/*.stdin "$stub"/*.prompt
@@ -128,7 +140,8 @@ field() { sed -n "s/^$1: //p" "$tmp/stdout" | head -n 1; } # field <key>: a summ
 last() { tail -n 1 "$tmp/stdout"; }
 has_arg() { grep -qxF -- "$2" "$stub/$1.argv" && echo yes || echo no; } # has_arg <cli> <arg>
 k=0
-next_out() { k=$((k + 1)); o="$tmp/out$k"; } # sets o to a fresh --out for the next run
+next_out() { k=$((k + 1)); o="$tmp/out$k"; }   # sets o to a fresh --out for the next run
+next_aout() { k=$((k + 1)); o="$priv/out$k"; } # the same, outside the shared temporary directories, for agy
 
 # --- usage and setup errors -------------------------------------------------------
 
@@ -231,6 +244,9 @@ ln -s "$stub" "$tmp/homelink"
 record 2 "a home reached through a symlink is still refused" "$(HOME="$tmp/homelink" run codex --base "$base")"
 record 2 "a reviewer path with a dot segment is still refused" \
 	"$(HOME="$stub" LOCAL_REVIEW_CODEX="$stub/./codex" run codex --base "$base")"
+record 2 "codex installed inside the home directory is refused" "$(HOME="$tmp" run codex --base "$base")"
+record 1 "codex inside the home directory: the message says where" "$(grep -c 'inside the home directory' "$tmp/stderr")"
+record 0 "agy installed inside the home directory is no reason to refuse" "$(HOME="$tmp" run agy --base "$base")"
 
 # The prompt: the charter's rules first, then the task.
 rules=$(awk '/<!-- reviewer-rules:end -->/ { f = 0 } f { print } /<!-- reviewer-rules:start -->/ { f = 1 }' "$charter")
@@ -354,6 +370,7 @@ execvp_line="ERROR codex_core::session: Failed to create session: failed to load
 record 2 "codex: a sandbox that can't run codex is a setup error" \
 	"$(STUB_LOG="$execvp_line" STUB_EXIT=1 STUB_ANSWER='' run codex --base "$base")"
 record 1 "codex: the setup error names the install layout" "$(grep -c "install layout isn't supported" "$tmp/stderr")"
+record "local-review: unsupported" "codex: the setup error's last line says no retry will help" "$(last)"
 record 1 "codex: the bare phrase echoed from the PR is an ordinary failure" \
 	"$(STUB_LOG="sandbox-exec: execvp() of '/x/codex' failed" STUB_EXIT=1 STUB_ANSWER='' run codex --base "$base")"
 record 1 "codex: the error line with an answer written is an ordinary failure" \
@@ -368,6 +385,35 @@ record no "agy: refused before any review" "$([ -e "$stub/agy.argv" ] && echo ye
 record 2 "agy: a plugin installed is refused" "$(STUB_PLUGINS='some-plugin 1.0' run agy --base "$base")"
 record 2 "agy: an MCP listing is refused without being shown" "$(STUB_MCP='github  env GITHUB_TOKEN=listed-value' run agy --base "$base")"
 record 0 "agy: the listing's text isn't printed" "$(grep -c 'listed-value' "$tmp/stderr")"
+
+# agy's sandboxed terminal can write /tmp, so its output stays out of the
+# shared temporary directories: a private default in the user's cache, and an
+# --out there refused (and removed, when the script made it).
+record 2 "agy: an --out in a shared temporary directory is refused" "$(run agy --base "$base" --out "$tmp/agy-shared")"
+record no "agy: the refused --out is removed" "$([ -e "$tmp/agy-shared" ] && echo yes || echo no)"
+record 0 "agy: the default --out" "$(run agy --base "$base")"
+in_cache() { case $(field output) in "$XDG_CACHE_HOME"/local-review/run.*/review.out) echo yes ;; *) echo "no ($(field output))" ;; esac; }
+record yes "agy: the default --out is a private directory in the user's cache" "$(in_cache)"
+record 0 "codex: an --out in a shared temporary directory is fine (its sandbox is read-only)" \
+	"$(run codex --base "$base" --out "$tmp/codex-shared")"
+
+# An output file the reviewer swapped for a link to a file it can't read is
+# withheld unread.
+printf 'HOME-CANARY\n' >"$stub/home-canary"
+next_out
+record 3 "an answer swapped for a symlink is withheld" "$(STUB_TAMPER=symlink run codex --base "$base" --out "$o")"
+record 0 "a symlinked answer: its target isn't printed" "$(shown HOME-CANARY)"
+record no "a symlinked answer: no review.out" "$([ -e "$o/review.out" ] && echo yes || echo no)"
+record 3 "an answer swapped for a hard link is withheld" "$(STUB_TAMPER=hardlink run codex --base "$base")"
+record 0 "a hard-linked answer: its target isn't printed" "$(shown HOME-CANARY)"
+
+# Whatever the reviewer left running is stopped after a normal exit too, so
+# nothing changes its output after the check.
+record 0 "a reviewer that leaves a child running" "$(STUB_CHILD=1 run codex --base "$base")"
+sleep 1
+record no "the child it left is stopped" \
+	"$([ -f "$stub/child.pid" ] && kill -0 "$(cat "$stub/child.pid")" 2>/dev/null && echo yes || echo no)"
+rm -f "$stub/child.pid"
 
 # A relative binary path still runs from the bundle.
 cp "$stub/codex" "$repo/relcodex"
@@ -427,7 +473,7 @@ rm -f "$stub/child.pid"
 
 # --- Antigravity ------------------------------------------------------------------------
 
-next_out
+next_aout
 record 0 "agy: a range review" "$(run agy --base "$base" --out "$o")"
 record "local-review: done" "agy: last line" "$(last)"
 record "$o/bundle" "agy: runs in the bundle" "$(cat "$stub/agy.cwd")"
@@ -451,7 +497,7 @@ record "Local review: agy (default) on $head range $base..$head: <n> findings" "
 record yes "agy: the gate's hooks.json is in the workspace" "$([ -f "$o/bundle/.agents/hooks.json" ] && echo yes || echo no)"
 record "" "agy: no gate file in the output directory" "$(find "$o" -maxdepth 1 -name '*gate*')"
 gate_cmd=$(jq -r '.["local-review-gate"].PreToolUse[] | select(.matcher == "*") | .hooks[0].command' "$o/bundle/.agents/hooks.json")
-record 1 "agy: hooks.json runs the inline gate for every tool" "$(printf '%s\n' "$gate_cmd" | grep -c '^in=\$(cat)$')"
+record 1 "agy: hooks.json runs the inline gate for every tool" "$(printf '%s\n' "$gate_cmd" | grep -c '^in=\$(/bin/cat)$')"
 gate() { printf '%s' "$1" | sh -c "$gate_cmd" | jq -r .decision; } # gate <PreToolUse input>
 record allow "gate: a terminal command" \
 	"$(gate '{"toolCall":{"name":"run_command","args":{"CommandLine":"cat files/a.sh","BypassSandbox":false}}}')"
@@ -462,8 +508,15 @@ record deny "gate: read_file" "$(gate '{"toolCall":{"name":"read_file","args":{"
 record deny "gate: search_web" "$(gate '{"toolCall":{"name":"search_web","args":{"query":"x"}}}')"
 record deny "gate: write_file" "$(gate '{"toolCall":{"name":"write_file","args":{}}}')"
 record deny "gate: malformed input" "$(gate 'not json')"
+# jq by its absolute path, under a fixed PATH, so a jq the reviewer plants
+# where it can write (its workspace, a relative PATH entry) never answers.
+record 1 "gate: a fixed PATH" "$(printf '%s\n' "$gate_cmd" | grep -cx 'PATH=/usr/bin:/bin')"
+record 0 "gate: no jq found through PATH" "$(printf '%s\n' "$gate_cmd" | grep -cE '\| jq ')"
+printf '#!/bin/sh\necho run_command\n' >"$o/bundle/jq" && chmod +x "$o/bundle/jq"
+planted() { (cd "$o/bundle" && printf '%s' '{"toolCall":{"name":"read_file","args":{}}}' | PATH=".:$PATH" sh -c "$gate_cmd" | jq -r .decision); }
+record deny "gate: a jq planted in the workspace doesn't answer for it" "$(planted)"
 record 1 "agy: the prompt names the guard" "$(grep -c '^- `.agents/`: this harness' "$o/prompt.txt")"
-next_out
+next_aout
 record 0 "agy: with a model" "$(run agy --base "$base" --model gemini-stub-high --effort default --out "$o")"
 record yes "agy: --model passes through" "$(grep -A1 -xF -- --model "$stub/agy.argv" | tail -n 1 | grep -qx gemini-stub-high && echo yes || echo no)"
 record no "agy: --effort default passes none" "$(has_arg agy --effort)"

@@ -414,7 +414,11 @@ on 2026-11-30, with codex-cli 0.172.0 and agy 1.5.20:
   `run_command` whose `BypassSandbox` is true too: agy retries a blocked
   command that way. The sandboxed terminal can't read the home directory but
   can read and write `/tmp`, so keep the gate inline in `hooks.json`, not in a
-  script file there. agy has no per-run switch for MCP servers or plugins.
+  script file there, run its `jq` by an absolute path under a fixed `PATH`,
+  and keep agy's output out of `/tmp`: there the reviewer could swap an output
+  file for a symlink to a home file, which the unsandboxed script would read
+  (Codex's review of #388 found this). agy has no per-run switch for MCP
+  servers or plugins.
   `-p` takes the prompt as its value, so the flags may go before it.
 - `codex review` and `codex exec review` refuse a prompt together with
   `--base`, `--commit` or `--uncommitted`, so a scoped review's range travels
