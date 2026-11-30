@@ -90,6 +90,8 @@ harness_note="On Antigravity: this was written for Claude Code, so its Claude Co
 if [ "$(marker_role "$marker")" = implementer ]; then
 	harness_note="On Antigravity: this was written for Claude Code. The plugin's foreign-implementer skill ($root/skills/foreign-implementer/SKILL.md) says what replaces the Claude Code mechanics it names (SendMessage and Notify:, helper sessions, /role, clearances): read it whole by that path if it isn't already in this conversation."
 fi
+# /role none, the human's override, has no command here, so say what stands in.
+harness_note="$harness_note Where it names '/role none' as the human's override, here that is this conversation running bash \"$root/scripts/role-marker.sh\" --antigravity unpin, on the explicit word of the human steering it and never on its own."
 
 case "$event" in
 PreToolUse)
@@ -107,7 +109,15 @@ PreToolUse)
 		  else empty end
 		| . + {session_id: $cid, hook_event_name: "PreToolUse"}' 2>/dev/null) || exit 0
 	[ -n "$claude_input" ] || exit 0
-	out=$(printf '%s' "$claude_input" | env -u CLAUDE_ENV_FILE bash "$hook_dir/role-guard.sh" 2>/dev/null) || exit 0
+	# The planner's edit gate exempts scratch, Claude Code's job directory
+	# among it. Here that is the conversation's own artifact directory, where
+	# agy keeps its plan and task files. An inherited CLAUDE_JOB_DIR names the
+	# spawner's job, not this conversation's, so it never counts, and neither
+	# does an artifactDirectoryPath that isn't absolute: CLAUDE_JOB_DIR is then
+	# set empty, which role-guard.sh skips.
+	artifact_dir=$(printf '%s' "$input" | jq -r '.artifactDirectoryPath // empty' 2>/dev/null)
+	case "$artifact_dir" in /*) ;; *) artifact_dir= ;; esac
+	out=$(printf '%s' "$claude_input" | env -u CLAUDE_ENV_FILE CLAUDE_JOB_DIR="$artifact_dir" bash "$hook_dir/role-guard.sh" 2>/dev/null) || exit 0
 	[ -n "$out" ] || exit 0
 	# Claude Code's additionalContext has no PreToolUse counterpart here, so it
 	# joins the reason. Anything but deny or ask prints nothing. An ask (the

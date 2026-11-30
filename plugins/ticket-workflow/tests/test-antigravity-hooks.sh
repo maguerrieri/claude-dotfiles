@@ -192,7 +192,20 @@ out=$(run_hook planner PreToolUse "$(tool_payload write_file '{"Path":"/repo/x",
 record 1 "planner: the model's context joins the reason" "$(printf '%s' "$out" | jq -r .reason | grep -c '^Pinned planner: this call asked the owner first')"
 record 1 "planner: the reason's harness note" "$(printf '%s' "$out" | jq -r .reason | grep -c '^On Antigravity: ')"
 record 0 "planner: no pointer to the implementer's skill" "$(printf '%s' "$out" | jq -r .reason | grep -c 'foreign-implementer')"
+record 1 "planner: the note names what stands in for /role none" \
+	"$(printf '%s' "$out" | jq -r .reason | grep -c "here that is this conversation running bash \"$plugin/scripts/role-marker.sh\" --antigravity unpin, on the explicit word of the human")"
 record allow "planner: run_command passes" "$(decision "$(run_hook planner PreToolUse "$(command_payload "$spawn")")")"
+# The conversation's artifact directory (its plan and task files) is scratch,
+# as Claude Code's job directory is. A CLAUDE_JOB_DIR inherited from the
+# spawner is not, and neither is an artifactDirectoryPath that isn't absolute.
+record allow "planner: a write to the conversation's artifact directory passes" \
+	"$(decision "$(run_hook planner PreToolUse "$(tool_payload write_file '{"Path":"/w/a/task.md","Content":"x"}')")")"
+record force_ask "planner: an inherited CLAUDE_JOB_DIR is no scratch here" \
+	"$(decision "$(CLAUDE_JOB_DIR=/repo run_hook planner PreToolUse "$(tool_payload write_file '{"Path":"/repo/x","Content":"x"}')")")"
+record force_ask "planner: nor is it without an artifact directory" \
+	"$(decision "$(CLAUDE_JOB_DIR=/repo run_hook planner PreToolUse "$(tool_payload write_file '{"Path":"/repo/x","Content":"x"}' | jq -c 'del(.artifactDirectoryPath)')")")"
+record force_ask "planner: a relative artifactDirectoryPath is no scratch" \
+	"$(decision "$(run_hook planner PreToolUse "$(tool_payload write_file '{"Path":"/w/a/task.md","Content":"x"}' | jq -c '.artifactDirectoryPath = "w/a"')")")"
 
 # --- PreInvocation: the charter and the reminder -----------------------------
 
