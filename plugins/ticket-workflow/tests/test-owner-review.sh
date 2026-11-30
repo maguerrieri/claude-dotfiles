@@ -228,7 +228,17 @@ for reviews in "maguerrieri:APPROVED:$head alice:CHANGES_REQUESTED:$head" \
 	record "0 POST $writes_to reviewers[]=maguerrieri" "a voided approval asks: ${reviews//$head/head}" "$rc $writes"
 done
 run "STUB_REVIEWS=alice:CHANGES_REQUESTED:$head alice:DISMISSED:$old_head maguerrieri:APPROVED:$head" -- request $pr_url
-record "0 " "a request for changes or dismissal before the approval leaves it standing" "$rc $writes"
+record "0 " "a request for changes since dismissed, before the approval, leaves it standing" "$rc $writes"
+# Another reviewer's request for changes from before the approval, still
+# their latest decisive review, blocks the merge in owner-approval.sh, so the
+# PR still waits on the owner.
+for reviews in "alice:CHANGES_REQUESTED:$old_head maguerrieri:APPROVED:$head" \
+	"alice:CHANGES_REQUESTED:$head maguerrieri:APPROVED:$head mate:COMMENTED:$head"; do
+	run "STUB_REVIEWS=$reviews" -- request $pr_url
+	record "0 POST $writes_to reviewers[]=maguerrieri" "a standing request for changes asks: ${reviews//$head/head}" "$rc $writes"
+done
+run "STUB_REVIEWS=alice:CHANGES_REQUESTED:$head alice:APPROVED:$head maguerrieri:APPROVED:$head" -- request $pr_url
+record "0 " "a request for changes its reviewer later approved past leaves it standing" "$rc $writes"
 run "STUB_REVIEWS=maguerrieri:DISMISSED:$head maguerrieri:PENDING:$head alice:APPROVED:$head" -- request $pr_url
 record "0 POST $writes_to reviewers[]=maguerrieri" "a dismissed or pending review, or someone else's approval, doesn't count" "$rc $writes"
 record 1 "one page of reviews is read once, on the PR's host" "$(printf '%s\n' "$calls" | grep -c '^GET repos/maguerrieri/claude-toolbox/pulls/5/reviews host=github.com per_page=100 page=1$')"
