@@ -1130,7 +1130,7 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
 
 ### What an Antigravity launch needs, and how to tell it works
 
-#397 ran one issue end to end this way (its record:
+#397 ran issues end to end this way (its record, one section per run:
 `docs/superpowers/specs/2026-11-30-antigravity-live-run.md`). A launch needs:
 
 - **This notifier**, a version with the runner and `wake` (#392) and the waits (#358), and
@@ -1139,13 +1139,15 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   children* has the steps.
 - **`agy` on `PATH`**, the spawner's and the launchd job's, signed in as the user the
   notifier runs as.
-- **ticket-workflow where the launch prompt points.** The prompt SPAWN and EPIC write names
-  the global `agy plugin install`'s `SKILL.md`, so a launch through them needs that install.
-  A copy in the launch directory's `.agents/plugins/ticket-workflow/` also loads, but only a
-  launch written by hand, whose prompt names the copy's `SKILL.md`, can use it (#397's run
-  did). `agy`'s own log has a `loaded <n> named hooks from <n> hooks.json file(s)` line
-  whose count includes the plugin when it found its hooks (`1` in #397's run, where it was
-  the only plugin with hooks).
+- **ticket-workflow installed in `agy`'s global config.** The prompt SPAWN and EPIC write
+  names the global `agy plugin install`'s `SKILL.md`, and each turn's script rules cover
+  that copy's scripts. A copy in the launch directory's `.agents/plugins/ticket-workflow/`
+  also loads, with its skills and hooks, but only a launch written by hand can name it, and
+  its script calls get no rule, so every one goes to `agy`'s reviewers. #397's run 1 used
+  such a copy, before the script rules existed, and run 2 the global install. `agy`'s own
+  log has a `loaded <n> named hooks from <n> hooks.json file(s)` line whose count includes
+  the plugin when it found its hooks (`1` in #397's runs, where it was the only plugin with
+  hooks).
 
 What shows it working, all on this machine:
 
@@ -1153,8 +1155,9 @@ What shows it working, all on this machine:
   after launch in #397's run), and `pr-notifier antigravity status <handle>` then shows the
   conversation ID, `running: true` and `turns` counting up.
 - **`runner.log`** has one `turn-start n=<n>` and one `turn-end n=<n> rc=<rc>
-  result=<ok|timeout|failed> pending=<yes|no> spawner-wake=<delivered|queued|failed|none>`
-  per turn, `none` when the launch recorded no spawner.
+  result=<ok|timeout|cutoff|failed> pending=<yes|no>
+  spawner-wake=<delivered|queued|failed|none>` per turn, `none` when the launch recorded no
+  spawner.
 - **`notifier.log`** shows the spawner's wake: `wake-queued session=<spawner> kind=turn-ended
   turn-of=antigravity:<handle>`, a `hold … reason=busy` every five minutes while the
   spawner is busy, and `wake session=<spawner> how=relay` once it goes idle. A wake down
@@ -1164,18 +1167,23 @@ What shows it working, all on this machine:
   `turn-ended session=antigravity:<handle> result=<…>` line, and the child's pings appear
   on its PR as comments from the tree's login.
 
-Two things read wrong unless you know them:
+Three things read wrong unless you know them:
 
-- **`result=ok` means `agy` exited 0, not that the turn finished its work.** In print mode
-  `agy` refuses a tool call its own reviewers flag (a call the allow list didn't match) by
-  canceling the whole turn, and still exits 0 (`Print mode: soft-denying tool
-  confirmation` in its `cli.log`, #397). A turn that ended `ok` with no new ping, no open
-  wait of its session in `pr-notifier status` and no hand-back was cut off: wake it.
+- **`result=cutoff` is a turn `agy`'s print mode canceled**, on a call it refused (one no
+  rule matched, which its reviewers held), not a turn that finished: wake the child again.
+  `agy`'s `cli.log` shows `Print mode: soft-denying tool confirmation` for it. Before #418,
+  such a turn read `result=ok` (#397's run 1).
 - **A spawner with a background task running reads busy**, so its turn-end wakes wait in
   `notifier.log`'s `hold … reason=busy` until the task ends. That includes a test loop
   running `check` as one of its own background tasks, which kept a turn-end wake held for
-  25 minutes in #397's run. An in-turn `pr-wait.sh` run with `run_in_background` holds
+  25 minutes in #397's run 1. An in-turn `pr-wait.sh` run with `run_in_background` holds
   them the same way.
+- **An idle spawner can be held as well** (#429). In #397's run 2 a turn-end wake to a
+  spawner whose row read `status=idle state=working` was held as `reason=busy` for two
+  hours and never relayed, where in run 1 the same state relayed through `stale-state`
+  within about two minutes. Until that is fixed, a spawner watching a child reads its
+  launch record (`pr-notifier antigravity status <handle>`) rather than waiting only on
+  the wake.
 
 ## The usage-limit reset wake (#367)
 
