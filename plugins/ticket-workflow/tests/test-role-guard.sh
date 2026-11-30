@@ -461,6 +461,13 @@ deny_case "pin after >|" planner "bash \"$R\" >|/dev/null pin implementer"
 deny_case "pin, subcommand from a brace expansion" planner "bash \"$R\" {pin,} implementer"
 record deny "subagent subcommand as a glob" "$(decide_raw planner "$(jq -n --arg sid "$sid" --arg c "bash \"$R\" p[i]n implementer" '{session_id: $sid, agent_id: "a1", tool_name: "Bash", tool_input: {command: $c}}')" )"
 record deny "subagent a subcommand the script doesn't have yet" "$(decide_raw planner "$(jq -n --arg sid "$sid" --arg c "bash \"$R\" issue 52" '{session_id: $sid, agent_id: "a1", tool_name: "Bash", tool_input: {command: $c}}')" )"
+# --antigravity (the foreign-implementer skill's form) before the subcommand
+# hides nothing: the word after it is the subcommand. (Its writes key on an
+# id these deny_case runs don't set, so they are checked by decision alone.)
+for sub in 'pin implementer --issue 52' unpin 'notify'; do
+	record deny "subagent --antigravity $sub" "$(decide_raw planner "$(jq -n --arg sid "$sid" --arg c "bash \"$R\" --antigravity $sub" '{session_id: $sid, agent_id: "a1", tool_name: "Bash", tool_input: {command: $c}}')" )"
+done
+record allow "subagent --antigravity show" "$(decide_raw planner "$(jq -n --arg sid "$sid" --arg c "bash \"$R\" --antigravity show" '{session_id: $sid, agent_id: "a1", tool_name: "Bash", tool_input: {command: $c}}')" )"
 deny_case "unpin after a process-substitution redirect" planner "bash \"$R\" < <(printf x) unpin"
 record "allow planner|" "subagent process substitution as the subcommand (writes nothing)" "$(as_agent planner a1 "bash \"$R\" <(printf x) unpin")"
 deny_case "unpin after a heredoc operator on its line" planner "$(printf '%s\n' "bash \"$R\" <<EOF unpin" 'x' 'EOF')"

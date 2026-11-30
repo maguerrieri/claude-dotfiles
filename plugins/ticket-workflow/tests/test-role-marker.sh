@@ -180,16 +180,15 @@ record "child=planner| parent=implementer| exit 0" "id: CLAUDE_SESSION_ID when t
 	"$(pin_with CLAUDE_SESSION_ID=child)"
 record "child=planner| parent=implementer| exit 0" "id: an empty harness id falls back" \
 	"$(pin_with CLAUDE_CODE_SESSION_ID= CLAUDE_SESSION_ID=child)"
-# Antigravity's conversation id comes last: Claude Code's own id still wins (a
-# Claude Code session started from an agy shell inherits the conversation id),
-# and the foreign-implementer skill strips Claude Code's ids to reach it.
+# Without --antigravity, Antigravity's conversation id is never read: a Claude
+# Code session started from an agy shell inherits it, and with no Claude Code
+# id of its own must write nothing rather than its agy parent's marker.
 record "child=planner| parent=implementer| exit 0" "id: Claude Code's own id wins over an inherited conversation id" \
 	"$(pin_with CLAUDE_CODE_SESSION_ID=child ANTIGRAVITY_CONVERSATION_ID=parent)"
-record "child=planner| parent=implementer| exit 0" "id: ANTIGRAVITY_CONVERSATION_ID with no Claude Code id" \
-	"$(pin_with ANTIGRAVITY_CONVERSATION_ID=child)"
-record "child=planner| parent=implementer| exit 0" "id: empty Claude Code ids fall through to the conversation" \
-	"$(pin_with CLAUDE_CODE_SESSION_ID= CLAUDE_SESSION_ID= ANTIGRAVITY_CONVERSATION_ID=child)"
-record "parent=implementer| exit 1" "id: a conversation id that isn't a plain token" "$(pin_with ANTIGRAVITY_CONVERSATION_ID=../parent)"
+record "parent=implementer| exit 1" "id: an inherited conversation id alone writes nothing" \
+	"$(pin_with ANTIGRAVITY_CONVERSATION_ID=parent)"
+record "parent=implementer| exit 1" "id: empty Claude Code ids don't fall through to the conversation" \
+	"$(pin_with CLAUDE_CODE_SESSION_ID= CLAUDE_SESSION_ID= ANTIGRAVITY_CONVERSATION_ID=parent)"
 # --antigravity, the foreign-implementer skill's form: the conversation's id
 # alone, whatever Claude Code ids the shell inherited, and nothing without it.
 pin_agy() { # pin_agy [VAR=value ...]: pin_with's run with --antigravity

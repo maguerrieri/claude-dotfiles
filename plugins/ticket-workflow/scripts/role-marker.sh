@@ -35,20 +35,19 @@
 # CLIs. The harness's comes first because a child launched from the Bash tool
 # can inherit its parent's CLAUDE_SESSION_ID, while it always gets its own
 # CLAUDE_CODE_SESSION_ID.
-# With neither, it is ANTIGRAVITY_CONVERSATION_ID, which agy sets in every
-# run_command shell to the conversationId its hooks are given (agy 1.5.20,
-# #395), so the marker this writes is the one hooks/antigravity-hook.sh reads.
-# It comes last because no variable tells which harness is the innermost: agy
-# started from a Claude Code session (as a spawner starts a foreign
-# implementer) passes that session's CLAUDE_CODE_SESSION_ID down to its own
-# shells, and Claude Code started from an agy shell inherits the conversation
-# id. Claude Code's own id stays first, as it always was, and the
-# foreign-implementer skill runs this script with --antigravity, which takes
-# ANTIGRAVITY_CONVERSATION_ID alone and ignores both Claude Code variables, so
-# on Antigravity it keys on the conversation, or writes nothing, never on the
-# spawner. It is an option rather than an `env -u` prefix so the call stays the
-# plain `bash <root>/scripts/role-marker.sh <args>` that a foreign runner's
-# allow list matches.
+# With --antigravity it is ANTIGRAVITY_CONVERSATION_ID alone, which agy sets in
+# every run_command shell to the conversationId its hooks are given (agy
+# 1.5.20, #395), so the marker this writes is the one hooks/antigravity-hook.sh
+# reads; both Claude Code variables are ignored, and with no conversation id
+# nothing is written. Without the option that variable is never read. No
+# variable tells which harness is the innermost: agy started from a Claude Code
+# session (as a spawner starts a foreign implementer) passes that session's
+# CLAUDE_CODE_SESSION_ID down to its own shells, and Claude Code started from
+# an agy shell inherits the conversation id. So the caller says which: the
+# foreign-implementer skill always passes the option, and everything else
+# keys on Claude Code's id as it always did. It is an option rather than an
+# `env -u` prefix so the call stays the plain `bash <root>/scripts/role-marker.sh
+# <args>` that a foreign runner's allow list matches.
 #
 # Every write goes to a temp file in the roles directory and is renamed over
 # the marker, so a reader never sees half of one, and ends with a newline.
@@ -145,8 +144,8 @@ if [ -n "$antigravity" ]; then
 	sid=${ANTIGRAVITY_CONVERSATION_ID:-}
 	[ -n "$sid" ] || fail 'no session id (--antigravity, and ANTIGRAVITY_CONVERSATION_ID is not set)'
 else
-	sid="${CLAUDE_CODE_SESSION_ID:-${CLAUDE_SESSION_ID:-${ANTIGRAVITY_CONVERSATION_ID:-}}}"
-	[ -n "$sid" ] || fail 'no session id (none of CLAUDE_CODE_SESSION_ID, CLAUDE_SESSION_ID and ANTIGRAVITY_CONVERSATION_ID is set)'
+	sid="${CLAUDE_CODE_SESSION_ID:-${CLAUDE_SESSION_ID:-}}"
+	[ -n "$sid" ] || fail 'no session id (neither CLAUDE_CODE_SESSION_ID nor CLAUDE_SESSION_ID is set)'
 fi
 marker_id_ok "$sid" || fail 'the session id is not a plain token'
 marker_roles_dir || fail 'neither CLAUDE_SESSION_ROLES_DIR nor HOME is set'
