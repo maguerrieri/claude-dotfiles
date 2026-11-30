@@ -278,10 +278,12 @@ if [ "$cmd" = request ]; then
 		| "\(.submitted_at // "~") \(.state) \(if $k == "" or $k == "ghost" then "-\(.id // 0)" else $k end) \(.commit_id // "-") \(.id // 0)"') ||
 		stop 1 "$not: can't read the PR's reviews (jq couldn't parse them)"
 	approved_at=$(printf '%s\n' "$decisive" | awk -v t="$(lower "$target")" -v h="$head" \
-		'$2 == "APPROVED" && $3 == t && $4 == h { print $1 }' | sort | tail -n 1)
+		'$2 == "APPROVED" && $3 == t && $4 == h { print $1 }' | LC_ALL=C sort | tail -n 1)
 	if [ -n "$approved_at" ]; then
-		# ISO-8601 Z times compare as strings; a tie counts as newer, so it asks.
-		voided=$(printf '%s\n' "$decisive" | awk -v a="$approved_at" '($2 == "CHANGES_REQUESTED" || $2 == "DISMISSED") && $1 >= a' | head -n 1)
+		# ISO-8601 Z times compare as strings, byte by byte under LC_ALL=C, so
+		# "~" (no time) sorts as newest in any locale; a tie counts as newer,
+		# so it asks.
+		voided=$(printf '%s\n' "$decisive" | LC_ALL=C awk -v a="$approved_at" '($2 == "CHANGES_REQUESTED" || $2 == "DISMISSED") && $1 >= a' | head -n 1)
 		# Each reviewer's latest decisive review, oldest first by time, then id.
 		standing=$(printf '%s\n' "$decisive" | LC_ALL=C sort -k1,1 -k5,5n |
 			awk 'NF { last[$3] = $2 } END { for (k in last) if (last[k] == "CHANGES_REQUESTED") { print k; exit } }')
