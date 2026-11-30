@@ -1,6 +1,6 @@
 ---
 name: spawn
-description: Use when asked to spawn, fan out, kick off, background, or parallelize one or more sessions/agents for arbitrary tasks and hand back without blocking ("spawn a session to investigate X", "fan out 3 agents to each do Y", "run these in the background", "get X going while I'm out"). ALSO use whenever /spawn appears anywhere in a message, even mid-sentence ("make an issue and /spawn it"), and even if this skill is already in context. Generic — not ticket-specific; for issue/ticket fan-out use /spawn-tickets (ticket-workflow).
+description: Use when asked to spawn, fan out, kick off, background, or parallelize one or more sessions/agents for arbitrary tasks and hand back without blocking ("spawn a session to investigate X", "fan out 3 agents to each do Y", "run these in the background", "get X going while I'm out"), including on another harness ("spawn this on Antigravity"). ALSO use whenever /spawn appears anywhere in a message, even mid-sentence ("make an issue and /spawn it"), and even if this skill is already in context. Generic — not ticket-specific; for issue/ticket fan-out use /spawn-tickets (ticket-workflow).
 argument-hint: '<task description> [; <another task> ...]'
 ---
 
@@ -8,7 +8,7 @@ argument-hint: '<task description> [; <another task> ...]'
 
 Fan out one or more **independent** background sessions for arbitrary work, name them so they're recognizable, report a table, and hand back **without blocking**. The mechanic is ticket-agnostic — it knows nothing about issues, trackers, or profiles. (`/spawn-tickets` is a specialization that builds `/start-ticket` prompts and then uses this mechanic.)
 
-**How** a session is launched depends on where you're running — local `claude --bg` jobs, or cloud sessions via MCP. That's the **backend** (step 3); everything else on this page is the same either way.
+**How** a session is launched depends on where you're running — local `claude --bg` jobs, or cloud sessions via MCP. That's the **backend** (step 3); everything else on this page is the same either way. A unit can also run on another agent harness than Claude Code (step 1's `harness`; Antigravity so far), which locally launches through the pr-notifier's runner instead (`backends/antigravity.md`).
 
 **Typed as `/spawn`**, this skill takes the task (or several, separated by `;`) as its arguments, which step 1 parses: **$ARGUMENTS**. When that's empty, or reads as a literal placeholder (a harness that doesn't fill one in), the request is what you were loaded for: the units a calling skill built (ticket-workflow's SPAWN and EPIC phases hand theirs over, directives and all), else the user's message (the skill loaded on its own trigger, or `/spawn` came mid-sentence).
 
@@ -52,6 +52,8 @@ Split the request into one or more `(prompt, desc)` units:
 
 A unit may also carry a **`model`**, and usually doesn't. It comes from one of two places: the caller (ticket-workflow resolves one from its `Session model:` lines and hands it over with the unit; such a caller has already decided, so the next rule doesn't apply to its units), or, on a `/spawn` request, the user telling you which model the spawned session should run on ("spawn this on sonnet", "use opus for these"), which applies to the units it names. That instruction is addressed to you, so it is the one part of the request left out of the prompt; a model named as part of the task ("benchmark the summarizer on sonnet") is task text and stays in. When you can't tell which it is, pass no model and keep the words in the prompt. Spawn reads no setting of its own for it. **No model given means none passed**: the session runs on Claude Code's default. Take it only when it is a model alias or ID and nothing else, matching `^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9]+\])?$` (e.g. `sonnet`, `claude-opus-5-5`, `opus[1m]`), since it lands in a shell command. A caller hands over only a value it already checked. A user names models loosely, so first read their words as the alias they plainly mean ("on Sonnet" is `sonnet`, "use Opus" is `opus`), and take "the default model" as no model at all. When what they asked for still isn't one value that fits the pattern ("Sonnet 4.5", a name you can't place), don't guess and don't launch that unit on some other model: skip it and say why in the report, so they can restate the model or drop it. The pattern checks shape, not existence, and the CLI doesn't reject an unknown model at launch either: the session starts and fails on its first request. So always name the model in the report, where a typo can be seen.
 
+A unit may also carry a **`harness`**, the agent harness its session runs on, and usually doesn't: **no harness means Claude Code**, and everything below runs as before. It comes from the same two places as a model: the caller (ticket-workflow resolves one and hands it over with the unit), or, on a `/spawn` request, the user saying which harness the session should run on ("spawn this on Antigravity"), which is addressed to you and so stays out of the prompt, as a model does. The one other harness so far is **`antigravity`** (Google's Antigravity CLI, `agy`). Read "Claude" or "Claude Code" as no harness. Any other name: skip that unit and say why in the report, as for a model that can't be placed. A `model` is a Claude model, so a foreign unit's launch passes none, and the report says it was ignored.
+
 ### 2 — Pick a context label
 
 A short prefix that makes the session findable in whatever lists sessions on your backend (`claude agents` locally, the session list on cloud):
@@ -69,20 +71,25 @@ Where you're running decides how a session is launched. Check one env var:
 - **cloud** — you're a cloud session (Claude Code on the web, or another remote environment). Read `backends/cloud.md` now.
 - **local** — you're on a machine the user has a shell on. Read `backends/local.md` now.
 
-Read exactly one, and follow it for steps 4–5. Don't guess the mechanics from memory: the two differ in more than the command name (the cloud backend has no launch directory at all, and needs the repo passed explicitly).
+Read exactly one of the two, and follow it for steps 4–5 (a unit with a harness adds one more file, below). Don't guess the mechanics from memory: the two differ in more than the command name (the cloud backend has no launch directory at all, and needs the repo passed explicitly).
 
 The backend is about **where the spawner is**, not what the task is. A local session spawns local siblings even when the work targets a remote repo.
+
+**A unit with a harness** (step 1) still goes by where you are, and its harness decides the rest:
+
+- **local** — for an `antigravity` unit, read `backends/antigravity.md` too, and follow it in place of `backends/local.md`'s lookup, launch, links and report for that unit. Its launch directory is still `backends/local.md`'s. It launches through the pr-notifier's runner and needs the pr-notifier installed, so it refuses the unit, saying why, when that isn't there.
+- **cloud** — launch no foreign unit: the runner and `agy` live on the user's machine, not in a cloud container. Skip it and say so in the report.
 
 ### 4 — Spawn in parallel
 
 Launch one session per unit, **all in a single message** so they start concurrently. The launch mechanic is the one in the backend file you read in step 3.
 
 Whichever backend you're on:
-- **Local: resume before you spawn.** When a unit may already have a session (a re-spawn after a restart or a `claude stop`, a retried fan-out), look it up with `claude agents --json --all` and resume a stopped one with `claude --bg --resume` instead of launching fresh — `backends/local.md`'s *Find and resume before you spawn*. `ListAgents` lists live sessions only, and bare `claude agents` fails without a TTY, so neither can tell you a session is gone.
+- **Local: resume before you spawn.** When a unit may already have a session (a re-spawn after a restart or a `claude stop`, a retried fan-out), look it up with `claude agents --json --all` and resume a stopped one with `claude --bg --resume` instead of launching fresh — `backends/local.md`'s *Find and resume before you spawn*. `ListAgents` lists live sessions only, and bare `claude agents` fails without a TTY, so neither can tell you a session is gone. An Antigravity unit is looked up in the runner's launch records instead, and resumed by a wake, never by a second launch (`backends/antigravity.md`).
 - `<desc>` — under 5 words, recognizable (e.g. `investigate flaky CI`); the session's name is `<context> <desc>`.
 - Pass the caller's `prompt` **verbatim**. Add no cap; the prompt carries whatever bounds the caller wrote.
 - A unit's `model`, when it has one, goes where the backend file says (`--model` locally, the `model` field on cloud), on a fresh launch only. A resume never passes one: the session keeps the model it was launched with.
-- **Record the handle** the launch returns (a session handle locally, a `session_...` id on cloud) — it survives a rename and is how you inspect a stuck session later.
+- **Record the handle** the launch returns (a session handle locally, a `session_...` id on cloud, an `agy-…` handle for an Antigravity unit) — it survives a rename and is how you inspect a stuck session later.
 
 ### 5 — Report and hand back
 
@@ -93,9 +100,9 @@ Print a table, then stop — **don't block on the sessions**:
 | [`misc investigate flaky CI`](https://claude.ai/code/session_01ABC…) | <one-line summary> |
 | `misc check the docs` | <one-line summary> |
 
-**Link each Session cell to the session's page when a link can be had.** The user often reads this report in the Claude desktop app or on a phone, where a name is a dead end and a link opens the session in one tap. So write the cell as a markdown link whose text is the name in backticks, as the plain cell has it, and whose target is the session's claude.ai/code page, as in the first row. The backticks keep the name from breaking the link, since a code span binds tighter than the link's brackets, so a `]`, `*` or `_` in it changes nothing. A `|` still needs escaping as `\|`, as in any table cell, and a backtick in the name needs a longer fence around it (two backticks and a space), as the plain cell would. When a unit has no link, its cell is the plain name in backticks, exactly as before, as in the second row. That covers Remote Control off, an older CLI, a field not written yet, and a read that fails. The backend file says where a link comes from (its *Session links*). Take it only from there, and never build a URL any other way. Where it has to be looked up (the local backend), that is one read after the launches, with no wait and no retry, and a failed read falls back to the plain name rather than holding up or failing the report. The link is the user's own, so it goes in this report and nowhere public: not in a PR, an issue, or a comment.
+**Link each Session cell to the session's page when a link can be had.** The user often reads this report in the Claude desktop app or on a phone, where a name is a dead end and a link opens the session in one tap. So write the cell as a markdown link whose text is the name in backticks, as the plain cell has it, and whose target is the session's claude.ai/code page, as in the first row. The backticks keep the name from breaking the link, since a code span binds tighter than the link's brackets, so a `]`, `*` or `_` in it changes nothing. A `|` still needs escaping as `\|`, as in any table cell, and a backtick in the name needs a longer fence around it (two backticks and a space), as the plain cell would. When a unit has no link, its cell is the plain name in backticks, exactly as before, as in the second row. That covers Remote Control off, an older CLI, a field not written yet, and a read that fails. The backend file says where a link comes from (its *Session links*). An Antigravity unit's link opens its conversation, and its cell without one names the machine and the local command instead (`backends/antigravity.md`, *Where the owner can look*). Take it only from there, and never build a URL any other way. Where it has to be looked up (the local backend), that is one read after the launches, with no wait and no retry, and a failed read falls back to the plain name rather than holding up or failing the report. The link is the user's own, so it goes in this report and nowhere public: not in a PR, an issue, or a comment.
 
-For a unit launched with a `model`, name it in its row's Scope (`… (on sonnet)`), and say when a unit wasn't launched because the model asked for was invalid. A resumed unit keeps its launch model, so claim no new one for it.
+For a unit launched with a `model`, name it in its row's Scope (`… (on sonnet)`), and say when a unit wasn't launched because the model asked for was invalid. A resumed unit keeps its launch model, so claim no new one for it. A unit with a harness names it in Scope too, and says when its launch ignored a model.
 
 Then point at the inspect path **for your backend** — the local CLI commands and the cloud session listings are not interchangeable, and naming the wrong ones hands the user commands they can't run. The backend file spells out which to print (and the cloud one adds an ID column). A linked cell doesn't replace them: the local `claude attach` / `claude logs` hints are still how a user at a terminal gets in.
 
@@ -103,6 +110,7 @@ Then point at the inspect path **for your backend** — the local CLI commands a
 
 - Launch by the wrong mechanism for where it's running — select the backend (step 3) first. `claude --bg` from a cloud session produces sessions that die with the container and that the user can't see; `create_session` is not available locally.
 - Launch from inside a disposable worktree **on the local backend** — resolve the durable launch dir first, or attach/resume breaks when the worktree is later removed. (No launch dir exists on cloud.)
+- Run another harness's CLI itself, or launch a foreign unit from a cloud session — an Antigravity unit goes through the pr-notifier's runner (`backends/antigravity.md`), never `agy` directly, and never with `--dangerously-skip-permissions`.
 - Babysit or poll the sessions — each runs on its own.
 - Block on completion — spawn, report, hand back.
 - Add any cap — bounds live in the prompt text.
