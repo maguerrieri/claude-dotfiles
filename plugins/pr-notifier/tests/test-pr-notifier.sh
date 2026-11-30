@@ -257,6 +257,19 @@ stop)
 	# way, which keeps it out of ps), less the newline a here-string adds.
 	if [ "$#" -ge 4 ]; then p=$4; else p=$(cat); fi
 	printf '%s' "$p" >"$STUB/prompt.$n"
+	# $STUB/resume.term ends the check that ran this resume with SIGTERM,
+	# once this returns, as for a check killed mid-delivery: its EXIT trap
+	# runs, and nothing it read is saved. The check is the topmost
+	# pr-notifier process above this one (a command substitution's subshell
+	# shows the same command line).
+	if [ -f "$STUB/resume.term" ]; then
+		p=$PPID top=
+		while [ -n "$p" ] && [ "$p" -gt 1 ]; do
+			case $(ps -o command= -p "$p" 2>/dev/null) in *bin/pr-notifier*) top=$p ;; esac
+			p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
+		done
+		[ -z "$top" ] || kill -TERM "$top"
+	fi
 	# $STUB/resume.signup names the StopFailure hook's script, which runs as
 	# if the woken session's first turn ran into a usage limit at once.
 	[ ! -f "$STUB/resume.signup" ] ||
@@ -2066,15 +2079,27 @@ nt $((T + 1801)) check
 record '0|0||' 'and after hold_bound, before its reset, it is dropped, watch and all' "$(wakes)|$(held)|$(subs)|$(watches)"
 record yes 'logged' "$(logged 'drop session=aaaaaaaa reason=session-gone gone=30m')"
 # A watch with no held events at all, which deliver never reads, goes the
-# same way once its reset passes.
+# same way, whatever its cut-off: usage_pass reads every watch's row.
 ureset
-cutoff "$SID" "$CUT" "$RESET"
+cutoff "$SID" "$CUT" "$WEEK" seven_day
 agents "$(agent stopped "$SID2")"
 nt $((CUT + 10)) check
-nt "$UWAKE" check
-record aaaaaaaa 'a watch alone, with no row at its reset, is kept for hold_bound' "$(watches)"
-nt $((UWAKE + 1801)) check
-record '|0' 'then dropped, unwoken' "$(watches)|$(wakes)"
+nt $((CUT + 1790)) check
+record aaaaaaaa 'a watch alone with no row is kept for hold_bound' "$(watches)"
+nt $((CUT + 1850)) check
+record '|0' 'then dropped, unwoken, days before its reset' "$(watches)|$(wakes)"
+# And a row seen again ends that clock, so a gap much later starts a new
+# one rather than dropping the session at once (the final self-review of
+# 514d3c8).
+ureset
+cutoff "$SID" "$CUT" "$WEEK" seven_day
+agents "$(agent stopped "$SID2")"
+nt $((CUT + 10)) check
+agents "$(agent stopped)"
+nt $((CUT + 80)) check
+agents "$(agent stopped "$SID2")"
+nt $((CUT + 2000)) check
+record aaaaaaaa 'a row seen again restarts the clock: a later gap keeps the watch' "$(watches)"
 # A relay taken late is confirmed while the hold lasts: the merge wake the
 # session took just before its turn ran into the limit ends the PR's
 # subscription now, not at the reset with a second merge wake.
@@ -2092,6 +2117,83 @@ cutoff "$SID" $((T + 3)) $((T + 3600))
 nt $((T + 60)) check
 record yes "a held session's late relay is confirmed" "$(logged 'wake session=aaaaaaaa how=relay-late')"
 record '|0|1' 'so the subscription ends now, with no second wake' "$(subs)|$(held)|$(relays)"
+# The final self-review of 514d3c8 and Codex's review of it (round 6),
+# landed on the raise to 7.
+#
+# A wake dates from when it reached the session, not from its queueing: a
+# busy session's own turn that runs into a limit while its reset wake waits
+# is no rehit, though it's read only after the resume (usage_interval).
+ureset
+settings '{"usage_rehits":1}'
+agents "$(agent busy)"
+cutoff "$SID" "$CUT" "$RESET"
+nt "$UWAKE" check
+record 1 'a busy session: its reset wake waits, queued' "$(held)"
+cutoff "$SID" $((UWAKE + 10)) "$WEEK" seven_day
+agents "$(agent stopped)"
+nt $((UWAKE + 20)) check
+record aaaaaaaa 'resumed once stopped, before the cut-off is read' "$(resumed)"
+nt $((UWAKE + 70)) check
+record 'no|no' 'the cut-off from before the resume is no rehit, and holds no root' \
+	"$(logged usage-gave-up)|$(jq -r '.usage_roots.default.hold_until // "no"' "$PR_NOTIFIER_HOME/state.json")"
+# A stopped session whose cwd is gone is dropped under a usage hold too,
+# not held until its reset (a week, for seven_day).
+reset
+CLAUDE_CODE_SESSION_ID=$SID nt "$T0" usage-watch >/dev/null
+cutoff "$SID" "$CUT" "$WEEK" seven_day
+agents "$(agent stopped "$SID" "$tmp/nowhere")"
+timeline 7 "$(comment 7 101 mari User "$T1")"
+nt "$T" check
+record '0|0||' 'a usage-held session whose cwd is gone is dropped' "$(wakes)|$(held)|$(subs)|$(watches)"
+record yes 'logged' "$(logged 'drop session=aaaaaaaa reason=cwd-gone')"
+# An auto watch whose cut-off gets no wake ends once that cut-off's reset
+# has passed: a terminal session's (skipped), and one past usage_rehits.
+# A standing watch stays.
+reset
+nt "$T0" unsubscribe o/r#7 --session "$SID" >/dev/null
+agents "$(agent interactive-exited)"
+cutoff "$SID" "$CUT" "$RESET"
+hookrun "$CUT" "$SID" rate_limit
+nt $((CUT + 10)) check
+record aaaaaaaa 'the hook signed a terminal session up' "$(watches)"
+nt "$UWAKE" check
+nt $((UWAKE + 70)) check
+record '|yes' 'its cut-off skipped, past its reset, the auto watch ends' \
+	"$(watches)|$(logged 'usage-unwatch session=aaaaaaaa reason=episode-over')"
+reset
+nt "$T0" unsubscribe o/r#7 --session "$SID" >/dev/null
+settings '{"usage_rehits":1}'
+cutoff "$SID" "$CUT" "$RESET"
+hookrun "$CUT" "$SID" rate_limit
+nt $((CUT + 10)) check
+nt "$UWAKE" check
+cutoff "$SID" $((UWAKE + 10)) $((UWAKE + 600))
+nt $((UWAKE + 70)) check
+record 'yes|aaaaaaaa' 'given up, the auto watch waits out that reset' "$(logged 'usage-gave-up session=aaaaaaaa')|$(watches)"
+nt $((UWAKE + 700)) check
+record '' 'then ends' "$(watches)"
+ureset
+settings '{"usage_rehits":1}'
+cutoff "$SID" "$CUT" "$RESET"
+nt "$UWAKE" check
+cutoff "$SID" $((UWAKE + 10)) $((UWAKE + 600))
+nt $((UWAKE + 70)) check
+nt $((UWAKE + 700)) check
+record aaaaaaaa 'a standing watch given up stays' "$(watches)"
+# A sign-up stays spooled until the check that took it in has saved: one
+# killed before then (here mid-delivery) leaves it for the next.
+reset
+agents "$(agent stopped)" "$(agent stopped "$SID2")"
+timeline 7 "$(comment 7 101 mari User "$T1")"
+hookrun "$CUT" "$SID2" rate_limit
+touch "$STUB/resume.term"
+nt "$T" check >/dev/null 2>&1
+rm -f "$STUB/resume.term"
+record '1||1' 'a check killed after taking a sign-up in saves nothing, and the sign-up waits in taken/' \
+	"$(wakes)|$(watches)|$(ls "$PR_NOTIFIER_HOME/signups/taken" | wc -l | tr -d ' ')"
+nt $((T + 60)) check
+record 'bbbbbbbb|0' 'the next check takes it in' "$(watches)|$(ls "$PR_NOTIFIER_HOME/signups/taken" | wc -l | tr -d ' ')"
+
 # Claude Code's own replies (model <synthetic>, no API error, such as "No
 # response requested.") are no model call: one after a cut-off leaves the
 # cut-off standing, and the hook's watch with it.
@@ -2304,9 +2406,11 @@ nt $((UWAKE + 70)) check
 nt $((UWAKE + 400)) check
 record 3 'an older weekly rehit read after a newer reply holds no one: the third session goes' "$(wakes)"
 
-# A reset wake relayed but not yet confirmed counts as gone out: the session
-# may have taken it late, so the cut-off it then ran into is a rehit
-# (#368's Codex review of e86e957).
+# A reset wake relayed but not yet confirmed that the session took late
+# (its transcript shows the relay as a turn) is its wake from then: the
+# pass that reads the cut-off its turn ran into confirms the relay first,
+# so that cut-off is a rehit (#368's Codex review of e86e957; dated by its
+# receipt since round 6).
 ureset
 settings '{"usage_rehits":1,"relay_wait":0}'
 agents "$(agent idle-blocked)"
@@ -2314,12 +2418,16 @@ echo held >"$STUB/relay.mode"
 cutoff "$SID" "$CUT" "$RESET"
 nt "$UWAKE" check
 record '1|0' 'the reset wake is relayed, unconfirmed' "$(relays)|$(wakes)"
+jq -cn --arg t "$(iso $((UWAKE + 5)))" '{type: "user", origin: {kind: "peer", msg_id: "m-1"}, timestamp: $t,
+	isSidechain: false, message: {content: "the reset wake"}}' >>"$HOME/.claude/projects/p/$SID.jsonl"
 cutoff "$SID" $((UWAKE + 10)) $((T0 + 9000))
 nt $((UWAKE + 70)) check
-record yes 'the cut-off after it is a rehit' "$(logged 'usage-gave-up session=aaaaaaaa rehits=1')"
+record 'yes|yes' 'the relay taken late is confirmed, and the cut-off its turn ran into is a rehit' \
+	"$(logged 'wake session=aaaaaaaa how=relay-late')|$(logged 'usage-gave-up session=aaaaaaaa rehits=1')"
 
-# But a cut-off older than that relayed wake's queueing is the session's
-# own, not the wake's (round 5 of #368's Codex review, landed on its raise).
+# But a cut-off from before the session took that relay is its own, not
+# the wake's: a relay the transcript doesn't show taken hasn't reached it
+# (round 5 of #368's Codex review, landed on its raise).
 ureset
 settings '{"usage_rehits":1,"relay_wait":0}'
 agents "$(agent idle-blocked)"
@@ -2333,9 +2441,9 @@ nt $((UWAKE + 40)) check
 record 'no|yes' 'a cut-off older than the queued wake is no rehit' \
 	"$(logged usage-gave-up)|$(logged "at=$(iso $((UWAKE - 10))) rehits=0")"
 
-# And when deliver confirms that relay late, before the cut-off it led to
-# is read, the wake still counts from when it was queued (the final
-# self-review of dbd543b).
+# And when the relay is confirmed late, the wake counts from when the
+# session took it (the final self-review of dbd543b; dated by its receipt
+# since round 6).
 ureset
 settings '{"usage_rehits":1,"relay_wait":0}'
 agents "$(agent idle-blocked)"
