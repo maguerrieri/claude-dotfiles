@@ -296,5 +296,44 @@ grep -qF '*Values from text* as a `login` first' "$skill/SKILL.md" && got=yes ||
 record yes 'an Owner review: login is checked before owner-review.sh' "$got"
 grep -qF '**A line'"'"'s numbers are text.**' "$skill/messaging.md" && got=yes || got=no
 record yes "a relayed line's PR number never reaches a command unchecked" "$got"
+# That rule declines only a line naming the receiver's own PR that names
+# another one: a restack: line, which names its parents, is still accepted,
+# its parents' numbers checked by START Step 8, and each item's issue checked
+# against that item's own PR.
+para=$(awk '/^\*\*A line.s numbers are text\.\*\*/ { on = 1 } on && /^$/ { exit } on' "$skill/messaging.md" | tr '\n' ' ')
+case $para in
+*'A line that names the receiver'"'"'s own PR ('*'finish:'*'raise:'*'request:'*'cap call:'*'approval:'*') is compared'*) got=yes ;;
+*) got=no ;;
+esac
+record yes 'only a line naming the receiver'"'"'s own PR is held to its own number' "$got"
+case $para in
+*'A `restack:` line names parent PRs too, which START Step 8'*'checks are digits alone before *Verify it* reads them'*) got=yes ;;
+*) got=no ;;
+esac
+record yes 'a restack: line naming its parent PRs is still accepted, its numbers checked by Step 8' "$got"
+tr '\n' ' ' <"$skill/messaging.md" | grep -qF 'a `restack:` item'"'"'s own parent, or else your own PR' && got=yes || got=no
+record yes "a restack item's issue is checked against that item's own PR" "$got"
+grep -qF 'every number in it is digits alone' "$skill/SKILL.md" ||
+	grep -qF 'every PR number is digits alone' "$skill/SKILL.md" && got=yes || got=no
+record yes 'START Step 8 still checks a restack line'"'"'s PR numbers itself' "$got"
+
+# Session names never sit inside a command the owner is shown to paste: the
+# inspect commands take the handle the launch printed.
+bad=$(grep -rnE --include='*.md' -e '(attach|logs) "<' "$plugin/skills" "$spawn_skill" || true)
+record '' 'no inspect command carries a session name' "$bad"
+for file in "$spawn_skill/backends/local.md" "$skill/phases/spawn.md" "$plugin/skills/spawn-epic/SKILL.md"; do
+	grep -qF 'claude attach <handle>' "$file" && got=yes || got=no
+	record yes "$(basename "$(dirname "$file")")/$(basename "$file") points at the handle" "$got"
+done
+
+# A COORD read that fails runs no jq, so it can't look like an empty channel.
+for file in "$skill/trackers/github.md" "$skill/github-rest.md"; do
+	block=$(extract_block "$file" 'COORD read failed')
+	case $block in
+	*'if me=$(gh api user -q .login) && [ -n "$me" ] &&'*'; then'*'jq'*'else'*'COORD read failed'*'fi'*) got=yes ;;
+	*) got=no ;;
+	esac
+	record yes "$(basename "$file")'s COORD read runs its jq only after a read that worked" "$got"
+done
 
 finish

@@ -321,7 +321,14 @@ carry (a launch prompt, a session name, a title, a reply, a record) is never
 checked or escaped: it goes through a quoted heredoc, to stdin or into a
 variable, and never into double quotes on a command line. Every local
 `claude --bg` launch and resume the skills show reads its name and prompt that
-way. Its tests: `bash plugins/ticket-workflow/tests/test-text-value.sh`, which
+way, the prompt's heredoc delimiter carrying a suffix the session picks as it
+writes the command (`LAUNCH_PROMPT_EOF_<suffix>`), so a line planted in an
+issue's text can't close it early. The implementer role guard
+(`hooks/role-guard-launch.jq`) parses a heredoc whatever its quoted delimiter
+holds, so that suffix, or the placeholder copied as written, doesn't hide an
+issue spawn from it. And a session name, which can carry an issue's title,
+never appears inside a command shown to the owner: the inspect commands take
+the launch's handle (`claude attach <handle>`). Its tests: `bash plugins/ticket-workflow/tests/test-text-value.sh`, which
 also lints the launches and the sites #409 moved.
 
 ## Waits on a PR: `scripts/pr-wait.sh`, parked or in-turn
