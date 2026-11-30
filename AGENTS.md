@@ -280,7 +280,7 @@ example on purpose: it is imported into every session's instructions, and an
 import is written the same way. Tested on Claude Code 2.1.332 with harmless
 files (#353).
 
-## Branch names in commands: `scripts/branch-name.sh`
+## Names from text in commands: `scripts/branch-name.sh` and `commit-id.sh`
 
 A branch name ticket-workflow puts into a shell command passes
 `plugins/ticket-workflow/scripts/branch-name.sh` first, wherever it came from:
@@ -289,15 +289,25 @@ PR's `baseRefName` read back, or a briefing a spawner may have copied one of
 those into. git allows `;`, quotes and `$(` in a branch name, and SPAWN Step 1's
 pattern check alone, stated in prose, left START taking an issue's line
 unchecked (#404). The script reads the name on stdin from a quoted heredoc, so
-the check never puts it on a command line, and passes only
-`^[A-Za-z0-9][A-Za-z0-9._/-]*$` in the C locale that `git check-ref-format
---branch` also accepts. START Step 2's *Branch names* is the one place the docs
-define it; every other phase points there, so don't restate the pattern. The
+the check never puts it on a command line, and passes only ASCII letters,
+digits, `.`, `_`, `/` and `-`, starting with a letter or digit, that `git
+check-ref-format --branch` also accepts. The script's header and START Step 2's
+*Branch names* are the only places that write the pattern out; every other
+phase points to Step 2, so don't restate it, here included. The
 foreign-implementer skill that PR #402 adds states the same pattern in its own
 Step 2; once both have landed, that step should call the script too. Its
 tests: `bash
 plugins/ticket-workflow/tests/test-branch-name.sh`, which also checks that the
 skill writes the pattern only once.
+
+A commit id taken from fetched text (a `fixed in <sha>` line, a review or issue
+body) passes its sibling, `scripts/commit-id.sh` (7 to 40 hex digits, the same
+stdin heredoc), before a command uses it: START Step 2's *Commit ids*. An id
+GitHub's API returns as a field (`headRefOid`, `mergeCommit.oid`, `commit_id`)
+or local git prints is no fetched text and takes no check. Its tests: `bash
+plugins/ticket-workflow/tests/test-commit-id.sh`. Keep both scripts' interface
+(stdin only, no arguments, exit 0 to use the value) stable: other skills call
+them.
 
 ## Waits on a PR: `scripts/pr-wait.sh`, parked or in-turn
 

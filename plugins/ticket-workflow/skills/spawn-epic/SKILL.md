@@ -52,6 +52,8 @@ create_session({
 })
 ```
 
+   A pinned base goes into `source_revision` only once it passes the ticket-workflow skill's START Step 2 *Branch names* check (`scripts/branch-name.sh`). One that fails is left out, so the orchestrator's clone starts on the default branch, and step 5's report says so. The orchestrator's EPIC Step 4 drops the same line in the forwarded briefing.
+
    Mind `backends/cloud.md`'s slash-command caveat: a prompt that *begins* with `/start-epic` is dispatched as a command before the model runs, and an environment where the plugin isn't installed rejects the launch ("Unknown command"). The child inherits your environment, so if *you* reached this skill as a slash command or through the Skill tool, the plugin is installed and the prompt above is right; if you are following this file from a checkout because the skill wasn't there, open the prompt with prose instead — `Run the epic <epic-id>. Read <path>/plugins/ticket-workflow/skills/ticket-workflow/SKILL.md and its phases/epic.md and follow the EPIC phase for: $ARGUMENTS` — then the `Role: epic-coordinator` line.
 
    `<quick description>`: an under-5-word summary of the epic, recognizable in the session list. The `epic —` marker distinguishes this orchestrator session from the `<epic-id-lower>-<id-lower>` child sessions it will spawn.
