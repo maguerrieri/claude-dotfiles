@@ -151,7 +151,15 @@ child through the notifier, is `messaging.md`'s *A child on another
 harness*. The plugin goes into the Antigravity config of the user the sessions
 run as, since `agy` has no per-run config switch, and while any plugin is
 installed there PR #388's local Antigravity reviewer refuses to run, until its
-check allows this one. A test can keep that window to seconds: install, copy the
+check allows this one. The install is a converted snapshot, not a link, so a
+change here reaches Antigravity only once the plugin is installed again
+(`agy plugin uninstall ticket-workflow`, then `agy plugin install
+<checkout>/plugins/ticket-workflow`). Antigravity discloses skills
+progressively: a session sees the skill's name and description, and reads its
+body only when the model chooses to. So a foreign launch's prompt tells the
+child to read the skill's `SKILL.md` whole by its path (`messaging.md`, *A
+child on another harness*). Two headless turns that only named the skill did
+read it (#393), but by the model's choice. A test can keep that window to seconds: install, copy the
 converted plugin (`~/.gemini/config/plugins/ticket-workflow`) into a scratch
 folder's `.agents/plugins/ticket-workflow/`, uninstall at once (and delete the
 `import_manifest.json` the install leaves), then run `agy -p` from that folder.
