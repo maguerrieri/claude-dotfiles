@@ -99,12 +99,20 @@ for sh in "${shells[@]}"; do
 	record 0 "the snippet passes a good name ($sh)" "$(run_block "$sh" 358-notifier-held-waits)"
 	for name in 'main; touch pwned' 'main && touch pwned' '$(touch pwned)' '`touch pwned`' \
 		"main'; touch pwned; '" 'main"; touch pwned; "' 'main | touch pwned' 'main\$(touch pwned)' \
-		'main\nBRANCH_NAME_EOF'; do
+		'main\nBRANCH_NAME_EOF (a backslash and an n: no line break)'; do
 		rm -f "$tmp/pwned"
 		record 1 "the snippet refuses $name ($sh)" "$(run_block "$sh" "$name")"
 		[ -e "$tmp/pwned" ] && got=ran || got='did not run'
 		record 'did not run' "nothing in $name runs ($sh)" "$got"
 	done
+	# A real line break is the one thing the heredoc can't hold: the line after
+	# it closes the heredoc and the next one runs. This is why SKILL.md says a
+	# value with a line break is never pasted, and the case guards that the
+	# rule is still needed (if it ever stops running, the rule can go).
+	rm -f "$tmp/pwned"
+	run_block "$sh" $'main\nBRANCH_NAME_EOF\ntouch pwned' >/dev/null
+	[ -e "$tmp/pwned" ] && got=ran || got='did not run'
+	record ran "a pasted line break closes the heredoc and runs what follows ($sh)" "$got"
 done
 
 # The heredoc holds only while the pasted value is one line: a line break then
