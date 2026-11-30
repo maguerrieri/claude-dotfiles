@@ -213,6 +213,14 @@ record 1 "implementer: past 256 KiB after the charter, injected again" \
 	"$(injected "$(run_hook implementer PreInvocation "$(invocation_payload 0 "$transcript")")" | grep -c '^# Role: Implementer')"
 jq -nc --arg c "$text" '{type: "SYSTEM_MESSAGE", content: $c}' >>"$transcript"
 record "" "implementer: a newer copy at the end counts again" "$(run_hook implementer PreInvocation "$(invocation_payload 0 "$transcript")")"
+# The distance is from the copy itself, not from the start of its line (GNU
+# grep -b without -o), and a transcript holding a NUL is still read.
+printf '%s' "$filler$filler" >"$transcript"
+printf '%s' "$text" >>"$transcript"
+record "" "implementer: a copy at the end of one long line counts" "$(run_hook implementer PreInvocation "$(invocation_payload 0 "$transcript")")"
+printf 'x\000y\n' >"$transcript"
+printf '%s\n' "$text" >>"$transcript"
+record "" "implementer: a transcript holding a NUL is still read" "$(run_hook implementer PreInvocation "$(invocation_payload 0 "$transcript")")"
 
 # A planner or coordinator also gets its one-line reminder, every turn.
 out=$(injected "$(run_hook planner PreInvocation "$(invocation_payload 0)")")

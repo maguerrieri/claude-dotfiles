@@ -188,9 +188,12 @@ your marker, as they do for a Claude Code implementer:
   injects it: the implementer charter
   (`roles/implementer.md`) and a note pointing back here. It is the same
   charter this skill sends you to, not a new instruction.
-- **Before a command runs**, a launch whose prompt leads with an
-  issue-spawning command (`/start-ticket`, `/spawn-tickets` and the like) is
-  denied. File the work instead and post `filed:` (*Pings*).
+- **Before a command runs**, a `claude --bg` or `claude -p` launch whose
+  prompt leads with an issue-spawning command (`/start-ticket`,
+  `/spawn-tickets` and the like) is denied, as it is for a Claude Code
+  implementer. File the work instead and post `filed:` (*Pings*). The hook
+  reads only those launches, but the rule is wider: you launch no session of
+  any harness (the table above).
 
 Neither replaces anything in this skill, and neither runs anywhere else.
 
