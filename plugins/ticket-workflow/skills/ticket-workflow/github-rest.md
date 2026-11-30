@@ -280,7 +280,13 @@ Copilot's in-flight review shows here as a `copilot-pull-request-reviewer` check
 There is no `--watch`, and no loop to write: to wait for CI, run START Step 8's
 `bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/pr-wait.sh" ci <pr> --head <sha>`, which makes
 these two reads on every pass and classifies them as above, REST only, so it runs here unchanged.
-Its exit 5 is the "no check runs and no statuses at all" case after five minutes. It reads the
+It also holds for the checks the PR's base branch requires, read once per base from
+`rules/branches/<base>` (the `required_status_checks` rules) and from classic branch protection on
+`branches/<base>` (its `protection` field, readable without admin): until a check run of each
+required name (from the rule's app, when it names one) or a status of that context reports on the
+head, it stays pending, naming the check as not reported yet, and a workflow GitHub never created
+ends at its timeout rather than at green (#377). Its exit 5 is the "no check runs and no statuses
+at all" case after five minutes, on a base that requires none. It reads the
 head's check suites as well (`commits/<sha>/check-suites`), and counts a GitHub Actions suite
 that hasn't completed as pending, so a job still waiting on another (`needs:`) isn't missed
 before GitHub creates its run. It ignores other apps' suites, which can sit `queued` with no runs
