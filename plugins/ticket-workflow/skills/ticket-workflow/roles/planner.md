@@ -200,10 +200,11 @@ so each rebases onto its parent's final head and none restacks twice:
 3. wait until its branch contains the parent's head and nothing else but
    its own commits, START Step 8's moved-form test (`git fetch origin
    <parent branch> <branch>`, then `git merge-base --is-ancestor
-   origin/<parent branch> origin/<branch>`, and every subject `git log
-   --format=%s origin/<parent branch>..origin/<branch>` prints carries the
-   layer's own issue; its `pushed:` or `done:` is the hint), then go on to the
-   next layer.
+   origin/<parent branch> origin/<branch>`, and every commit `git log
+   origin/<parent branch>..origin/<branch>` lists is one of the layer's own,
+   as START Step 8's *Restack* bullet defines them: its issue's `COMMIT_REF`
+   in the subject, or a commit the owner made on its PR; its `pushed:` or
+   `done:` is the hint), then go on to the next layer.
 
 A layer whose restack comes back `blocked:` stops the move there: the
 layers above it stay where they are until it's settled or moved out. The
