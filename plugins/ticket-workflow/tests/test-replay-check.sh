@@ -120,6 +120,17 @@ g commit -q --allow-empty -m "child empty"
 g tag t-emptychild
 record 0 "an empty old commit dropped from the replay passes" "$(check t-parent t-emptychild t-newbase faithful)"
 
+# The same empty commit kept by the rebase, as git keeps one that started empty.
+g switch -q -c keptempty faithful
+g commit -q --allow-empty -m "child empty"
+record 0 "an empty old commit the rebase kept passes" "$(check t-parent t-emptychild t-newbase keptempty)"
+record 0 "a range holding an empty commit replays itself" "$(check t-parent t-emptychild t-parent t-emptychild)"
+
+# An empty commit added on top that the old range doesn't have.
+g switch -q -c extraempty faithful
+g commit -q --allow-empty -m "extra empty"
+record 1 "an extra empty commit fails" "$(check t-parent t-child t-newbase extraempty)"
+
 # Ranges that aren't ranges, a merge in the old range, and the cap.
 record 1 "a new base off the new head's history fails" "$(check t-parent t-child t-conflictbase faithful)"
 record 1 "an old base off the old head's history fails" "$(check t-newbase t-child t-newbase faithful)"
@@ -128,8 +139,16 @@ omerge=$(g commit-tree "$(g rev-parse 't-child^{tree}')" -p t-child -p t-newbase
 record 1 "a merge in the old range fails" "$(check t-parent "$omerge" t-newbase faithful)"
 g switch -q -c long t-base
 k=0
-while [ "$k" -le 200 ]; do g commit -q --allow-empty -m "long $k"; k=$((k + 1)); done
+while [ "$k" -le 200 ]; do
+	printf '%s\n' "$k" >"$repo/long.txt"
+	g add long.txt
+	g commit -q -m "long $k"
+	k=$((k + 1))
+done
 record 1 "more than 200 commits fails" "$(check t-base long t-base long)"
+why=$(cd "$repo" && bash "$script" t-base long t-base long 2>&1 >/dev/null)
+case $why in *"more than 200"*) got=cap ;; *) got="$why" ;; esac
+record cap "the cap is what stops 201 commits" "$got"
 
 # Empty and missing ranges, and usage.
 record 1 "an empty old range fails" "$(check t-child t-child t-newbase t-newbase)"
