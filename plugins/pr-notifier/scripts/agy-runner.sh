@@ -209,6 +209,14 @@ wait_start() { # wait_start <handle> <turns before> <runner pid>: 0 once its tur
 				echo "its turn ended (agy exit $(jq -r '.last.rc // "?"' <<<"$rec")) before it started: $(jq -r '.last.error // "no error line"' <<<"$rec")"
 				return 1
 			fi
+			# A turn recorded as running counts only while its runner lives:
+			# one killed before init (a reboot) leaves the record behind, and
+			# its wake must stay held. A runner that ended normally updated the
+			# record before freeing the lock, so the record is read again first.
+			if ! holder_live "$h" && jq -e '.turn != null' "$(record "$h")" >/dev/null 2>&1; then
+				echo "its runner died before its turn showed it started (see $state/$h/runner.log)"
+				return 1
+			fi
 			[ "$waited" -lt "$start_wait" ] || return 0
 		elif ! kill -0 "$pid" 2>/dev/null; then
 			if holder_live "$h"; then

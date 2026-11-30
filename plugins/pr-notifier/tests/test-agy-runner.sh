@@ -326,6 +326,22 @@ record "wake claude $SID --turn-ended antigravity:$h --result ok" "a pruned CLI:
 	"$(cut -d'|' -f1 "$STUB/cli.log")"
 rm -f "$HOME/.local/bin/pr-notifier"
 
+# A runner killed after recording its turn but before init: no start, so the
+# wake stays held (Codex's finding on #408).
+echo 5 >"$STUB/agy.slow"
+(
+	printf 'wake' | PR_NOTIFIER_AGY_START_WAIT=3 PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >"$tmp/dout"
+	echo $? >"$tmp/drc"
+) &
+i=0
+while [ ! -s "$state/$h/lock/pid" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+kill -9 "$(cat "$state/$h/lock/pid")" 2>/dev/null
+pkill -f "$tmp/bin/agy" 2>/dev/null
+wait
+rm -f "$STUB/agy.slow"
+record "1|yes" 'a runner killed before its turn showed init: a failed start, not a slow one' \
+	"$(cat "$tmp/drc")|$(grep -q 'died before its turn showed it started' "$tmp/dout" && echo yes || echo no)"
+
 # No spawner: a pending wake goes to a check.
 reset
 h=$(launch)
