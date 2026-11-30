@@ -161,10 +161,10 @@
 # LOCAL_REVIEW_AGY override the two binaries, LOCAL_REVIEW_GRACE the seconds
 # between asking a stopped reviewer to exit and killing it (default 10), for
 # the tests. LOCAL_REVIEW_KEEP_ENV names more variables to pass the reviewer,
-# the tests' stubs' settings, and never a credential: the reviewer's own
-# commands inherit what the CLI gets, and a review the change steers could
-# print one encoded past the credential check, so a name that looks like one
-# is refused, and a reviewer logs in from its own credential store.
+# the tests' stubs' settings, `STUB_` names only: the reviewer's own commands
+# inherit what the CLI gets, and a review the change steers could print any
+# of it encoded past the credential check, so nothing else passes, whatever
+# its name says, and a reviewer logs in from its own credential store.
 set -uo pipefail
 # A CDPATH would make `cd` on a relative path print the directory it found, or
 # go to another one, and every $(cd … && pwd) below relies on neither.
@@ -334,17 +334,29 @@ case $bin in
 	case $found in /*) ;; *) found="/$found" ;; esac
 	;;
 esac
+resolve() { # resolve <path>: the file it finally names, every link followed, or fails
+	# Hop by hop with plain readlink, which every macOS has (its -f came only
+	# in 12.3), and never the unresolved spelling as a fallback.
+	local p=$1 t n=0 d
+	while [ -L "$p" ]; do
+		n=$((n + 1))
+		[ "$n" -le 40 ] || return 1
+		t=$(readlink "$p") || return 1
+		case $t in /*) p=$t ;; *) p=$(dirname "$p")/$t ;; esac
+	done
+	d=$(cd -P "$(dirname "$p")" 2>/dev/null && pwd -P) || return 1
+	printf '%s/%s\n' "$d" "$(basename "$p")"
+}
 # The reviewer never runs a file the change holds: not the path itself, nor
-# what a link there points to.
+# what a link there points to. A path whose links can't be followed is refused.
 ! in_repo "$found" || refuse "the $reviewer to run ('$found') is inside the repository under review"
-linked=$(readlink -f "$found" 2>/dev/null) || linked=$found
+linked=$(resolve "$found") || refuse "can't follow the links of '$found', so can't tell whether they lead into the repository under review"
 ! in_repo "$linked" || refuse "the $reviewer to run ('$found') links into the repository under review ('$linked')"
 [ -f "$found" ] || unavailable "$reviewer is not a file here ('$found')"
 # Canonical paths (no ., .. or symlinked directory), so the guard below
 # compares like with like.
 bindir=$(cd "$(dirname "$found")" && pwd -P) || unavailable "can't resolve the directory of '$found'"
-realdir=$(cd "$(dirname "$(readlink -f "$found" 2>/dev/null || echo "$found")")" && pwd -P) ||
-	unavailable "can't resolve where '$found' is installed"
+realdir=$(dirname "$linked") # where it is installed, every link followed
 home=$(cd "${HOME:-/}" 2>/dev/null && pwd -P) || home=${HOME:-/}
 # Codex's sandbox must read these two directories to run its own binary, so
 # they can't be ones that hold this user's files: never /, the home directory
@@ -361,15 +373,12 @@ fi
 # The environment the reviewer runs with: only what a CLI needs to find its
 # own login and config and to reach its API (a proxy and its certificates),
 # so no token in this session's environment reaches it. LOCAL_REVIEW_KEEP_ENV
-# names more variables to pass, the tests' stubs', never a credential (the
-# header says why).
+# names more variables to pass: the tests' stubs' settings, `STUB_` names only
+# (the header says why).
 set -f # the names are split on spaces, never globbed
 for v in ${LOCAL_REVIEW_KEEP_ENV:-}; do
-	upper=$(printf '%s' "$v" | tr '[:lower:]' '[:upper:]')
-	case $upper in *KEY* | *TOKEN* | *SECRET* | *PASSW* | *CREDENTIAL* | *AUTH* | *COOKIE* | *SESSION*)
-		die "LOCAL_REVIEW_KEEP_ENV: won't pass $v to the reviewer: its commands would inherit it, and a review the change steers could print it encoded past the credential check; let the reviewer log in from its own credential store"
-		;;
-	esac
+	[[ $v =~ ^STUB_[A-Z0-9_]+$ ]] ||
+		die "LOCAL_REVIEW_KEEP_ENV: won't pass $v to the reviewer: only the tests' STUB_ settings pass, since its commands inherit whatever it gets and a review the change steers could print it encoded past the credential check; a reviewer logs in from its own credential store"
 done
 envs=("PATH=$rpath") # never empty, which bash 3.2 needs under set -u
 for v in HOME USER LOGNAME SHELL TMPDIR LANG LC_ALL LC_CTYPE TERM CODEX_HOME \
@@ -453,6 +462,18 @@ if [ -n "$from" ]; then
 		refuse "git diff failed for $from..$head_sha"
 	changed=$(g diff --name-only --no-ext-diff "$from" "$head_sha" -- "$@") ||
 		refuse "git diff failed for $from..$head_sha"
+	# Every --file must have a change in the range, or the record would list
+	# a file the reviewer never saw. One with none (a conflicted restack's
+	# file whose resolution took the base's side) is reviewed whole instead.
+	while IFS= read -r p; do
+		[ -n "$p" ] || continue
+		case $nl$changed$nl in
+		*"$nl$p$nl"* | *"$nl$p/"*) ;;
+		*) die "--file '$p' has no change in $from..$head_sha: review it whole at the head with --file alone, and no --base" ;;
+		esac
+	done <<EOF
+$files
+EOF
 	if [ -z "$changed" ]; then
 		echo "reviewer: $reviewer"
 		echo "head: $head_sha"
@@ -545,7 +566,10 @@ if [ "$reviewer" = agy ]; then
 	# The gate runs jq by its absolute path, under a fixed PATH: found
 	# through PATH, a jq the reviewer planted in a directory it can write
 	# (its workspace, /tmp, a relative PATH entry) could answer for it.
-	jq_bin=$(cd / && env -i "${envs[@]}" sh -c 'command -v jq') && jq_bin=$(readlink -f "$jq_bin" 2>/dev/null || echo "$jq_bin")
+	jq_bin=$(cd / && env -i "${envs[@]}" sh -c 'command -v jq') && jq_bin=$(resolve "$jq_bin") ||
+		refuse "can't follow the links of agy's gate's jq, so can't tell whether they lead into the repository under review"
+	# The gate runs jq as this user, outside the sandbox, on every tool call.
+	! in_repo "$jq_bin" || refuse "agy's gate's jq ('$jq_bin') is in the repository under review"
 	case $jq_bin in /?*) ;; *) unavailable "agy's tool gate needs jq at an absolute path, not '$jq_bin'" ;; esac
 	case $jq_bin in *'"'* | *\'* | *'\'* | *[[:cntrl:]]* | *' '*) unavailable "can't put jq's path '$jq_bin' in agy's tool gate" ;; esac
 	! shared_tmp "$jq_bin" || unavailable "won't let agy's tool gate run '$jq_bin', in a directory its sandbox can write"

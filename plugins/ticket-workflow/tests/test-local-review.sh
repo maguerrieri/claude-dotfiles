@@ -182,7 +182,12 @@ record no "no reviewer ran on a usage error" "$([ -e "$stub/codex.argv" ] && ech
 record 5 "an empty range is nothing to review" "$(run codex --base "$head" --head "$head")"
 record "local-review: nothing to review" "nothing to review: last line" "$(last)"
 record no "nothing to review: no reviewer ran" "$([ -e "$stub/codex.argv" ] && echo yes || echo no)"
-record 5 "a --file the range doesn't touch is nothing to review" "$(run codex --base "$base" --file docs/b.md)"
+# A --file the range doesn't touch would be listed in the record unseen, so
+# it's a usage error naming it, never a silent drop.
+record 2 "a --file the range doesn't touch is a usage error" "$(run codex --base "$base" --file docs/b.md)"
+record 1 "the error names the file and says to review it whole" "$(grep -c "'docs/b.md' has no change in .*--file alone" "$tmp/stderr")"
+record 2 "one untouched --file among changed ones is still an error" "$(run codex --base "$base" --file a.sh --file docs/b.md)"
+record no "no review ran for it" "$([ -e "$stub/codex.argv" ] && echo yes || echo no)"
 
 # --- Codex, a range ----------------------------------------------------------------
 
@@ -237,7 +242,9 @@ record 2 "env: a bad LOCAL_REVIEW_KEEP_ENV name" "$(LOCAL_REVIEW_KEEP_ENV='STUB_
 # steered review could print one encoded past the credential check.
 record 2 "env: an API key variable can't be passed" \
 	"$(OPENAI_API_KEY=sk-test LOCAL_REVIEW_KEEP_ENV="$LOCAL_REVIEW_KEEP_ENV OPENAI_API_KEY" run codex --base "$base")"
-record 1 "env: the refusal says why" "$(grep -c 'its commands would inherit it' "$tmp/stderr")"
+record 1 "env: the refusal says why" "$(grep -c 'only the tests'"'"' STUB_ settings pass' "$tmp/stderr")"
+record 2 "env: a secret under a neutral name can't be passed" \
+	"$(DATABASE_URL=postgres://u:p/d LOCAL_REVIEW_KEEP_ENV="$LOCAL_REVIEW_KEEP_ENV DATABASE_URL" run codex --base "$base")"
 record 2 "env: a token variable in any case can't be passed" \
 	"$(LOCAL_REVIEW_KEEP_ENV="$LOCAL_REVIEW_KEEP_ENV gh_token" run codex --base "$base")"
 record no "env: no review ran with a credential named" "$([ -e "$stub/codex.argv" ] && echo yes || echo no)"
@@ -541,7 +548,17 @@ record 1 "the relative path's refusal says why" "$(last | grep -c '^local-review
 record 7 "an absolute reviewer path inside the repository is refused" "$(LOCAL_REVIEW_CODEX="$repo/relcodex" run codex --base "$base")"
 ln -s "$repo/relcodex" "$stub/linkcodex"
 record 7 "a reviewer path linking into the repository is refused" "$(LOCAL_REVIEW_CODEX="$stub/linkcodex" run codex --base "$base")"
-rm -f "$repo/relcodex" "$stub/linkcodex"
+# Links are followed hop by hop with plain readlink (no -f, which older macOS
+# lacks), and a chain that can't be followed is refused, never accepted on
+# its unresolved spelling.
+ln -s "$stub/linkcodex" "$stub/hopcodex"
+record 7 "a two-hop link into the repository is refused" "$(LOCAL_REVIEW_CODEX="$stub/hopcodex" run codex --base "$base")"
+ln -s "$stub/loopb" "$stub/loopa"
+ln -s "$stub/loopa" "$stub/loopb"
+record 7 "a link loop is refused" "$(LOCAL_REVIEW_CODEX="$stub/loopa" run codex --base "$base")"
+record 1 "the loop's refusal says the links can't be followed" "$(last | grep -c "^local-review: refused: can't follow the links")"
+record no "the script itself uses no readlink -f" "$(grep -q 'readlink -f' "$script" && echo yes || echo no)"
+rm -f "$repo/relcodex" "$stub/linkcodex" "$stub/hopcodex" "$stub/loopa" "$stub/loopb"
 # A relative login or config directory means another place to the reviewer,
 # which runs from its bundle: refused.
 record 7 "a relative HOME is refused" "$(HOME=home run codex --base "$base")"

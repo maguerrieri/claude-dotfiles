@@ -238,9 +238,9 @@ local_count() { # local_count <shell> [bot login]: the local snippet's count
 }
 record yes "local count snippet found in the profile" \
 	"$([ -n "$(extract_block "$profile" 'comments=$(gh api')" ] && echo yes || echo no)"
-lrec() { # lrec <id> <head n> [reviewer] [login] [scope]: a Local review: record
-	comment "$1" "${4:-owner}" "$(printf 'Local review: %s (model-x) on %s %s: 1 findings\na.sh:3 (important: a title) — fixed in %s — ok' \
-		"${3:-codex}" "$(sha "$2")" "${5:-range $(sha 0)..$(sha "$2")}" "$(sha $(($2 + 1)))")"
+lrec() { # lrec <id> <head n> [reviewer] [login] [scope]: a Local review: record, its one line
+	comment "$1" "${4:-owner}" "$(printf 'Local review: %s (model-x) on %s %s: 1 findings' \
+		"${3:-codex}" "$(sha "$2")" "${5:-range $(sha 0)..$(sha "$2")}")"
 }
 
 for sh in "${shells[@]}"; do
