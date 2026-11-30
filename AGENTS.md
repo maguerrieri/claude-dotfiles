@@ -228,6 +228,25 @@ and `agy plugin list` run there reports no plugins. An uninstall leaves
 with every other import, so leave it in place (all tested on agy 1.5.20, #393
 and #395).
 
+#397 ran one issue end to end on Antigravity under a Claude Code spawner; its
+record is `docs/superpowers/specs/2026-11-30-antigravity-live-run.md`. A foreign
+launch needs the pr-notifier with its runner, `wake` and waits, and its launchd
+job running; `agy` on `PATH`, signed in as the sessions' user; and the plugin
+where the launch prompt points. The pr-notifier README's *What an Antigravity
+launch needs, and how to tell it works* lists what shows it working, and its
+INSTALL.md's *Antigravity children* is the owner's install list. Two lessons
+from the run bear on every foreign child:
+
+- **Bare commands only.** The runner's allow rules (`command(git)`,
+  `command(gh)`) match a command's leading tokens, so `cd <worktree> && git …`,
+  `gh … ; echo $?` or any other compound command misses them. `agy` then sends
+  it to its own LLM reviewers, which can refuse anything that looks like a
+  review or merge gate. In print mode a refusal cancels the whole turn, and
+  `agy` still exits 0, so the runner records `result=ok`.
+- **A spawner that is busy holds its wakes.** A Claude Code session with a
+  background task running (a `run_in_background` Bash, a Monitor) reads
+  `busy` to the notifier, which holds each turn-end wake until the task ends.
+
 ## Development workflow
 
 Built with the **`superpowers`** plugin (from the built-in `claude-plugins-official`

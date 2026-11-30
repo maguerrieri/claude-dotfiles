@@ -79,8 +79,9 @@ trust prompt, and a committed SessionStart hook installs it in cloud sessions
   query, polls the account's GitHub notifications and
   sweeps each subscribed PR, filters on the PR's timeline (a stranger's comment
   wakes nothing), and delivers a fixed wake prompt of URLs and checked details (quoting
-  the owner's own text is an experimental setting, off by default: #444): in place to a live session, by a one-shot Haiku relay's message, or by resuming a stopped one. A background session that a usage limit cuts off is also woken once that limit resets, a few per account at a time: the plugin's `StopFailure` hook signs it up. A session can also hand it a wait on its PR's CI, review or mergeability and end its turn: the notifier reads the wait with the same script an in-turn wait uses, and wakes the session with the outcome, a timeout, or a GitHub outage its retries couldn't outlast. A launchd job runs it every 15 seconds; installing that job is a checklist,
-  [its INSTALL.md](plugins/pr-notifier/INSTALL.md), around `scripts/install.sh`. See
+  the owner's own text is an experimental setting, off by default: #444): in place to a live session, by a one-shot Haiku relay's message, or by resuming a stopped one. A background session that a usage limit cuts off is also woken once that limit resets, a few per account at a time: the plugin's `StopFailure` hook signs it up. A session can also hand it a wait on its PR's CI, review or mergeability and end its turn: the notifier reads the wait with the same script an in-turn wait uses, and wakes the session with the outcome, a timeout, or a GitHub outage its retries couldn't outlast. For a Claude Code spawner it also runs an Antigravity implementer's turns, detached, and wakes the spawner as each one ends. A launchd job runs it every 15 seconds; installing that job is a checklist,
+  [its INSTALL.md](plugins/pr-notifier/INSTALL.md), around `scripts/install.sh`, and
+  its *Antigravity children* section lists what Antigravity implementers need on top. See
   [its README](plugins/pr-notifier/README.md).
 - **ledger** — a per-session record of the decisions the owner made and what
   the session needs from them (a review, a merge, a permission prompt, a
