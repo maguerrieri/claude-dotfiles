@@ -512,14 +512,16 @@ the turn:
   `--settle` and `--idle` clocks don't run through an outage (each read moves them out by
   the time since an outage-like read before it), and no outage keeps a wait open past its
   **hard end**, its timeout plus six hours from registration: it then ends as `timeout`
-  with `cause=outages`. The owner
+  with `cause=outages` (an ordinary timeout says `cause=deadline`). The owner
   decided this on #358: one schedule, held here for the waits it holds, and by the
   session's own one-shot wakes only on the in-turn path.
 - **What is durable before what.** A wait's end is queued as its session's event in
   `state.json` before `registry.json` forgets the wait, `save_files` saves the state
-  first, and the wait's clock file goes only once both are saved, so a check killed
-  midway leaves the wait open to be ended again (its event's key keeps that to one
-  event), never gone with no event. A check killed after delivering a wake but before
+  first, and the wait's clock file goes only once both are saved. The state also keeps
+  an ended marker for the wait until a check finds the saved registry no longer holds
+  it, and a still-registered wait marked ended is dropped unread. So a check killed
+  midway never leaves a wait gone with no event, and never reads an ended one again (its
+  event still held, or already delivered). A check killed after delivering a wake but before
   saving can deliver it again on the next check, as for a PR event: harmless, since a
   wake is a pointer the session re-checks. A new wait for the same session, PR and kind
   replaces the old one and drops any outcome of it still held, and a PR's final
@@ -535,7 +537,10 @@ the turn:
   relayed, since resuming it would bring it back in the background after its owner closed
   it. A wait registered `--in-place` is never resumed or stopped either, whatever its row
   says, but on a background row its hold is reported stale like any other, and so is a
-  row with no kind, which can't say it isn't a terminal one. The session's root and `PATH`
+  row with no kind, which can't say it isn't a terminal one, and a terminal session that
+  holds other events besides its waits' (a subscription made by hand). A closed terminal
+  session's hold is decided on the listing's row, with no fresh read each check, after
+  the usual drop of a stopped session whose cwd is gone. The session's root and `PATH`
   ride on the wait's event, so a session whose only record was the wait still wakes in
   its own root, under its own `PATH`.
 - **Seen from outside.** `status` lists each open wait with its deadline and last read,

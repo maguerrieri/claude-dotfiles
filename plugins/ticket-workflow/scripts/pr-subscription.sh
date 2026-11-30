@@ -165,7 +165,7 @@ session=()
 if [ -n "$other" ]; then
 	session=(--session "$other")
 elif [ -z "${CLAUDE_CODE_SESSION_ID:-}" ]; then
-	say "no session id (CLAUDE_CODE_SESSION_ID), so $what wasn't $done"
+	say "no session id (CLAUDE_CODE_SESSION_ID), so $what wasn't $done$inturn"
 	exit 1
 fi
 
