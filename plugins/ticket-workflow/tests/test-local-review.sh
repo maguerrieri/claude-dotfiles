@@ -226,6 +226,11 @@ record 0 "env: a proxy with a login and no scheme stays behind too" "$(grep -c '
 # The install directories the profile reads are never the home or above it.
 record 2 "a reviewer installed in the home directory is refused" "$(HOME="$stub" run codex --base "$base")"
 record 2 "a reviewer installed above the home directory is refused" "$(HOME="$stub/below" run codex --base "$base")"
+# The guard compares canonical paths, so a dot segment or a symlink can't hide one.
+ln -s "$stub" "$tmp/homelink"
+record 2 "a home reached through a symlink is still refused" "$(HOME="$tmp/homelink" run codex --base "$base")"
+record 2 "a reviewer path with a dot segment is still refused" \
+	"$(HOME="$stub" LOCAL_REVIEW_CODEX="$stub/./codex" run codex --base "$base")"
 
 # The prompt: the charter's rules first, then the task.
 rules=$(awk '/<!-- reviewer-rules:end -->/ { f = 0 } f { print } /<!-- reviewer-rules:start -->/ { f = 1 }' "$charter")
@@ -339,12 +344,22 @@ record 0 "an sk- string the PR carries, quoted after a hyphen, isn't withheld" \
 	"$(STUB_ANSWER="fixture.txt:3 holds x-$fake_sk" run codex --base "$head" --head "$fixture")"
 record 3 "a token in an answer with a NUL byte is still withheld" \
 	"$(STUB_BINARY=1 STUB_ANSWER="$fake_token" run codex --base "$base")"
+record 3 "a token on a line with an invalid UTF-8 byte is still withheld, under a UTF-8 locale" \
+	"$(LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 STUB_ANSWER="$(printf '\377')$fake_token" run codex --base "$base")"
 
 # Codex's sandbox failing to run Codex itself is a setup error, not a failed
-# review to retry.
+# review to retry: Codex's own error line, with no answer written. The same
+# text echoed from the PR, a timeout, or an answer is no setup error.
+execvp_line="ERROR codex_core::session: Failed to create session: failed to load AGENTS.md instructions for environment \`local\`: fs sandbox helper failed with status exit status: 71: sandbox-exec: execvp() of '/x/codex' failed: Operation not permitted"
 record 2 "codex: a sandbox that can't run codex is a setup error" \
-	"$(STUB_LOG="sandbox-exec: execvp() of '/x/codex' failed: Operation not permitted" STUB_EXIT=1 STUB_ANSWER='' run codex --base "$base")"
+	"$(STUB_LOG="$execvp_line" STUB_EXIT=1 STUB_ANSWER='' run codex --base "$base")"
 record 1 "codex: the setup error names the install layout" "$(grep -c "install layout isn't supported" "$tmp/stderr")"
+record 1 "codex: the bare phrase echoed from the PR is an ordinary failure" \
+	"$(STUB_LOG="sandbox-exec: execvp() of '/x/codex' failed" STUB_EXIT=1 STUB_ANSWER='' run codex --base "$base")"
+record 1 "codex: the error line with an answer written is an ordinary failure" \
+	"$(STUB_LOG="$execvp_line" STUB_EXIT=1 run codex --base "$base")"
+record 4 "codex: the error line in a run that timed out is a timeout" \
+	"$(STUB_LOG="$execvp_line" STUB_SLEEP=60 run codex --base "$base" --timeout 2s)"
 
 # agy runs only with no MCP servers and no plugins, whose tools would run
 # outside its sandbox.
@@ -430,13 +445,14 @@ record default "agy: no model asked reads default" "$(field model)"
 record sandbox "agy: the sandbox" "$(field sandbox)"
 record "Local review: agy (default) on $head range $base..$head: <n> findings" "agy: the record line" "$(field record)"
 
-# Antigravity's tool gate: hooks.json in its workspace, the gate script
-# outside it, the terminal the one tool allowed, and never to leave the sandbox.
+# Antigravity's tool gate: hooks.json in its workspace, the gate inline in it
+# (no script file its terminal could rewrite), run for every tool as agy runs
+# it (sh -c), the terminal the one tool allowed, and never to leave the sandbox.
 record yes "agy: the gate's hooks.json is in the workspace" "$([ -f "$o/bundle/.agents/hooks.json" ] && echo yes || echo no)"
-record yes "agy: the gate script is outside the workspace" "$([ -f "$o/agy-gate.sh" ] && echo yes || echo no)"
-record "/bin/sh '$o/agy-gate.sh'" "agy: hooks.json runs the gate for every tool" \
-	"$(jq -r '.["local-review-gate"].PreToolUse[] | select(.matcher == "*") | .hooks[0].command' "$o/bundle/.agents/hooks.json")"
-gate() { printf '%s' "$1" | sh "$o/agy-gate.sh" | jq -r .decision; } # gate <PreToolUse input>
+record "" "agy: no gate file in the output directory" "$(find "$o" -maxdepth 1 -name '*gate*')"
+gate_cmd=$(jq -r '.["local-review-gate"].PreToolUse[] | select(.matcher == "*") | .hooks[0].command' "$o/bundle/.agents/hooks.json")
+record 1 "agy: hooks.json runs the inline gate for every tool" "$(printf '%s\n' "$gate_cmd" | grep -c '^in=\$(cat)$')"
+gate() { printf '%s' "$1" | sh -c "$gate_cmd" | jq -r .decision; } # gate <PreToolUse input>
 record allow "gate: a terminal command" \
 	"$(gate '{"toolCall":{"name":"run_command","args":{"CommandLine":"cat files/a.sh","BypassSandbox":false}}}')"
 record allow "gate: a terminal command with no sandbox flag" "$(gate '{"toolCall":{"name":"run_command","args":{"CommandLine":"ls"}}}')"
