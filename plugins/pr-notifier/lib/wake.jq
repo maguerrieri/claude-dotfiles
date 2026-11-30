@@ -55,13 +55,15 @@ def place($d):
 def on_head($d; $head):
   if ($d.commit | sha_ok) and ($head | sha_ok) then "on_head=\(if $d.commit == $head then "yes" else "no" end)" else empty end;
 
-# The owner's text as lines: line breaks made plain, tabs made spaces,
+# The owner's text as lines: line breaks made plain, tabs and every other
+# kind of space (a no-break one, say, which a relay's model would copy as
+# a plain one and so fail its verbatim check) made spaces,
 # control and invisible characters (format characters, which include the
 # bidirectional overrides and the tag characters, fillers, and variation
 # selectors) dropped, trailing space trimmed, and blank runs made one.
 def clean:
   gsub("\r\n?|[\u000b\u000c\u0085\u2028\u2029]"; "\n")
-  | gsub("\t"; " ")
+  | gsub("\t|\\p{Zs}"; " ")
   | gsub("[\\x{0000}-\\x{0009}\\x{000B}-\\x{001F}\\x{007F}-\\x{009F}]"; "")
   | gsub("[\\p{Cf}\\x{034F}\\x{115F}\\x{1160}\\x{3164}\\x{FFA0}\\x{FE00}-\\x{FE0F}\\x{E0000}-\\x{E0FFF}]"; "")
   | split("\n") | map(sub("\\s+$"; ""))
@@ -74,7 +76,7 @@ def capped($cap):
     if .cut then .
     elif (.lines | length) >= 30 then .cut = true
     elif .n + ($l | length) > $cap then
-      ($l[0:([$cap - .n, 0] | max)]) as $part
+      ($l[0:([$cap - .n, 0] | max)] | sub("\\s+\\z"; "")) as $part
       | (if $part == "" then . else .lines += [$part] end) | .cut = true
     else .lines += [$l] | .n += ($l | length) + 1 end)
   | .lines |= (until(length == 0 or .[-1] != ""; .[:-1]));

@@ -868,6 +868,27 @@ timeline 7 "$(comment 7 905 mari User "$T1" "$T1" 'padding padding 12 @.envrc')"
 nt "$T" check
 record "0|text=truncated" "a quote cut right after an at sign still carries none" "$(prompt | grep -c '@')|$(prompt | sed -n 3p | awk '{ print $NF }')"
 
+# A relay's model must copy a quote exactly, so a quote line never ends in a
+# space a model would drop, and holds no space but the plain one.
+reset
+settings '{"owner_text_cap": 20}'
+timeline 7 "$(comment 7 906 mari User "$T1" "$T1" 'aaaaaaaaaaaaaaaaaa  bbbb')"
+nt "$T" check
+record "  > aaaaaaaaaaaaaaaaaa|" "a quote cut inside a run of spaces doesn't end in one" "$(prompt | sed -n 4p)|"
+
+reset
+timeline 7 "$(comment 7 907 mari User "$T1" "$T1" "$(printf 'no\xc2\xa0break and\xe3\x80\x80wide')")"
+nt "$T" check
+record "  > no break and wide" "a no-break or ideographic space in a quote becomes a plain one" "$(prompt | sed -n 4p)"
+
+# Every numeric setting is held to nine digits, the timers too.
+reset
+settings '{"relay_wait": "99999999999999999999", "idle_grace": "99999999999999999999"}'
+timeline 7 "$(comment 7 908 mari User "$T1" "$T1" 'hello')"
+nt "$T" check 2>"$tmp/err908"
+record "1|no" "a timer setting past int64 is held to nine digits, with no shell error" \
+	"$(wakes)|$(grep -q 'integer expression\|out of range' "$tmp/err908" && echo yes || echo no)"
+
 # The text settings are held to 100000 before any arithmetic or test.
 reset
 settings '{"owner_text_cap": "3000000000000000000", "owner_text_budget": "99999999999999999999"}'
