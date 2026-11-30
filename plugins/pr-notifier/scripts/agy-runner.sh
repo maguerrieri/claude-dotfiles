@@ -205,19 +205,21 @@ script_rules() { # script_rules <handle>: an allow rule per ticket-workflow scri
 	# notifier's stable path, for the child's own waits and subscriptions
 	# only: never its launch, adopt or wake, through which a child could
 	# start a turn under rules of its own choosing.
+	# The rules name only a root's real path, never a name a symlink could
+	# later point elsewhere, and a root whose name sits under the launch
+	# directory is skipped as well as one whose real path does.
 	local h=$1 root real f seen= dir
-	dir=$(cd -P "$(jq -r '.dir' "$(record "$h")")" 2>/dev/null && pwd -P) || dir=
+	dir=$(cd -P "$(jq -r '.dir' "$(record "$h")")" 2>/dev/null && pwd -P) || return 0
 	for root in "$agy_config/plugins/ticket-workflow" "$(jq -r '.plugin_root // empty' "$(record "$h")")"; do
 		[ -n "$root" ] && [ -d "$root/scripts" ] || continue
 		real=$(cd -P "$root" 2>/dev/null && pwd -P) || continue
-		case $real/ in "$dir"/*) [ -n "$dir" ] && continue ;; esac
-		for root in "$root" "$real"; do
-			case $root in *[[:space:]]*) continue ;; esac
-			case " $seen " in *" $root "*) continue ;; esac
-			seen="$seen $root"
-			for f in "$root"/scripts/*.sh; do
-				[ -f "$f" ] && echo "command(bash $f)"
-			done
+		case $real/ in "$dir"/*) continue ;; esac
+		case $root/ in "$dir"/*) continue ;; esac
+		case $real in *[[:space:]]*) continue ;; esac
+		case " $seen " in *" $real "*) continue ;; esac
+		seen="$seen $real"
+		for f in "$real"/scripts/*.sh; do
+			[ -f "$f" ] && [ ! -L "$f" ] && echo "command(bash $f)"
 		done
 	done
 	for f in wait unwait subscribe unsubscribe status; do

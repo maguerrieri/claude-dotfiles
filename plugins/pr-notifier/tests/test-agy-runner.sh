@@ -583,5 +583,14 @@ record "69|failed: dropped (gone): it can't be woken, so its records went" 'wake
 record null 'its held events go with it' "$(jq -c --arg k "antigravity:$h" '.pending[$k]' "$PR_NOTIFIER_HOME/state.json")"
 mv "$ws.moved" "$ws"
 
+# Inside a turn, the notifier calls the allow list lets through name the
+# turn's own session only.
+out=$(PR_NOTIFIER_AGY_TURN=$h bash "$cli" subscribe o/r#7 --session "$SID" 2>&1)
+record "1|yes" "inside a turn, subscribing another session (its spawner's, say): refused" \
+	"$?|$([[ $out == *'only its own session'* ]] && echo yes || echo no)"
+record 1 'and so is unsubscribing one' "$(PR_NOTIFIER_AGY_TURN=$h bash "$cli" unsubscribe o/r#7 --session "$SID" >/dev/null 2>&1; echo $?)"
+PR_NOTIFIER_AGY_TURN=$h bash "$cli" subscribe o/r#7 --harness antigravity --session "$h" >/dev/null 2>&1
+record "0|antigravity:$h" 'its own session: accepted' "$?|$(jq -r '.subscriptions[] | select(.pr == "o/r#7") | .session_id' "$PR_NOTIFIER_HOME/registry.json")"
+
 printf '%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -742,8 +742,11 @@ printf '%s' "$briefing" | "$HOME/.local/bin/pr-notifier" antigravity launch --di
   write without review) and the notifier's stable path for `wait`, `unwait`, `subscribe`,
   `unsubscribe` and `status` only, never `antigravity` or `wake`, through which a child
   could start a turn under rules of its own choosing (#417). Each turn also sets
-  `PR_NOTIFIER_AGY_TURN` in `agy`'s environment, and `antigravity launch` and `adopt`
-  refuse to run with it set. So a child needs the global install (`agy plugin install`,
+  `PR_NOTIFIER_AGY_TURN` in `agy`'s environment: with it set, `antigravity launch` and
+  `adopt` refuse to run, and `subscribe`, `unsubscribe`, `wait` and `unwait` accept only
+  the turn's own session (`--harness antigravity --session <its handle>`), never its
+  spawner's or anyone else's. The script rules name each root's real path only, and skip a
+  root whose name or real path is under the launch directory. So a child needs the global install (`agy plugin install`,
   the form the owner chose on #374): a copy loaded from the launch directory's
   `.agents/plugins/` still gives it the skill and the hooks, but its script calls get no
   rule and go to `agy`'s reviewers again, and the plugin check, which reads only the
