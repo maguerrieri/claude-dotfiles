@@ -172,8 +172,8 @@ record yes 'SKILL.md says a value with a line break is never pasted' "$got"
 bad=$(grep -rnE "text-value\.sh[\"']?( |\$)" "$plugin/skills" --include='*.md' |
 	grep -vE "text-value\.sh[\"']? (number|jira-key|login|<kind>) <<'" || true)
 record '' 'no doc passes the value but in a quoted heredoc' "$bad"
-uses=$(grep -rhoE "text-value\.sh\" (number|jira-key|login) <<'" "$plugin/skills" --include='*.md' | wc -l | tr -d ' ')
-[ "$uses" -ge 1 ] && got=yes || got=no
+uses=$(grep -rhoE "text-value\.sh\" (number|jira-key|login|<kind>) <<'" "$plugin/skills" --include='*.md' | wc -l | tr -d ' ')
+[ "$uses" -ge 2 ] && got=yes || got=no
 record yes 'a phase runs it with a kind and a heredoc' "$got"
 # The patterns live in the script; the docs state them in words.
 count=$(grep -rhoF '[1-9][0-9]{0,15}' "$skill" --include='*.md' | wc -l | tr -d ' ')
@@ -189,8 +189,8 @@ grep -qF 'No session takes `<s>` from that marker' "$skill/phases/epic.md" && go
 record yes 'EPIC reads a stack number only from the .stack field' "$got"
 grep -qF 'the `stack: <s>` `COORD` marker on the epic, else' "$skill/phases/epic.md" && got=old || got=gone
 record gone "EPIC Step 7 no longer finds the stack by its marker" "$got"
-bad=$(grep -nE '^gh stack link <s> ' "$skill/phases/epic.md" || true)
-record '' "EPIC's commands grow a stack without its number" "$bad"
+bad=$(grep -nE '^gh stack link <s> ' "$skill/phases/epic.md" | grep -vF '<s> from a member'"'"'s .stack' || true)
+record '' "EPIC's one command that takes <s> says it comes from .stack" "$bad"
 
 # Every COORD read keeps only the markers the tree's login posted, by REST's
 # .user.login, and no doc reads them by GraphQL's author.login.
@@ -221,9 +221,9 @@ for file in "${launch_docs[@]}"; do
 		}' "$file")
 done
 record '' 'every launch and resume passes only heredoc variables' "$bad"
-n=$(cat "${launch_docs[@]}" | grep -cF "<<'LAUNCH_PROMPT_EOF'")
+n=$(cat "${launch_docs[@]}" | grep -cF "<<'LAUNCH_PROMPT_EOF_<suffix>'")
 [ "$n" -ge 5 ] && got=yes || got=no
-record yes 'the launches read their prompts from LAUNCH_PROMPT_EOF heredocs' "$got"
+record yes 'the launches read their prompts from LAUNCH_PROMPT_EOF_<suffix> heredocs' "$got"
 
 # The launch form SPAWN Step 3 shows, run as written with a hostile name and
 # briefing: what reaches `claude` is the text, byte for byte, and nothing in it
@@ -234,30 +234,42 @@ cat >"$tmp/bin/claude" <<'STUB'
 for a in "$@"; do printf '<%s>\n' "$a"; done
 STUB
 chmod +x "$tmp/bin/claude"
-launch=$(extract_block "$skill/phases/spawn.md" "<<'LAUNCH_PROMPT_EOF'")
+launch=$(extract_block "$skill/phases/spawn.md" "<<'LAUNCH_PROMPT_EOF_<suffix>'")
 [ -n "$launch" ] && got=yes || got=no
 record yes 'SPAWN Step 3 shows the launch' "$got"
 hostile_title='repo #7: a "title" with $(touch pwned) and `touch pwned`'
 hostile_briefing='do the thing; $(touch pwned) `touch pwned` "quoted" \ and $HOME'
-snippet=$(printf '%s\n' "$launch" | TITLE=$hostile_title BRIEFING=$hostile_briefing awk '
+# A briefing can also carry lines planted to close the heredoc early: the
+# delimiter's readable base word and its doc spelling, each followed by a
+# command. The session's own suffix (here one the test picks) keeps both
+# inside the prompt.
+planted=$'LAUNCH_PROMPT_EOF\ntouch pwned\nLAUNCH_PROMPT_EOF_<suffix>\ntouch pwned'
+snippet=$(printf '%s\n' "$launch" | TITLE=$hostile_title BRIEFING=$hostile_briefing PLANTED=$planted awk '
+	{ gsub(/LAUNCH_PROMPT_EOF_<suffix>/, "LAUNCH_PROMPT_EOF_q7z") }
 	$0 == "<prefix> <ID>: <desc>" { print ENVIRON["TITLE"]; next }
-	$0 == "/start-ticket <ID> <briefing + SPAWN_CAP>" { print "/start-ticket 7 " ENVIRON["BRIEFING"]; next }
+	$0 == "/start-ticket <ID> <briefing + SPAWN_CAP>" { print "/start-ticket 7 " ENVIRON["BRIEFING"]; print ENVIRON["PLANTED"]; next }
 	{ print }')
 for sh in "${shells[@]}"; do
 	rm -f "$tmp/pwned"
 	out=$(cd "$tmp" && PATH="$tmp/bin:$PATH" "$sh" -c "$snippet" 2>/dev/null)
 	[ -e "$tmp/pwned" ] && got=ran || got='did not run'
-	record 'did not run' "nothing in a hostile title or briefing runs at launch ($sh)" "$got"
+	record 'did not run' "nothing in a hostile title, briefing or planted delimiter runs at launch ($sh)" "$got"
 	printf '%s\n' "$out" | grep -qxF "<$hostile_title>" && got=yes || got=no
 	record yes "the name reaches claude as written ($sh)" "$got"
 	printf '%s\n' "$out" | grep -qxF "</start-ticket 7 $hostile_briefing" && got=yes || got=no
-	record yes "the prompt reaches claude as written ($sh)" "$got"
+	record yes "the prompt's first line reaches claude as written ($sh)" "$got"
+	printf '%s\n' "$out" | grep -qxF 'LAUNCH_PROMPT_EOF_<suffix>' && got=yes || got=no
+	record yes "a planted delimiter line stays inside the prompt ($sh)" "$got"
+	printf '%s\n' "$out" | grep -qxF 'Role: implementer' && got=yes || got=no
+	record yes "the prompt keeps its Role: line ($sh)" "$got"
+	printf '%s\n' "$out" | grep -qxF 'Notify: <your session name>>' && got=yes || got=no
+	record yes "the prompt keeps its Notify: line, last ($sh)" "$got"
 done
 
 # Other free text a command takes: a title and a thread reply go through
 # quoted heredocs too, never double quotes on the command line.
-bad=$(grep -rnE -- '--title "<|title="<|body="Fixed in' "$skill" --include='*.md' || true)
-record '' 'no doc passes a title or a reply in double quotes' "$bad"
+bad=$(grep -rnE --include='*.md' -e '--title "<|title="<|body="Fixed in|--body "claim|body="claim' "$skill" || true)
+record '' 'no doc passes a title, a reply or a marker in double quotes' "$bad"
 n=$(grep -rlF "<<'TITLE_EOF'" "$skill/SKILL.md" "$skill/trackers/github.md" "$skill/github-rest.md" | wc -l | tr -d ' ')
 record 3 'the PR and issue titles come from a TITLE_EOF heredoc' "$n"
 n=$(grep -rlF -- "-F body=@-" "$skill/profiles/default.md" "$skill/github-rest.md" | wc -l | tr -d ' ')

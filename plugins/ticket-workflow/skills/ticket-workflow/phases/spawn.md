@@ -13,10 +13,10 @@ One or more issue IDs, optionally with briefing text. Common shapes:
 - `ABC-12: do X. ABC-13: do Y.` — per-issue briefings
 - `For all of these, also do Z: ABC-12 ABC-13` — a shared briefing
 
-Extract `(id, briefing)` pairs; no per-issue briefing → just the cap from Step 2. **Each ID goes into commands** (`FETCH`, the session lookup, the launch), and it often comes from text someone else wrote: a child's `filed:` ping or a cloud child's "filed #<n>" note (`roles/epic-coordinator.md`), an epic's task list, an issue body. So pass each one through START Step 2's *Values from text* before anything runs it, as a `number` on GitHub (the digits alone, `#` stripped) or a `jira-key` on Jira:
+Extract `(id, briefing)` pairs; no per-issue briefing → just the cap from Step 2. **Each ID goes into commands** (`FETCH`, the session lookup, the launch), and it often comes from text someone else wrote: a child's `filed:` ping or a cloud child's "filed #<n>" note (`roles/epic-coordinator.md`), an epic's task list, an issue body. So pass each one through START Step 2's *Values from text* before anything runs it, with `<kind>` `number` on GitHub (the digits alone, `#` stripped) or `jira-key` on Jira:
 
 ```bash
-bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/text-value.sh" number <<'TEXT_VALUE_EOF'
+bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/text-value.sh" <kind> <<'TEXT_VALUE_EOF'
 <id>
 TEXT_VALUE_EOF
 ```
@@ -70,15 +70,15 @@ launch_dir=$(git worktree list --porcelain 2>/dev/null | head -1 | sed 's/^workt
 read -r -d '' name <<'LAUNCH_NAME_EOF'
 <prefix> <ID>: <desc>
 LAUNCH_NAME_EOF
-read -r -d '' p <<'LAUNCH_PROMPT_EOF'
+read -r -d '' p <<'LAUNCH_PROMPT_EOF_<suffix>'
 /start-ticket <ID> <briefing + SPAWN_CAP>
 Role: implementer
 Notify: <your session name>
-LAUNCH_PROMPT_EOF
+LAUNCH_PROMPT_EOF_<suffix>
 ( cd "$launch_dir" && env -u CLAUDE_SESSION_ID claude --bg --name "$name" "$p" )
 ```
 
-The name and the prompt reach `claude --bg` only through these single-quoted heredocs, never in double quotes on the command line: the briefing carries text from the issue and whoever briefed you, which the shell would otherwise run, and so can a `<desc>` taken from the issue's title. The `spawn` skill's `backends/local.md`, *Launch*, has the rules (each closing delimiter in column one, and another word when a line of the text is exactly it). With an implementer model resolved, the same launch gains `--model "<model>"`, quoted, right after `--bg`, and nothing else in it changes (`… env -u CLAUDE_SESSION_ID claude --bg --model "<model>" --name …`). A resume (the first ticket-only note below) never does, and feeds its re-brief through the same kind of heredoc.
+The name and the prompt reach `claude --bg` only through these single-quoted heredocs, never in double quotes on the command line: the briefing carries text from the issue and whoever briefed you, which the shell would otherwise run, and so can a `<desc>` taken from the issue's title. The `spawn` skill's `backends/local.md`, *Launch*, has the rules (each closing delimiter in column one, and the prompt's delimiter suffix, `<suffix>`, made up fresh for each command so no text written before it can close the prompt early). With an implementer model resolved, the same launch gains `--model "<model>"`, quoted, right after `--bg`, and nothing else in it changes (`… env -u CLAUDE_SESSION_ID claude --bg --model "<model>" --name …`). A resume (the first ticket-only note below) never does, and feeds its re-brief through the same kind of heredoc.
 
 On the cloud backend the same unit goes to `create_session` with the prompt, minus its `Notify:`, as `prompt` and the name as `title`, the resolved implementer model, when there is one, as `model` (omitted otherwise), plus **three fields you must resolve here, before launch** — the child's clone is cut from them and START then treats the result as already checked out (`SKILL.md` START Step 3 path b) rather than rebuilding it. **`FETCH(id)` every issue first, unconditionally**; the fields below read its title and body, and a briefing that supplies one of them (`Worktree:`) does not supply the others' inputs.
 - **`source_url` — the clone URL of the repo the profile's `REPO_SELECT` chose for this issue**, not the spawner's own `origin`: an org profile may map an issue to another repo, and a spawner sitting in an umbrella checkout would otherwise launch the child against the wrong repository. **Bind every tracker op for this issue to that same repo** — the `FETCH`, the `DEPENDENCY_PR` lookup, and the default-branch lookup below — rather than letting cwd detection pick one: **every adapter op that shells out to `gh` takes `-R <owner>/<repo>`** (derived from the clone URL, as `trackers/github.md` describes) — that includes the Jira adapter's `DEPENDENCY_PR`, which also uses `gh pr list`, not only the GitHub adapter's ops — since those examples otherwise run against whatever repo the cwd resolves to.

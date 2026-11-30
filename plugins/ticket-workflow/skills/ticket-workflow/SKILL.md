@@ -302,7 +302,7 @@ bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/text-value.sh" <kind> <<'TEXT_VAL
 TEXT_VALUE_EOF
 ```
 
-It exits 0 only for one line of that kind. Any other exit, or no script to run, means the text names no such value: skip it, and say so where the step reports. A value with a line break in it, or one the step can't cut to a single token, fails without running anything. Free text that must reach a command as text (a title, a briefing, a PR body, a comment or reply) is never checked or escaped: it goes only through a quoted heredoc, to stdin (`--body-file -`) or into a variable read from one, as every launch prompt does (the `spawn` skill's `backends/local.md`, *Launch*), and never onto a command line.
+It exits 0 only for one line of that kind. Any other exit, or no script to run, means the text names no such value: skip it, and say so where the step reports. A value with a line break in it, or one the step can't cut to a single token, fails without running anything. Free text that must reach a command as text (a title, a briefing, a PR body, a comment or reply) is never checked or escaped: it goes only through a quoted heredoc, to stdin (`--body-file -`) or into a variable read from one, as every launch prompt does (the `spawn` skill's `backends/local.md`, *Launch*), and never onto a command line. Where that text runs to several lines and carries someone else's words (a launch prompt, a reply quoting a finding), the heredoc's delimiter takes a suffix you pick as you write the command, so no line written before it can close the heredoc early.
 
 ### Step 3 — Create the worktree
 

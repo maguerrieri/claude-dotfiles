@@ -271,18 +271,21 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
   # reply on the thread, the reply on stdin
   gh api graphql -f threadId="<thread_id>" -F body=@- -f query='
     mutation($threadId:ID!,$body:String!){
-      addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$threadId, body:$body}){ comment{ id } } }' <<'REPLY_EOF'
+      addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$threadId, body:$body}){ comment{ id } } }' <<'REPLY_EOF_<suffix>'
   Fixed in <sha> — …
-  REPLY_EOF
+  REPLY_EOF_<suffix>
   # resolve it
   gh api graphql -f threadId="<thread_id>" -f query='
     mutation($threadId:ID!){ resolveReviewThread(input:{threadId:$threadId}){ thread{ isResolved } } }'
   ```
   The reply goes on stdin through a quoted heredoc (`-F body=@-`), never in double quotes on the
   command line: it often quotes the finding or the code, and a backtick or `$(…)` in it would run.
-  Write the closing `REPLY_EOF` in column one (this block's indentation is the list's), and use
-  another delimiter for a reply with a line that is exactly the word. `<thread_id>` is the node
-  `id` the threads query returned, an API field.
+  Write the closing delimiter in column one (this block's indentation is the list's), and make
+  `<suffix>` a few letters and digits you pick as you write the command, the same in both places
+  and in no line of the reply: a reply can quote someone else's text, and a delimiter that text
+  could predict would let a planted line end the reply early and run what follows (the `spawn`
+  skill's `backends/local.md`, *Launch*, says the same for a launch prompt). `<thread_id>` is the
+  node `id` the threads query returned, an API field.
 
 - **Address each body entry the same way — fix or explain — in one PR comment.** There is no
   thread to reply on or resolve, so post a **single** comment after the review, one line per body
