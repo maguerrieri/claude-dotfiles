@@ -451,6 +451,12 @@ EOF
 
 # --- the run -------------------------------------------------------------------
 
+# The credential-shaped strings the PR itself carries, snapshotted before the
+# reviewer starts (the check after the run explains why).
+creds='gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|ya29\.[0-9A-Za-z_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----'
+{ grep -rhoE -- "$creds" "$bundle" 2>/dev/null || true; } | sed -E 's/^[^A-Za-z0-9-]+//' | sort -u >"$out/bundle.creds" ||
+	die "can't write $out/bundle.creds"
+
 # The reviewer writes to .unscanned names. Only the credential check below
 # renames them to review.out and review.err, so a run that is interrupted
 # never leaves an unchecked answer under the name a session reads.
@@ -536,19 +542,20 @@ pid=''
 # can't purge. The sandboxes above keep secrets out of its reach; this is the
 # backstop: an answer or a log holding a credential-shaped string is withheld
 # (renamed, never printed), and the call ends `withheld`. A token-shaped
-# string that is in the bundle word for word is the PR's own text (a test
-# fixture, say), which reached the reviewer from the PR and leaks nothing, so
-# it doesn't count; a private key's header always does, since the key under
-# it is what would leak. Only `sk-` needs a boundary before it, so a
-# hyphenated word ending in "sk" isn't one.
-creds='gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|ya29\.[0-9A-Za-z_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----'
-leaks() { # leaks <file>: succeeds when <file> holds a credential-shaped string from outside the bundle
+# string the PR itself carries (a test fixture, say) reached the reviewer
+# from the PR and leaks nothing, so it doesn't count: those are the ones in
+# bundle.creds, taken from the bundle before the run and kept outside it,
+# where the reviewer (Antigravity may write in its workspace) can't add one.
+# A private key's header always counts, since the key under it is what would
+# leak. Only `sk-` needs a boundary before it, so a hyphenated word ending in
+# "sk" isn't one.
+leaks() { # leaks <file>: succeeds when <file> holds a credential-shaped string the PR didn't carry
 	local found m
 	found=$(grep -oE -- "$creds" "$1" 2>/dev/null | sed -E 's/^[^A-Za-z0-9-]+//' | sort -u) || true
 	[ -n "$found" ] || return 1
 	while IFS= read -r m; do
 		case $m in -----BEGIN*) return 0 ;; esac
-		grep -rqF -- "$m" "$bundle" || return 0
+		grep -qxF -- "$m" "$out/bundle.creds" || return 0
 	done <<EOF
 $found
 EOF
