@@ -206,8 +206,15 @@ run "STUB_REVIEWS=Copilot:COMMENTED:$head MaGuerrieri:APPROVED:$head" -- request
 record "0 " "the owner approved the head: no request" "$rc $writes"
 case $out in *"maguerrieri approved its head 1111111, so nothing on it waits on them") said=yes ;; *) said="no ($out)" ;; esac
 record yes "an approved head: says so" "$said"
+# A review of the owner's own on the head since the approval (a question, or
+# a hold FINISH would honor) still waits on them; someone else's comment
+# doesn't.
 run "STUB_REVIEWS=maguerrieri:APPROVED:$head maguerrieri:COMMENTED:$head" -- request $pr_url
-record "0 " "a comment after the approval leaves it standing" "$rc $writes"
+record "0 POST $writes_to reviewers[]=maguerrieri" "the owner's comment review after their approval asks again" "$rc $writes"
+run "STUB_REVIEWS=maguerrieri:APPROVED:$head alice:COMMENTED:$head" -- request $pr_url
+record "0 " "someone else's comment after the approval leaves it standing" "$rc $writes"
+run "STUB_REVIEWS=maguerrieri:COMMENTED:$head maguerrieri:APPROVED:$head" -- request $pr_url
+record "0 " "the owner's comment before their approval leaves it standing" "$rc $writes"
 run "STUB_REVIEWS=maguerrieri:CHANGES_REQUESTED:$head maguerrieri:APPROVED:$head" -- request $pr_url
 record "0 " "an approval after a request for changes: no request" "$rc $writes"
 # A comment or a request for changes still waits on the owner: a question
