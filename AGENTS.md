@@ -189,7 +189,9 @@ touches one file. The hooks do
 nothing in a conversation with no role marker. The plugin goes into the
 Antigravity config of the user the sessions run as, since `agy` has no per-run
 config switch, and while any plugin is installed there PR #388's local Antigravity reviewer
-refuses to run, until its check allows this one. A test needs no install: copy
+doesn't review: `local-review.sh` checks for one before the review and reports
+itself unavailable (exit 6, an `unavailable` line that passes the review gate
+for that head), not an error, until its check allows this one. A test needs no install: copy
 `plugins/ticket-workflow/` into a scratch folder's
 `.agents/plugins/ticket-workflow/` and run `agy -p` from that folder. Antigravity
 loads a workspace plugin's skills and runs its hooks there with no trust step,
