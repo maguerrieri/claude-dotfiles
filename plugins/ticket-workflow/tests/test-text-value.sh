@@ -334,6 +334,62 @@ for file in "$skill/trackers/github.md" "$skill/github-rest.md"; do
 	*) got=no ;;
 	esac
 	record yes "$(basename "$file")'s COORD read runs its jq only after a read that worked" "$got"
+	case $block in
+	*'"other-writer: \(.)"'*) got=yes ;;
+	*) got=no ;;
+	esac
+	record yes "$(basename "$file")'s COORD read labels the other writers' logins" "$got"
 done
+
+# START Step 2's rule: a heredoc that can carry more than one line of text a
+# session didn't write takes a delimiter with a suffix the session picks, and
+# feeds stdin, never a command substitution. Every heredoc the skills show
+# either uses that suffix form or is one of the one-line values, whose fixed
+# word nothing can follow on one line.
+one_line='BRANCH_NAME_EOF|COMMIT_ID_EOF|TEXT_VALUE_EOF|NOTIFY_NAME_EOF|TITLE_EOF|LAUNCH_NAME_EOF|MARKER_EOF'
+bad=$(grep -rnoE "<<-?'[^']+'" --include='*.md' "$skill" "$plugin/skills/spawn-epic" "$spawn_skill" |
+	grep -vE "<<-?'(${one_line})'\$" | grep -vE "_<suffix>'\$" || true)
+record '' 'every multi-line heredoc in the skills takes a picked suffix' "$bad"
+bad=$(grep -rnE --include='*.md' -e '"\$\(cat <<' "$skill" "$plugin/skills/spawn-epic" "$spawn_skill" || true)
+record '' 'no doc feeds a heredoc through a command substitution' "$bad"
+grep -qF '**Any heredoc that can carry more than one line of text this session didn'"'"'t write itself**' "$skill/SKILL.md" && got=yes || got=no
+record yes 'SKILL.md states the delimiter rule once' "$got"
+
+# START Step 7's PR create, run as written with a stub gh, a body that holds
+# lines planted to close the heredoc (the old fixed words and the doc's
+# placeholder spelling), each followed by a command: the body reaches gh whole
+# on stdin, and nothing in it runs.
+cat >"$tmp/bin/gh" <<'STUB'
+#!/bin/sh
+printf '<args:%s>\n' "$*"
+cat
+STUB
+chmod +x "$tmp/bin/gh"
+create=$(extract_block "$skill/SKILL.md" "<<'PR_BODY_EOF_<suffix>'")
+[ -n "$create" ] && got=yes || got=no
+record yes 'START Step 7 shows the PR create' "$got"
+planted_body=$'## Summary\nquoted text follows\nEOF\ntouch pwned\nPR_BODY_EOF\ntouch pwned\nPR_BODY_EOF_<suffix>\ntouch pwned'
+snippet=$(printf '%s\n' "$create" | BODY=$planted_body awk '
+	{ gsub(/PR_BODY_EOF_<suffix>/, "PR_BODY_EOF_m4x") }
+	$0 == "<adapter PR title>" { print "ticket-workflow: a title with $(touch pwned) (#7)"; next }
+	$0 == "## Summary" { print ENVIRON["BODY"]; skip = 1; next }
+	skip && $0 == "## Test plan" { skip = 0 }
+	!skip { print }')
+for sh in "${shells[@]}"; do
+	rm -f "$tmp/pwned"
+	out=$(cd "$tmp" && PATH="$tmp/bin:$PATH" "$sh" -c "$snippet" 2>/dev/null)
+	[ -e "$tmp/pwned" ] && got=ran || got='did not run'
+	record 'did not run' "nothing in a PR body with planted delimiters runs ($sh)" "$got"
+	for line in 'EOF' 'PR_BODY_EOF' 'PR_BODY_EOF_<suffix>' 'touch pwned' '## Test plan' 'Review rounds: 0 (cap <cap>); 0 findings open by disposition'; do
+		printf '%s\n' "$out" | grep -qxF "$line" && got=yes || got=no
+		record yes "the body reaches gh with its line '$line' ($sh)" "$got"
+	done
+	printf '%s\n' "$out" | grep -qF -- '--body-file -' && got=yes || got=no
+	record yes "the body goes on stdin ($sh)" "$got"
+done
+
+# No doc shows a session name as a literal --name argument.
+bad=$(grep -rnE --include='*.md' -e '--name "[^$]' "$skill" "$plugin/skills/spawn-epic" "$spawn_skill" || true)
+record '' 'no doc shows a literal --name argument' "$bad"
 
 finish
