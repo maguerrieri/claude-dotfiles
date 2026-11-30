@@ -84,9 +84,9 @@ never triggers.
 read -r -d '' title <<'TITLE_EOF'
 <title>
 TITLE_EOF
-gh api 'repos/{owner}/{repo}/issues' -f title="$title" [-f 'labels[]=<label>'] -F body=@- --jq .number <<'ISSUE_BODY_EOF'
+gh api 'repos/{owner}/{repo}/issues' -f title="$title" [-f 'labels[]=<label>'] -F body=@- --jq .number <<'ISSUE_BODY_EOF_<suffix>'
 <body>
-ISSUE_BODY_EOF
+ISSUE_BODY_EOF_<suffix>
 ```
 
 **`START`**
@@ -139,7 +139,7 @@ if me=$(gh api user -q .login) && [ -n "$me" ] &&                               
   all=$(bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/gh-rest-list.sh" 'repos/{owner}/{repo}/issues/<epic_id>/comments'); then
   printf '%s' "$all" | jq -r --arg me "$me" '.[] | select(.user.login == $me) | .body'   # the markers it posted
   printf '%s' "$all" | jq -r --arg me "$me" '[.[] | select(.user.login != $me)
-    | select((.body // "") | test("^\\s*(claim|pushed|done|stack|budget|session|request):")) | .user.login] | unique[]'   # other logins that posted one
+    | select((.body // "") | test("^\\s*(claim|pushed|done|stack|budget|session|request):")) | .user.login] | unique[] | "other-writer: \(.)"'   # other logins that posted one, labeled
 else
   echo "COORD read failed"
 fi
@@ -153,9 +153,9 @@ Only your tree's login's markers count, a failed read is no read, and a second w
 read -r -d '' title <<'TITLE_EOF'
 <title>
 TITLE_EOF
-gh api 'repos/{owner}/{repo}/pulls' -f base='<base_branch>' -f head='<branch>' -f title="$title" -F body=@- --jq '{number, url: .html_url}' <<'PR_BODY_EOF'
+gh api 'repos/{owner}/{repo}/pulls' -f base='<base_branch>' -f head='<branch>' -f title="$title" -F body=@- --jq '{number, url: .html_url}' <<'PR_BODY_EOF_<suffix>'
 <body>
-PR_BODY_EOF
+PR_BODY_EOF_<suffix>
 ```
 Both titles come from a quoted heredoc, as the trackers' `CREATE` and START Step 7 say: written in double quotes, a backtick or `$(…)` in one would run.
 
@@ -187,9 +187,9 @@ bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/gh-rest-list.sh" 'repos/{owner}/{
 **Edit** (`gh pr edit`): the base with `-f base=<new_base>`, the body from stdin as at create.
 ```bash
 gh api -X PATCH 'repos/{owner}/{repo}/pulls/<pr>' -f base='<new_base>'
-gh api -X PATCH 'repos/{owner}/{repo}/pulls/<pr>' -F body=@- <<'PR_BODY_EOF'
+gh api -X PATCH 'repos/{owner}/{repo}/pulls/<pr>' -F body=@- <<'PR_BODY_EOF_<suffix>'
 <body>
-PR_BODY_EOF
+PR_BODY_EOF_<suffix>
 ```
 
 **List by base** (`gh pr list --state open --base <branch>`):
@@ -210,9 +210,9 @@ and the review body. For `statusCheckRollup`, read CI on `headRefOid` as below.
 
 **Comment** (`gh pr comment <pr> --body-file -`):
 ```bash
-gh api 'repos/{owner}/{repo}/issues/<pr>/comments' -F body=@- <<'COMMENT_EOF'
+gh api 'repos/{owner}/{repo}/issues/<pr>/comments' -F body=@- <<'COMMENT_EOF_<suffix>'
 <comment>
-COMMENT_EOF
+COMMENT_EOF_<suffix>
 ```
 
 **Reviewers so far** (`gh pr view <pr> --json reviews`). Copilot shows as

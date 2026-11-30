@@ -321,9 +321,12 @@ carry (a launch prompt, a session name, a title, a reply, a record) is never
 checked or escaped: it goes through a quoted heredoc, to stdin or into a
 variable, and never into double quotes on a command line. Every local
 `claude --bg` launch and resume the skills show reads its name and prompt that
-way, the prompt's heredoc delimiter carrying a suffix the session picks as it
-writes the command (`LAUNCH_PROMPT_EOF_<suffix>`), so a line planted in an
-issue's text can't close it early. The implementer role guard
+way. Any heredoc that can carry more than one line of text a session didn't
+write (a launch prompt, a PR or issue body, a reply, a comment) takes a
+delimiter with a suffix the session picks as it writes the command
+(`LAUNCH_PROMPT_EOF_<suffix>`, `PR_BODY_EOF_<suffix>`) and feeds stdin, never
+a command substitution, so a line planted in an issue's text can't close it
+early; the test file's lint flags any other fixed delimiter in the skills. The implementer role guard
 (`hooks/role-guard-launch.jq`) parses a heredoc whatever its quoted delimiter
 holds, so that suffix, or the placeholder copied as written, doesn't hide an
 issue spawn from it. And a session name, which can carry an issue's title,

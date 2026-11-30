@@ -131,9 +131,11 @@ for delim in LAUNCH_PROMPT_EOF_q7z 'LAUNCH_PROMPT_EOF_<suffix>' LAUNCH_PROMPT_EO
 done
 bash_case deny implementer "double-quoted delimiter with a placeholder" "$(printf '%s\n' 'read -r -d "" p <<"LAUNCH_PROMPT_EOF_<suffix>"' '/spawn-tickets 3 5' 'LAUNCH_PROMPT_EOF_<suffix>' 'claude --bg --name x "$p"')"
 bash_case deny implementer "unquoted hyphenated delimiter" "$(printf '%s\n' 'read -r -d "" p <<EOF-7' '/start-ticket 7' 'EOF-7' 'claude --bg --name x "$p"')"
-# A planted line that only starts like the delimiter doesn't close the heredoc
-# for the guard either, so the prompt's lead is still read.
-bash_case deny implementer "a line that only starts like the delimiter" "$(printf '%s\n' "read -r -d '' p <<'LAUNCH_PROMPT_EOF_q7z'" '/start-ticket 7' 'LAUNCH_PROMPT_EOF_q7zz' 'LAUNCH_PROMPT_EOF_q7z' 'claude --bg --name x "$p"')"
+# A line that only starts like the delimiter doesn't close the heredoc for the
+# guard either: the issue-spawning launch written after it stays text inside a
+# helper's prompt. A guard that closed the heredoc there would read that line
+# as a command and deny.
+bash_case allow implementer "a line that only starts like the delimiter" "$(printf '%s\n' "read -r -d '' p <<'LAUNCH_PROMPT_EOF_q7z'" 'Investigate the flaky build for #7; report back only.' 'LAUNCH_PROMPT_EOF_q7zz' 'claude --bg "/start-ticket 7"' 'LAUNCH_PROMPT_EOF_q7z' 'claude --bg --name x "$p"')"
 # Every launch shape the templates show reads the prompt into "$p" from a
 # heredoc, and the guard follows "$p" to that text: with a model flag, and on
 # a resume whose re-brief leads with an issue-spawning command.
