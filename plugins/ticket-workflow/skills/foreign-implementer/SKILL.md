@@ -4,8 +4,8 @@ disable-model-invocation: true
 description: >-
   Use only in a harness other than Claude Code (Antigravity, Codex), when a
   launch prompt asks you to work one issue as a ticket-workflow implementer
-  (it names this skill, one issue ID, and directives such as Role
-  implementer, Harness and Session handle), and for every later message in
+  (it tells you to read this file by its path, names one issue ID, and gives
+  directives such as Role implementer, Harness and Session handle), and for every later message in
   that same conversation. Runs START for that one issue without Claude
   Code's tools: pings as PR comments, waits held by the pr-notifier, and no
   merge. Never in Claude Code, where the ticket-workflow skill's START
@@ -21,6 +21,9 @@ PR. Your procedure is ticket-workflow's START phase. START was written for
 Claude Code, so this skill spells out what changes. Where it says a file
 applies, read that file whole and follow it, with this skill's substitutes in
 place of the tools your harness lacks.
+
+**In Claude Code, stop here**, even when this skill was typed as a command: it
+isn't for you. Follow the ticket-workflow skill's START instead.
 
 ## Where the files are
 
@@ -64,7 +67,9 @@ name your own harness, never Claude Code:
 You run headless, with nobody to answer a prompt: a command your harness's
 allow rules don't match goes to its own reviewers, and one they refuse cancels
 your whole turn mid-step (#417). So write every command in the plainest form a
-rule can match:
+rule can match, and never put text you fetched (an issue's, a comment's, a
+branch name) on a command line, where a quote in it could end an argument and
+run the rest:
 
 - **One command per call**, with no `cd`, no `&&`, `;`, `||` or pipe, and no
   `echo $?` after it. The files you follow often chain commands (`cd <dir> &&
@@ -72,20 +77,37 @@ rule can match:
   command's exit status from what your harness reports. Where one command
   needs a value from another (a head sha, a PR number), run the first, read
   its output, and write the value into the second yourself.
-- **`git` and `gh` name their target themselves**: `git -C <worktree> <args>`
-  for everything in your worktree (`git -C <checkout> worktree add …` to make
-  it), and `gh <args> -R <owner>/<repo>` wherever your working directory
-  might not be the repo. A `--jq` filter stays inside its `gh` call, as the
-  files write it.
+- **Each command names its target**, since your working directory may not be
+  the PR's repo: `git -C <worktree> <args>` for everything in your worktree
+  (`git -C <checkout> worktree add …` to make it), `gh <args> -R
+  <owner>/<repo>`, and `-R <owner>/<repo>` on each script that takes it
+  (`pr-wait.sh`, `owner-review.sh`, `owner-check.sh`, `owner-comment.sh`). A
+  `--jq` filter stays inside its `gh` call, as the files write it.
 - **The workflow's scripts as `bash <root>/scripts/<name>.sh <args>`**, with
   `<root>` written out as an absolute path, not a variable, `~` or a quoted
   string (unless the path holds a space), so a rule for the plugin's scripts
-  can match it. Run the pr-notifier the same way, as `<home>/.local/bin/pr-notifier
-  <args>` with your home directory written out.
-- **The one exception is input on stdin**: `branch-name.sh` and `commit-id.sh`
-  take their value through the quoted heredoc START Step 2 shows. Whether an
-  allow rule matches a call with a heredoc is untested, so expect those calls
-  to go to the reviewers. A ping needs none (*Pings*).
+  can match it. Run the pr-notifier the same way, as
+  `<home>/.local/bin/pr-notifier <args>` with your home directory written out.
+- **Every body goes in a file.** A ping, a PR or issue body, a disposition
+  comment, an `Owner request:` record, a rewritten PR body and a commit
+  message are all written with your harness's file tool, to a file in your
+  harness's own scratch or artifact directory (never a tracked path in the
+  worktree), then passed by path: `gh pr comment <pr> -R <owner>/<repo>
+  --body-file <path>`, `gh pr create … --body-file <path>`, `gh pr edit <pr>
+  -R <owner>/<repo> --body-file <path>`, `git -C <worktree> commit -F <path>`.
+  That replaces every `--body "$(cat <<…)"`, `--body-file -` heredoc and `-m`
+  the files show.
+- **A command that can't name a directory** (the project's tests, a build)
+  runs with your worktree as its working directory: by your harness's own
+  working-directory option for the call, where it has one, or because you
+  were launched or resumed in the worktree. Otherwise `cd <worktree> &&
+  <command>` is the one compound form allowed, and expect it to go to the
+  reviewers. Never run one from another directory, where it tests someone
+  else's checkout.
+- **Input on stdin**: `branch-name.sh` and `commit-id.sh` take their value
+  through the quoted heredoc START Step 2 shows, which keeps it off the
+  command line. Whether an allow rule matches a call with a heredoc is
+  untested, so expect those calls to go to the reviewers.
 
 The commands in this skill are already written that way.
 
@@ -148,7 +170,9 @@ Follow START in `SKILL.md`, with these differences:
   the worktree itself. If your working directory is already the worktree, on
   `<branch>`, you were launched or resumed in it: keep working there.
 - **Step 4:** say the path in your reply. The tracker's `START` op is optional.
-- **Steps 5 and 6:** as written.
+- **Steps 5 and 6:** as written, with the tests run in your worktree as *One
+  plain command per call* says for a command that can't name a directory. The
+  PR's test plan says where they ran.
 - **Step 7:** the self-review is the manual read. The rest is as written: the
   commit checks, the push, the PR body with its `## Self-review` record,
   `Review rounds:` line and your harness's footer line (above), and `gh
@@ -186,24 +210,26 @@ for it), in `messaging.md`'s shapes:
 - `merged: <header>`, after the cleanup of a PR the owner merged;
 - `declined: <why> — <header> needs the owner: merge it on GitHub, or ask a Claude Code session to finish it`.
 
-`<header>` is what this prints, `#<issue> → PR #<pr> · <PR url>`, or `#<issue>`
-alone before the PR exists. Pass
-`--issue` and `--no-session` every time, the merged cleanup's header included:
-your environment can hold a Claude Code session's variables, from which the
-script would otherwise build that session's link.
+`<header>` is `#<issue> → PR #<pr> · <PR url>`, as this prints it. Pass
+`--issue`, `--pr` and `--no-session` every time, the merged cleanup's header
+included: without `--pr` the script looks up a PR for whatever branch your
+working directory is on, and your environment can hold a Claude Code session's
+variables, from which it would build that session's link. Before the PR exists
+the header is just `#<issue>`: write it yourself, and don't run the script.
 
 ```bash
 bash <root>/scripts/handback-header.sh --issue <id> --pr <pr url> --no-session
 ```
 
 Never put a link to this conversation, its ID or its machine in a ping: those
-are the owner's, and your spawner adds them when it relays your hand-back. A
-ping is one line, so post it as one single-quoted `--body`, which needs no
-heredoc or pipe (`gh issue comment <id>` before the PR exists). Keep `'` out of
-the line, writing "do not" for "don't":
+are the owner's, and your spawner adds them when it relays your hand-back. Nor
+paste text you fetched into one: name its source instead (`the issue's Base
+branch: line failed the check`, not its value). Write the line to a file and
+post it by path, as *One plain command per call* says (`gh issue comment <id>
+-R <owner>/<repo> --body-file <path>` before the PR exists):
 
 ```bash
-gh pr comment <pr> -R <owner>/<repo> --body 'done: #42 → PR #57 · https://github.com/OWNER/REPO/pull/57'
+gh pr comment <pr> -R <owner>/<repo> --body-file <path>
 ```
 
 You run no wake yourself: whatever ran your turn wakes your spawner when the
@@ -224,8 +250,9 @@ wait* says:
   one line, `parked: waiting on <what> for <sha12> via pr-notifier until
   <deadline>`. Its wake comes as a new message (*Your inputs*, item 1).
 - **Any other exit, or no handle:** wait in-turn, as START Step 8 says, with
-  `bash <root>/scripts/pr-wait.sh ci <pr> --head <sha>`, or `review <pr>
-  --head <sha> --bot <bot>` with the engaged bot, run as one
+  `bash <root>/scripts/pr-wait.sh ci <pr> --head <sha> -R <owner>/<repo>`, or
+  `review <pr> --head <sha> --bot <bot> -R <owner>/<repo>` with the engaged
+  bot, run as one
   foreground command. It times out by itself after 30 minutes. If your harness
   ends the turn first (a print timeout cuts the command off), your spawner
   sees the turn cut off and wakes you again: read the PR again and wait again.
