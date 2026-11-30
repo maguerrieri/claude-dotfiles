@@ -2080,6 +2080,11 @@ usage_signups() { # takes in the sign-ups hooks/usage-signup.sh left, each as an
 					+ [{session_id: $s, name: ($old.name // ""), config_dir: $u.config_dir, path: $p,
 					    since: ($old.since // ($u.at | todate))}
 					   + (if $old != null and ($old.auto != true) then {} else {auto: true, signed_at: ($u.at | floor)} end)]'
+			# A sign-up is a cut-off just now, so this check reads the
+			# session's transcript whenever it was last read: a session
+			# already watched would otherwise wait out usage_interval with
+			# its cut-off unknown, and a PR wake could be relayed into it.
+			edit "$work_state" --arg s "$sid" 'if .usage[$s] then .usage[$s] |= del(.read_at) else . end'
 			log "usage-watch session=$(short "$sid") root=$(jq -r '.config_dir // "default"' "$g") via=hook"
 		fi
 	done

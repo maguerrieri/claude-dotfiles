@@ -537,8 +537,10 @@ sessions), never by spending an allowance to cause one:
   recorded. The hook never takes the lock, which a check can hold for minutes, and never
   runs the notifier: a hook is fire-and-forget. The next check moves the file aside, to
   `signups/taken/`, so a sign-up written meanwhile isn't lost, and deletes it only once it
-  has saved the registry, so a check that dies first leaves it for the next. It takes it in
-  as an **auto watch**, which lasts one cut-off: it ends once a model reply newer than the
+  has saved the registry, so a check that dies first leaves it for the next. A sign-up is a
+  cut-off just now, so that check reads the session's transcript at once, even one read
+  under `usage_interval` ago, and a PR wake can't be relayed into the limit meanwhile. It
+  takes it in as an **auto watch**, which lasts one cut-off: it ends once a model reply newer than the
   sign-up shows the session going again, after `hold_bound` with no cut-off in the
   transcript (an API 429 fires the hook too), or once the cut-off's reset has passed with no
   wake to come (a terminal session's, skipped, or one past `usage_rehits`), and the next
