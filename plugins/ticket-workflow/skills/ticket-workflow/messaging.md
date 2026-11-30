@@ -305,10 +305,11 @@ A spawner on Claude Code can launch an implementer on another harness
 (`../foreign-implementer/SKILL.md`), and SendMessage doesn't reach it in
 either direction, as it doesn't reach a cloud child. Its edge works so:
 
-- **Its launch prompt tells it to read the skill.** A harness that discloses
-  skills progressively (Antigravity) shows only a skill's name and
-  description until the model chooses to read it, so naming the skill isn't a
-  guarantee. The prompt opens by telling the child to read the skill's
+- **Its launch prompt tells it to read the skill by path.** The skill sets
+  `disable-model-invocation: true`, which keeps it out of the model's skill
+  list in Claude Code and in Antigravity alike, so naming the skill loads
+  nothing (on Antigravity, asking for it by name gets "not available"), and
+  its description triggers nothing. The prompt opens by telling the child to read the skill's
   `SKILL.md` whole, by its path in that harness's install (Antigravity's:
   `~/.gemini/config/plugins/ticket-workflow/skills/foreign-implementer/SKILL.md`),
   and to follow it for the one issue it names.
