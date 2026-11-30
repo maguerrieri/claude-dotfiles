@@ -303,7 +303,7 @@ reply: no injected step. The hooks did nothing a conversation without a marker c
 | 19:38:13 | Harness line removed; `launch-harness.sh` resolves `claude` |
 | 19:38–19:46 | Turn 1: self-pin with `role-marker.sh --antigravity`, `branch-name.sh` on the base and branch names, worktree under the main checkout's `.claude/worktrees/`, commit, push, PR #422, `pushed:` comment, then the deliberate test call (#421's item 2) |
 | 19:46:26 | The test call refused; turn canceled; `turn-end n=1 rc=0 result=cutoff`, `spawner-wake=queued` |
-| 19:46–21:49 | The wake held: `hold … reason=busy status=idle state=working` every 5 minutes, `stale … held=30m` at 20:16, never relayed (#429) |
+| 19:46–21:49 | The wake held: `hold … reason=busy status=idle state=working` every 5 minutes, `stale … held=30m` at 20:16, not relayed in that time (#429; it relayed at 22:04, below) |
 | 21:49:33 | The coordinator noticed; plugin uninstalled |
 | 22:04:29 | The held wake relayed at last (`stale-state … tempo=idle quiet=127s`), `result=cutoff` |
 | 22:05:07 | Second window: global install again |
@@ -320,9 +320,11 @@ reply: no injected step. The hooks did nothing a conversation without a marker c
 
 Counted from the conversation's steps and the captured log:
 
-- **No plain command or script call cut a turn off.** Every call but three was plain: `git
-  -C <dir> …`, `gh … -R <owner>/<repo>`, `bash <global install>/scripts/<name>.sh …` and
-  `<home>/.local/bin/pr-notifier wait …`.
+- **No plain command or script call cut a turn off.** The calls were `git -C <dir> …`, `gh …
+  -R <owner>/<repo>`, `bash <global install>/scripts/<name>.sh …` and
+  `<home>/.local/bin/pr-notifier wait …`. Four or five of them matched no rule, each listed
+  below: one compound (the deliberate test), two heredoc script calls, one other program
+  (`python3`), and probably a `pr-notifier wait` with an unquoted `#`.
 - **Turn 1 ran 31 calls unsandboxed** (`BypassSandbox: true`). **27 matched a rule** and ran:
   every `git` and `gh` call, the push and `gh pr create` among them, and `role-marker.sh`,
   `handback-header.sh` and the `pushed:` comment. agy's LLM monitor still flagged 11 of them

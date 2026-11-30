@@ -233,16 +233,17 @@ record, one section per run, is
 `docs/superpowers/specs/2026-11-30-antigravity-live-run.md`. A foreign launch
 needs the pr-notifier with its runner, `wake` and waits, and its launchd job
 running; `agy` on `PATH`, signed in as the sessions' user; and the plugin
-installed in `agy`'s global config, where SPAWN's prompt points and where the
-runner's script rules look. The pr-notifier README's *What an Antigravity
+installed in `agy`'s global config, where SPAWN's prompt points and one of the
+places the runner's script rules cover. The pr-notifier README's *What an Antigravity
 launch needs, and how to tell it works* lists what shows it working, and its
 INSTALL.md's *Antigravity children* is the owner's install list. Three lessons
 from the runs bear on every foreign child:
 
 - **A call no rule matches goes to `agy`'s reviewers, and a refusal ends the
-  turn.** The rules are `command(git)`, `command(gh)`, each script of the
-  global install by path, and the notifier's `wait`, `unwait`, `subscribe`,
-  `unsubscribe` and `status`, matched by leading tokens. A compound command
+  turn.** The rules are `command(git)`, `command(gh)`, each script by path in
+  the global install and in the spawner's own copy (unless that copy sits
+  under the launch directory), and the notifier's `wait`, `unwait`,
+  `subscribe`, `unsubscribe` and `status`, matched by leading tokens. A compound command
   (`cd <worktree> && …`, `… ; echo $?`), a script called with its value on a
   heredoc (`branch-name.sh <<'EOF'`, which `agy` flags as a shell operator
   too), an unquoted `#` (`<owner>/<repo>#<n>`), and any other program
@@ -255,8 +256,9 @@ from the runs bear on every foreign child:
   task running (a `run_in_background` Bash, a Monitor) reads `busy` to the
   notifier, which holds each turn-end wake until the task ends.
 - **An idle spawner can be held too** (#429): in run 2 a turn-end wake to a
-  spawner reading `status=idle state=working` was held for two hours and
-  never relayed, where in run 1 the same state relayed in about two minutes.
+  spawner reading `status=idle state=working` was held for over two hours,
+  relayed only at 22:04Z through `stale-state`, where in run 1 the same state
+  relayed in about two minutes.
   Until that is fixed, a spawner watching a run checks the child's launch
   record itself rather than relying on the wake.
 
