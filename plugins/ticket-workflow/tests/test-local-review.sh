@@ -140,8 +140,8 @@ field() { sed -n "s/^$1: //p" "$tmp/stdout" | head -n 1; } # field <key>: a summ
 last() { tail -n 1 "$tmp/stdout"; }
 has_arg() { grep -qxF -- "$2" "$stub/$1.argv" && echo yes || echo no; } # has_arg <cli> <arg>
 k=0
-next_out() { k=$((k + 1)); o="$tmp/out$k"; }   # sets o to a fresh --out for the next run
-next_aout() { k=$((k + 1)); o="$priv/out$k"; } # the same, outside the shared temporary directories, for agy
+next_out() { k=$((k + 1)); o="$priv/out$k"; }  # sets o to a fresh --out for the next run, outside the shared temporary directories
+next_aout() { next_out; }
 
 # --- usage and setup errors -------------------------------------------------------
 
@@ -394,7 +394,7 @@ record no "agy: the refused --out is removed" "$([ -e "$tmp/agy-shared" ] && ech
 record 0 "agy: the default --out" "$(run agy --base "$base")"
 in_cache() { case $(field output) in "$XDG_CACHE_HOME"/local-review/run.*/review.out) echo yes ;; *) echo "no ($(field output))" ;; esac; }
 record yes "agy: the default --out is a private directory in the user's cache" "$(in_cache)"
-record 0 "codex: an --out in a shared temporary directory is fine (its sandbox is read-only)" \
+record 2 "codex: an --out in a shared temporary directory is refused too (an agy review beside it could reach it)" \
 	"$(run codex --base "$base" --out "$tmp/codex-shared")"
 
 # An output file the reviewer swapped for a link to a file it can't read is
@@ -526,15 +526,15 @@ record 4 "agy: a timeout" "$(STUB_SLEEP=60 run agy --base "$base" --timeout 2s)"
 
 # --- the default --out ------------------------------------------------------------------
 
-record 0 "a default --out" "$(TMPDIR="$tmp" run codex --base "$base")"
+record 0 "a default --out" "$(run codex --base "$base")"
 o=$(dirname "$(field output)")
-under_tmpdir() { # bash 3.2 can't parse a case statement inside $( )
+in_private_cache() { # bash 3.2 can't parse a case statement inside $( )
 	case $o in
-	"$tmp"/local-review.*) [ -d "$o/bundle" ] && echo yes || echo no ;;
+	"$XDG_CACHE_HOME"/local-review/run.*) [ -d "$o/bundle" ] && ls -ld "$o" | cut -c1-10 ;;
 	*) echo "no ($o)" ;;
 	esac
 }
-record yes "the default --out is a new directory under TMPDIR" "$(under_tmpdir)"
+record drwx------ "codex: the default --out is a new private directory in the user's cache" "$(in_private_cache)"
 
 # --- no trigger phrases ---------------------------------------------------------------------
 

@@ -39,10 +39,10 @@
 #                    none, leaving its configured one)
 #   --timeout <dur>  give up after this long (default 20m); a <dur> is a
 #                    whole number of seconds, or a number with s, m or h
-#   --out <dir>      where to write (default: a new directory in $TMPDIR for
-#                    codex, in ${XDG_CACHE_HOME:-~/.cache}/local-review for
-#                    agy); it must be new or empty and outside every git work
-#                    tree, and for agy outside shared temporary directories
+#   --out <dir>      where to write (default: a new private directory in
+#                    ${XDG_CACHE_HOME:-~/.cache}/local-review); it must be new
+#                    or empty, outside every git work tree, and outside shared
+#                    temporary directories (/tmp, $TMPDIR), which agy can write
 #   -C <repo dir>    the repository (default: the current directory's)
 #
 # What the reviewer gets: a scratch directory, <out>/bundle, outside every git
@@ -77,11 +77,12 @@
 # start, allows the terminal alone and never a call to leave the sandbox. Its
 # gate is the hook's inline command, never a file the terminal could rewrite,
 # and it runs jq by an absolute path outside every directory the terminal can
-# write, under a fixed PATH. Since that terminal can write /tmp, agy's output
-# directory is a private one in the user's cache (its terminal can't reach
-# the home directory), and an --out in a shared temporary directory is
-# refused: there it could swap an output file for a symlink to a file it
-# can't read, which this script would read and pass on. It has no switch to
+# write, under a fixed PATH. Since that terminal can write /tmp, every
+# review's output directory (a Codex review's too, which an agy review beside
+# it could reach) is a private one in the user's cache, which that terminal
+# can't reach, and an --out in a shared temporary directory is refused: there
+# it could swap an output file for a symlink to a file it can't read, which
+# this script would read and pass on. It has no switch to
 # leave its MCP servers and plugins out of one run, so it runs only while
 # `agy mcp list` and `agy plugin list` show none.
 # Each CLI itself still runs as this user, with its own login, under
@@ -345,11 +346,11 @@ EOF
 # --- the output directory and the bundle -------------------------------------
 
 # Antigravity's sandboxed terminal can write /tmp (tested), so where it could
-# reach the output files, it could swap one for a symlink to a file in the
-# home directory, which this script would then read and pass on. Its output
-# directory is a private one in the user's cache instead, which its terminal
-# can't reach, and it refuses an --out in a shared temporary directory.
-# Codex's sandbox is read-only, so its default stays in $TMPDIR.
+# reach any review's output files (its own, or a Codex review running beside
+# it), it could swap one for a symlink to a file in the home directory, which
+# this script would then read and pass on. So every review's output directory
+# is a private one in the user's cache, which that terminal can't reach, and
+# an --out in a shared temporary directory is refused.
 shared_tmp() { # shared_tmp <dir>: succeeds when <dir> is in a shared temporary directory
 	local t
 	for t in /tmp /private/tmp /var/tmp /private/var/tmp /var/folders /private/var/folders "${TMPDIR:-/tmp}"; do
@@ -360,13 +361,9 @@ shared_tmp() { # shared_tmp <dir>: succeeds when <dir> is in a shared temporary 
 }
 made=''
 if [ -z "$out" ]; then
-	if [ "$reviewer" = agy ]; then
-		cache=${XDG_CACHE_HOME:-$home/.cache}/local-review
-		(umask 077 && mkdir -p "$cache") || die "can't make $cache"
-		out=$(mktemp -d "$cache/run.XXXXXX") || die "can't make a directory in $cache"
-	else
-		out=$(mktemp -d "${TMPDIR:-/tmp}/local-review.XXXXXX") || die "can't make a temporary directory"
-	fi
+	cache=${XDG_CACHE_HOME:-$home/.cache}/local-review
+	(umask 077 && mkdir -p "$cache") || die "can't make $cache"
+	out=$(mktemp -d "$cache/run.XXXXXX") || die "can't make a directory in $cache"
 	made=yes
 else
 	if [ -e "$out" ]; then
@@ -385,7 +382,7 @@ if [ "$(git -C "$out" rev-parse --is-inside-work-tree 2>/dev/null)" = true ] ||
 	[ -z "$made" ] || rmdir "$out" 2>/dev/null
 	die "--out '$out' is inside a git repository; give a directory outside every work tree"
 fi
-if [ "$reviewer" = agy ] && shared_tmp "$out"; then
+if shared_tmp "$out"; then
 	[ -z "$made" ] || rmdir "$out" 2>/dev/null
 	die "--out '$out' is in a shared temporary directory, which agy's sandbox can write; leave --out out, or give a private directory"
 fi

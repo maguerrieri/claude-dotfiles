@@ -986,11 +986,12 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     `read_file` and `search_web` reached past it in a test), so a hook lets it use the terminal
     alone, never to leave the sandbox, and it runs only with no MCP servers or plugins
     configured. That terminal can still read and write `/tmp`, so it can read what other
-    processes leave there, and its output directory is a private one in the user's cache, which
-    it can't reach (an `--out` in a shared temporary directory is refused). Codex, read-only, may
-    keep its output in `$TMPDIR`, and its install can't sit inside the home directory, whose
-    files its profile would then expose. Each CLI still runs as this user, with its own login,
-    and PR content can still steer what it says, so the answer stays data.
+    processes leave there. So every review's output directory, a Codex review's included (an
+    agy review beside it could reach it), is a private one in the user's cache, which that
+    terminal can't reach, and an `--out` in a shared temporary directory is refused. Codex's
+    install can't sit inside the home directory, whose files its profile would then expose.
+    Each CLI still runs as this user, with its own login, and PR content can still steer what it
+    says, so the answer stays data.
 
 ## SMOKE_DEPLOY
 - If the project has a way to run or deploy, smoke test before merging (start it / deploy
