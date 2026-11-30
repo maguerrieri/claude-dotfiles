@@ -5,7 +5,9 @@
 #
 # - the check before any lookup refuses a missing pr-notifier, one from
 #   before #392 (no `antigravity` command: usage, exit 2), and a machine with
-#   no agy, and passes only with all three;
+#   no agy, and passes only with all three; any other failure of the listing
+#   (a shim with no plugin behind it, a launch record the runner can't read)
+#   is reported with its message, never as an old notifier;
 # - the lookup runs against the real `pr-notifier antigravity status` of this
 #   repo's pr-notifier (through a symlink at the stable path, as the shim
 #   serves it), over launch records shaped as its runner writes them: a record
@@ -13,7 +15,9 @@
 #   resumable, one without is unstarted; only records launched from the launch
 #   dir's physical path match (so a launch dir reached through a symlink still
 #   does), a prefix ending at its delimiter doesn't match a longer ID, and
-#   matches sort oldest first;
+#   matches sort oldest first; a launch dir that doesn't resolve, a listing
+#   that fails and one that isn't JSON each print a `lookup failed:` line,
+#   never an empty match that would read as "launch fresh";
 # - the wake and the launch reach the notifier with their arguments intact,
 #   and the launch hands the prompt over on stdin byte for byte, with every
 #   `$`, backtick and quote in it unexpanded;
@@ -103,7 +107,7 @@ stub scutil '[ "$*" = "--get ComputerName" ] && [ -f "$STUB_DIR/computername" ] 
 stub hostname '[ "$*" = "-s" ] && [ -f "$STUB_DIR/hostname" ] && cat "$STUB_DIR/hostname"'
 
 # --- 1. the check before any lookup ------------------------------------------------
-check=$(extract_block "$md" 'antigravity status >/dev/null')
+check=$(extract_block "$md" 'antigravity status 2>&1 >/dev/null')
 record yes "check snippet found" "$([ -n "$check" ] && echo yes || echo no)"
 cat >"$tmp/old-notifier" <<'OLD_EOF'
 #!/usr/bin/env bash
@@ -111,6 +115,11 @@ echo "usage: pr-notifier subscribe <owner>/<repo>#<n> [--session <id>]" >&2
 exit 2
 OLD_EOF
 chmod +x "$tmp/old-notifier"
+# The stable-path shim when no installed plugin is behind it (its own message and exit).
+printf '#!/usr/bin/env bash\necho "pr-notifier: no installed pr-notifier plugin found" >&2\nexit 127\n' >"$tmp/missing-plugin"
+chmod +x "$tmp/missing-plugin"
+mkdir -p "$tmp/broken/antigravity/agy-0000000b"
+printf '{"handle": "agy-0000000b", "dir": ' >"$tmp/broken/antigravity/agy-0000000b/record.json"
 pn_path="$tmp/home/.local/bin/pr-notifier"
 for sh in $shells; do
 	rm -f "$pn_path"
@@ -118,9 +127,16 @@ for sh in $shells; do
 	ln -sf "$tmp/old-notifier" "$pn_path"
 	record "the pr-notifier at $pn_path has no Antigravity runner or wake (it predates #392)" \
 		"$sh: check: a notifier from before #392" "$(extra_path="$tmp/agybin:" in_env "$sh" "$check")"
+	ln -sf "$tmp/missing-plugin" "$pn_path"
+	record "the pr-notifier at $pn_path failed (exit 127): pr-notifier: no installed pr-notifier plugin found" \
+		"$sh: check: a shim with no plugin behind it isn't called old" "$(extra_path="$tmp/agybin:" in_env "$sh" "$check")"
 	real_cli
 	record "agy isn't on PATH" "$sh: check: no agy" "$(in_env "$sh" "$check")"
 	record ok "$sh: check: notifier with the runner, and agy" "$(extra_path="$tmp/agybin:" in_env "$sh" "$check")"
+	# A launch record the runner can't read fails the whole listing: not called old either.
+	got=$(PR_NOTIFIER_HOME="$tmp/broken" extra_path="$tmp/agybin:" in_env "$sh" "$check")
+	case $got in "the pr-notifier at $pn_path failed (exit "[1-9]*"): "?*) got=failed ;; esac
+	record failed "$sh: check: a broken launch record is a failure, with its message" "$got"
 done
 
 # --- 2. the lookup, against the real runner's status ---------------------------------
@@ -153,6 +169,8 @@ echo "$runner_pid" >"$agy_home/agy-00000001/lock/pid"
 lookup=$(extract_block "$md" 'antigravity status > "$records"' | sed 's/<prefix>/toolbox #26: /')
 record yes "lookup snippet found" "$([ -n "$lookup" ] && echo yes || echo no)"
 record 0 "the lookup's placeholder was filled" "$(printf '%s' "$lookup" | grep -c '<prefix>')"
+printf '#!/usr/bin/env bash\necho "not json"\n' >"$tmp/not-json"
+chmod +x "$tmp/not-json"
 expected='[{"handle":"agy-00000003","class":"unstarted"},{"handle":"agy-00000001","class":"running"},{"handle":"agy-00000002","class":"resumable"}]'
 real_cli
 for sh in $shells; do
@@ -162,9 +180,18 @@ $lookup" | jq -c '[.[] | {handle, class}]')
 		record "$expected" "$sh: lookup from $(basename "$d"): running, resumable and unstarted, oldest first" "$got"
 	done
 	got=$(in_env "$sh" "launch_dir='$tmp/elsewhere-not-there'
-$lookup" 2>/dev/null | jq -c '[.[] | .handle]' 2>/dev/null)
-	record "[]" "$sh: lookup from a launch dir that doesn't exist matches nothing" "$got"
+$lookup" 2>/dev/null)
+	record "lookup failed: the launch dir doesn't resolve" "$sh: lookup: a launch dir that doesn't resolve is a failure, not no match" "$got"
+	got=$(PR_NOTIFIER_HOME="$tmp/broken" in_env "$sh" "launch_dir='$tmp/launch/real'
+$lookup" 2>/dev/null)
+	record "lookup failed: the listing failed" "$sh: lookup: a listing that fails is a failure, not no match" "$got"
+	ln -sf "$tmp/not-json" "$pn_path"
+	got=$(in_env "$sh" "launch_dir='$tmp/launch/real'
+$lookup" 2>/dev/null)
+	record "lookup failed: the listing isn't the runner's JSON" "$sh: lookup: a listing that isn't JSON is a failure" "$got"
+	real_cli
 done
+record 0 "the lookup removes its records file" "$(find "$tmp/t" -type f | wc -l | tr -d ' ')"
 
 # --- 3. the wake and the launch reach the notifier intact ---------------------------
 cat >"$tmp/pn-stub" <<'PN_EOF'

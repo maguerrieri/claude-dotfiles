@@ -27,18 +27,28 @@ once per run, before any lookup:
 ```bash
 pn=$HOME/.local/bin/pr-notifier
 if [ ! -x "$pn" ]; then echo "no pr-notifier at $pn"
-elif ! "$pn" antigravity status >/dev/null 2>&1; then echo "the pr-notifier at $pn has no Antigravity runner or wake (it predates #392)"
-elif ! command -v agy >/dev/null 2>&1; then echo "agy isn't on PATH"
-else echo ok; fi
+else
+  err=$("$pn" antigravity status 2>&1 >/dev/null); rc=$?
+  if [ "$rc" -eq 2 ] && printf '%s\n' "$err" | grep -q '^usage: pr-notifier'; then
+    echo "the pr-notifier at $pn has no Antigravity runner or wake (it predates #392)"
+  elif [ "$rc" -ne 0 ]; then
+    echo "the pr-notifier at $pn failed (exit $rc): $(printf '%s\n' "$err" | head -n 1)"
+  elif ! command -v agy >/dev/null 2>&1; then echo "agy isn't on PATH"
+  else echo ok; fi
+fi
 ```
 
 `antigravity status` reads the runner's records and writes nothing. A notifier
 from before #392 doesn't know the command, prints its usage and exits 2, and
 the two arrived together, so its answer stands for `wake` too. Any line but
-`ok`: launch nothing for the unit, say in the report what the check printed,
-and that a foreign launch needs the pr-notifier plugin installed or updated (its
-`INSTALL.md`). Never fall back to a Claude session for it: the caller chose the
-harness, and a session on another one does other work under the same name.
+`ok`: launch nothing for the unit, and say in the report what the check
+printed. The `predates #392` line, or no pr-notifier at all, needs the
+pr-notifier plugin installed or updated (its `INSTALL.md`). A `failed` line is
+anything else, and its message says what: the stable path finding no installed
+plugin (exit 127), or a launch record the runner can't read, which fails the
+whole listing. Never fall back to a Claude session for the unit: the caller
+chose the harness, and a session on another one does other work under the
+same name.
 
 ## Find and resume before you spawn
 
@@ -56,23 +66,29 @@ runner records the launch dir's physical path (`cd -P`), so resolve yours the
 same way before comparing, or a path through a symlink matches nothing:
 
 ```bash
-dir=$(cd -P "$launch_dir" && pwd -P)
-records=$(mktemp) && "$HOME/.local/bin/pr-notifier" antigravity status > "$records"   # once; stop here if it fails
-jq --arg dir "$dir" --argjson ps '["<prefix>"]' \
-  '[.[] | select(.dir == $dir)
-        | select((.name // "") as $n | any($ps[]; . as $p | $n | startswith($p)))
-        | .class = (if .running == true then "running"
-                    elif (.conversation_id | type) == "string" then "resumable"
-                    else "unstarted" end)]
-   | sort_by(.launched_at)' "$records"
+records=$(mktemp)
+if ! dir=$(cd -P "$launch_dir" && pwd -P); then echo "lookup failed: the launch dir doesn't resolve"
+elif ! "$HOME/.local/bin/pr-notifier" antigravity status > "$records"; then echo "lookup failed: the listing failed"
+else
+  jq --arg dir "$dir" --argjson ps '["<prefix>"]' \
+    '[.[] | select(.dir == $dir)
+          | select((.name // "") as $n | any($ps[]; . as $p | $n | startswith($p)))
+          | .class = (if .running == true then "running"
+                      elif (.conversation_id | type) == "string" then "resumable"
+                      else "unstarted" end)]
+     | sort_by(.launched_at)' "$records" || echo "lookup failed: the listing isn't the runner's JSON"
+fi
+rm -f "$records"
 ```
 
 `running`: a runner holds the conversation's lock, so a turn is under way.
 `resumable`: no turn running, and the conversation exists (its first turn
 showed its id). `unstarted`: no turn running and no conversation id, so its
 first turn ended before `agy` showed one, and there is nothing to resume. End a
-prefix at a delimiter, as on the local backend. If the listing fails, **you
-don't know**: report the error and launch nothing.
+prefix at a delimiter, as on the local backend. A `lookup failed:` line in
+place of the array means **you don't know**, never "no match": report it and
+launch nothing, since a launch over a session you couldn't see starts a second
+conversation.
 
 - **A `running` match**: the unit is live. Wake nothing and launch nothing;
   report it. Its turn's end wakes its spawner, as every turn's does.
@@ -92,17 +108,22 @@ don't know**: report the error and launch nothing.
 
 It answers on one line, and its exit code says the same: `delivered` (0), the
 next turn has started; `queued` (75), a turn was running after all, so the wake
-runs as the next one, or the next check delivers it; `failed: <why>` (1). A
-failure is no reason to launch again: the notifier keeps the wake and retries
-it after a backoff, so a second launch could leave two conversations doing the
-unit. Report it with what it printed, and launch nothing.
+runs as the next one, or the next check delivers it; `failed: <why>` (1).
+Most failures are no reason to launch again: the notifier keeps the wake and
+retries it after a backoff, so a second launch could leave two conversations
+doing the unit. Report it with what it printed, and launch nothing. The
+exception is `failed: dropped (<why>)`: the notifier dropped the session and
+its records, as it does when the session's launch directory is gone, so
+nothing retries the wake and no turn can run there again. Then launch fresh
+and say why in the report, as the local backend does for a session whose
+launch directory is gone.
 
 A wake carries no text. The resumed turn's prompt is the notifier's mailbox
 wake, `pr-notifier wake v1: your mailbox changed.`, a pointer that tells the
 session to re-read its PR and its issue. So whatever the local backend's
 re-brief would say (that it was resumed, what changed while it was down) goes
 in its mailbox first, as a comment on its PR or issue (ticket-workflow's
-`messaging.md`, *A child on another harness*, has the forms), and a unit with
+`messaging.md`, *A child on another harness*, from #393, has the forms), and a unit with
 neither resumes on its own context and the pointer alone. A wake takes no
 model and no name, and the session keeps its launch's.
 
@@ -156,7 +177,7 @@ also pipe into the command: a pipe and a heredoc on one command both feed stdin.
 
 The owner often reads the report away from this machine, so each unit's cell
 says where to open its conversation: a link when one can be built from values
-read here, else the machine's name and the local command (the spike's §3,
+read here, else the machine's name and the local command (§3 of #383's spike,
 `docs/superpowers/specs/2026-11-30-cross-harness-spike.md`, tested on `agy`
 1.5.20). The link is
 `https://antigravity.google.com/r/<instance>?p=c%2F<conversation id>%3Fproject%3D<project>`,
@@ -252,9 +273,10 @@ Point at the inspect path, all for a shell on this machine:
   with whether a turn is running, the last turn's result and `agy`'s error line
   when it failed, and whether the ticket-workflow plugin installed in `agy`
   matches the current one.
-- `~/.local/state/pr-notifier/antigravity/<handle>/runner.log` (under
-  `$PR_NOTIFIER_HOME` instead when that's set): one line per turn, its start
-  and end and how it ended, with no message content.
+- `~/.local/state/pr-notifier/antigravity/<handle>/runner.log` (the runner's
+  state is under `$PR_NOTIFIER_AGY_HOME` instead when that's set, else
+  `$PR_NOTIFIER_HOME/antigravity`): one line per turn, its start and end and
+  how it ended, with no message content.
 - `agy --conversation <conversation id>`: opens the conversation in a terminal
   on this machine, as the link does in a browser. The runner can't see a turn
   it didn't start, so check `running` in its status first: a turn typed there
