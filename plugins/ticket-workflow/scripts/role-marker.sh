@@ -33,15 +33,17 @@
 # CLIs. The harness's comes first because a child launched from the Bash tool
 # can inherit its parent's CLAUDE_SESSION_ID, while it always gets its own
 # CLAUDE_CODE_SESSION_ID.
-# On Antigravity it is ANTIGRAVITY_CONVERSATION_ID, which agy sets in every
+# With neither, it is ANTIGRAVITY_CONVERSATION_ID, which agy sets in every
 # run_command shell to the conversationId its hooks are given (agy 1.5.20,
 # #395), so the marker this writes is the one hooks/antigravity-hook.sh reads.
-# It comes before both Claude Code variables: agy started from a Claude Code
-# session (as a spawner starts a foreign implementer) passes that session's
-# CLAUDE_CODE_SESSION_ID down to its own shells, where it names the spawner.
-# The reverse, Claude Code started from inside an agy shell, would key on the
-# agy conversation; nothing in this workflow does that, and
-# `env -u ANTIGRAVITY_CONVERSATION_ID claude …` avoids it.
+# It comes last because no variable tells which harness is the innermost: agy
+# started from a Claude Code session (as a spawner starts a foreign
+# implementer) passes that session's CLAUDE_CODE_SESSION_ID down to its own
+# shells, and Claude Code started from an agy shell inherits the conversation
+# id. Claude Code's own id stays first, as it always was, and the
+# foreign-implementer skill runs this script under
+# `env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_SESSION_ID`, so on Antigravity it
+# keys on the conversation, or writes nothing, never on the spawner.
 #
 # Every write goes to a temp file in the roles directory and is renamed over
 # the marker, so a reader never sees half of one, and ends with a newline.
@@ -129,8 +131,8 @@ notify)
 *) fail "$usage" ;;
 esac
 
-sid="${ANTIGRAVITY_CONVERSATION_ID:-${CLAUDE_CODE_SESSION_ID:-${CLAUDE_SESSION_ID:-}}}"
-[ -n "$sid" ] || fail 'no session id (none of ANTIGRAVITY_CONVERSATION_ID, CLAUDE_CODE_SESSION_ID and CLAUDE_SESSION_ID is set)'
+sid="${CLAUDE_CODE_SESSION_ID:-${CLAUDE_SESSION_ID:-${ANTIGRAVITY_CONVERSATION_ID:-}}}"
+[ -n "$sid" ] || fail 'no session id (none of CLAUDE_CODE_SESSION_ID, CLAUDE_SESSION_ID and ANTIGRAVITY_CONVERSATION_ID is set)'
 marker_id_ok "$sid" || fail 'the session id is not a plain token'
 marker_roles_dir || fail 'neither CLAUDE_SESSION_ROLES_DIR nor HOME is set'
 marker="$roles_dir/$sid"

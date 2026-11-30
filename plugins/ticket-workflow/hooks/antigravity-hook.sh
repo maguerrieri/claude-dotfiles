@@ -85,8 +85,9 @@ marker_id_ok "$cid" || exit 0
 marker="$roles_dir/$cid"
 [ -f "$marker" ] || exit 0
 
-root=${PLUGIN_ROOT:-}
-[ -n "$root" ] && [ -d "$root/hooks" ] || root=$(cd "$hook_dir/.." 2>/dev/null && pwd) || exit 0
+# The plugin root, from this script's own place rather than PLUGIN_ROOT, which
+# could name another plugin.
+root=$(cd "$hook_dir/.." 2>/dev/null && pwd) || exit 0
 
 # What the Claude Code text can't say for this harness.
 skill="$root/skills/foreign-implementer/SKILL.md"
@@ -127,15 +128,19 @@ PreInvocation)
 	# system message stays in the conversation across turns, and every headless
 	# turn is a resume, so without this check each turn would add the whole
 	# charter again. The transcript (transcriptPath) is Antigravity's log of the
-	# conversation, injected messages included; the charter's opening words in
-	# it mean it was injected. They are plain ASCII ("This session is pinned to
-	# the **implementer** role charter"), so the log's JSON escaping can't hide
-	# them. Nothing shows whether the model still sees an old copy (`agy
-	# conversations compact` shrinks an idle conversation's storage between
-	# turns, and what it keeps couldn't be observed on agy 1.5.20), so a copy
-	# counts only while less than recharter_bytes of transcript follows it:
-	# past that the charter is injected again, at most one copy per that much
-	# conversation. No transcript, or a missing one, injects.
+	# conversation, one JSON record per line, an injected message as a
+	# "type":"SYSTEM_MESSAGE" record. Such a record holding the charter's
+	# opening words means the charter was injected; the same words quoted in
+	# the model's reply or a command's output don't count, and neither does a
+	# quoted record, whose quotes are escaped. The words are plain ASCII ("This
+	# session is pinned to the **implementer** role charter"), so the log's
+	# JSON escaping can't hide them. Nothing shows whether the model still sees
+	# an old copy (`agy conversations compact` shrinks an idle conversation's
+	# storage between turns, and what it keeps couldn't be observed on agy
+	# 1.5.20), so a copy counts only while less than recharter_bytes of
+	# transcript follows its record: past that the charter is injected again,
+	# at most one copy per that much conversation. No transcript, or one that
+	# can't be read, injects.
 	recharter_bytes=262144
 	charter=$(printf '{"session_id":"%s","source":"resume","hook_event_name":"SessionStart"}' "$cid" |
 		env -u CLAUDE_ENV_FILE CLAUDE_PLUGIN_ROOT="$root" bash "$hook_dir/role-session-start.sh" 2>/dev/null)
@@ -145,13 +150,13 @@ PreInvocation)
 		transcript=$(printf '%s' "$input" | jq -r '.transcriptPath // empty' 2>/dev/null)
 		since=$recharter_bytes
 		if [ -n "$transcript" ] && [ -f "$transcript" ]; then
-			# -o: the match's own offset (without it GNU grep gives the line's);
-			# -a: a transcript grep would call binary still prints offsets.
-			last=$(grep -aboF -- "$opening" "$transcript" 2>/dev/null | tail -n 1)
-			size=$(wc -c <"$transcript" 2>/dev/null | tr -d ' ')
-			case "${last%%:*}:$size" in
-			[0-9]*:[0-9]*) since=$((size - ${last%%:*})) ;;
+			# -a: a transcript grep would call binary is still read.
+			last=$(grep -anF -- "$opening" "$transcript" 2>/dev/null | grep -aF '"type":"SYSTEM_MESSAGE"' | tail -n 1)
+			case "${last%%:*}" in
+			'' | *[!0-9]*) ;;
+			*) since=$(tail -n +"$((${last%%:*} + 1))" "$transcript" 2>/dev/null | wc -c | tr -d ' ') ;;
 			esac
+			case "$since" in '' | *[!0-9]*) since=$recharter_bytes ;; esac
 		fi
 		if [ "$since" -ge "$recharter_bytes" ]; then
 			text="$charter"$'\n\n'"$harness_note"
