@@ -28,7 +28,10 @@ and assemble what comes back up.
   Step 6 wake reads. An issue comment counts only from the login your spawn
   tree posts as (its REST `.user.login`), since anyone can comment on a
   public repo's issue, and the ID in a note or a ping is spawned only once
-  it passes SPAWN Step 1's check.
+  it passes SPAWN Step 1's check. A child on another harness gets no
+  `Notify:` either: its pings are comments on its PR and issue, which you
+  read the same way, from your tree's login, and its turns' ends wake you
+  (`messaging.md`, *A child on another harness*).
 - **Make the call on a child that stops at its cap, or turns fiddly first**,
   on your own judgment, with no word from the owner needed, as the profile's
   `REVIEW_BOT`, *A spawner's call*, says. Don't just relay "held at the cap"
@@ -78,6 +81,9 @@ and assemble what comes back up.
   instead, since without either flag the script links your own session. A
   missing link is left out, never guessed, and the session link goes only to
   the owner, never into a PR, an issue, a comment or a `COORD` marker.
+  A child on another harness pings with no session part: pass
+  `--no-session`, and add where the owner can open it from your launch
+  record (`messaging.md`, *A child on another harness*).
 - **Keep the ledger**, where the `ledger` plugin is installed (`defaults`
   installs it; its `ledger:record` skill says how) and the session is local,
   not a cloud session, which the ledger doesn't reach. Record each decision
