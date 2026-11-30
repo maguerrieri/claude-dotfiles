@@ -164,9 +164,10 @@ and it works only while this machine serves its conversations, so it is built
 only when all of these hold:
 
 - **The instance** is `<installation_uuid>-v2`, with `installation_uuid` read
-  from `~/.gemini/antigravity-cli/antigravity_state.pbtxt` by its one field and
-  nothing else (the file is the user's state; nothing in it is printed). It
-  isn't `~/.gemini/antigravity-cli/installation_id`, which holds another UUID.
+  from `~/.gemini/antigravity-cli/antigravity_state.pbtxt` by its one
+  top-level field and nothing else (the file is the user's state; nothing in it
+  is printed). It isn't `~/.gemini/antigravity-cli/installation_id`, which
+  holds another UUID.
 - **The conversation id** is in the launch record once the first turn showed
   it. A turn that took over a minute to start can leave it unset when the
   report is written; `pr-notifier antigravity status <handle>` shows it later.
@@ -183,7 +184,7 @@ fan-out has returned, with each unit's handle:
 
 ```bash
 st=$HOME/.gemini/antigravity-cli/antigravity_state.pbtxt
-inst=$(grep -o 'installation_uuid: *"[^"]*"' "$st" 2>/dev/null | head -n 1 | sed 's/.*"\(.*\)"/\1/' |
+inst=$(sed -n 's/^installation_uuid:[[:space:]]*"\([^"]*\)".*/\1/p' "$st" 2>/dev/null | head -n 1 |
   grep -E '^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$')
 serve=
 for pid in $(pgrep -u "$(id -u)" -f 'remote-control serve$' 2>/dev/null); do

@@ -1,0 +1,295 @@
+#!/usr/bin/env bash
+# Tests for the spawn skill's backends/antigravity.md (#394). They run the
+# documented snippets, pulled out of the doc, so the doc can't drift from what
+# is tested:
+#
+# - the check before any lookup refuses a missing pr-notifier, one from
+#   before #392 (no `antigravity` command: usage, exit 2), and a machine with
+#   no agy, and passes only with all three;
+# - the lookup runs against the real `pr-notifier antigravity status` of this
+#   repo's pr-notifier (through a symlink at the stable path, as the shim
+#   serves it), over launch records shaped as its runner writes them: a record
+#   whose lock a live runner holds is running, one with a conversation id is
+#   resumable, one without is unstarted; only records launched from the launch
+#   dir's physical path match (so a launch dir reached through a symlink still
+#   does), a prefix ending at its delimiter doesn't match a longer ID, and
+#   matches sort oldest first;
+# - the wake and the launch reach the notifier with their arguments intact,
+#   and the launch hands the prompt over on stdin byte for byte, with every
+#   `$`, backtick and quote in it unexpanded;
+# - the where-to-look read builds a link only when the instance id is a UUID
+#   on the state file's top-level installation_uuid line, the conversation id
+#   has its shape, and a process of this user's whose command line ends
+#   `remote-control serve` has a local port answering /healthz with
+#   status ok; otherwise it gives the machine's name and the conversation id,
+#   or a dash when the record has no conversation;
+# - SKILL.md sends an antigravity unit to the backend.
+#
+# Runs the snippets under bash, and under zsh too when it's installed (the Bash
+# tool runs zsh). Needs jq.
+#
+#   bash plugins/spawn/tests/test-antigravity-backend.sh
+set -u
+
+here=$(cd "$(dirname "$0")" && pwd)
+spawn_plugin=$(cd "$here/.." && pwd)
+repo=$(cd "$spawn_plugin/../.." && pwd)
+md="$spawn_plugin/skills/spawn/backends/antigravity.md"
+skill_md="$spawn_plugin/skills/spawn/SKILL.md"
+cli="$repo/plugins/pr-notifier/bin/pr-notifier"
+. "$repo/plugins/ticket-workflow/tests/lib.sh"
+tmp=$(mktemp -d)
+runner_pid=
+trap '[ -z "$runner_pid" ] || { pkill -P "$runner_pid" 2>/dev/null; kill "$runner_pid" 2>/dev/null; }; rm -rf "$tmp"' EXIT
+
+shells="bash"
+command -v zsh >/dev/null 2>&1 && shells="bash zsh"
+# zsh runs with -f, so a ~/.zshenv can't undo the environment each case sets.
+run() { # run <shell> <script>
+	if [ "$1" = zsh ]; then zsh -f -c "$2"; else "$1" -c "$2"; fi
+}
+
+# --- the environment every snippet runs in --------------------------------------
+# HOME is a fixture home; PATH holds the stubs, jq, and the system's own
+# directories, so no real agy, pgrep, lsof, curl or scutil answers.
+mkdir -p "$tmp/home/.local/bin" "$tmp/home/.gemini/antigravity-cli" "$tmp/stubs" "$tmp/tools" \
+	"$tmp/agybin" "$tmp/stub" "$tmp/t" "$tmp/launch/real"
+ln -s "$(command -v jq)" "$tmp/tools/jq"
+ln -s "$tmp/launch/real" "$tmp/launch/link"
+launch_phys=$(cd -P "$tmp/launch/real" && pwd -P)
+printf '#!/bin/sh\nexit 0\n' >"$tmp/agybin/agy"
+chmod +x "$tmp/agybin/agy"
+me=$(id -u)
+base_path="$tmp/stubs:$tmp/tools:/usr/bin:/bin"
+export STUB_DIR="$tmp/stub" PR_NOTIFIER_HOME="$tmp/pnhome" TMPDIR="$tmp/t"
+in_env() { # in_env <shell> <script>, with the fixture HOME and PATH (plus $extra_path first)
+	HOME="$tmp/home" PATH="${extra_path:-}$base_path" run "$1" "$2"
+}
+real_cli() { ln -sf "$cli" "$tmp/home/.local/bin/pr-notifier"; }
+
+stub() { # stub <name> <body>: a bash stub on PATH
+	printf '#!/usr/bin/env bash\n%s\n' "$2" >"$tmp/stubs/$1"
+	chmod +x "$tmp/stubs/$1"
+}
+# pgrep: -u <uid>, -f, and a pattern, matched with grep -E against the full
+# command lines in $STUB_DIR/procs (pid, uid, command; tab-separated).
+stub pgrep 'uid= full= pat=
+while [ $# -gt 0 ]; do
+	case $1 in -u) uid=$2; shift 2 ;; -f) full=1; shift ;; -*) echo "pgrep stub: $1" >&2; exit 3 ;; *) pat=$1; shift ;; esac
+done
+[ -n "$full" ] && [ -n "$pat" ] && [ -f "$STUB_DIR/procs" ] || exit 1
+rc=1
+while IFS="	" read -r pid u cmd; do
+	[ "$u" = "$uid" ] || continue
+	printf "%s\n" "$cmd" | grep -Eq -- "$pat" || continue
+	echo "$pid"; rc=0
+done <"$STUB_DIR/procs"
+exit $rc'
+# lsof: the -Fn listing of one pid's listening TCP sockets, from $STUB_DIR/lsof.<pid>.
+stub lsof 'pid= tcp= listen=
+while [ $# -gt 0 ]; do
+	case $1 in -p) pid=$2; shift 2 ;; -iTCP) tcp=1; shift ;; -sTCP:LISTEN) listen=1; shift ;; *) shift ;; esac
+done
+[ -n "$tcp" ] && [ -n "$listen" ] && [ -f "$STUB_DIR/lsof.$pid" ] || exit 1
+cat "$STUB_DIR/lsof.$pid"'
+# curl: http://127.0.0.1:<port>/healthz from $STUB_DIR/healthz.<port>; a file
+# reading 400 is an HTTP error (curl -f exits 22), no file a refused connection.
+stub curl 'for a in "$@"; do url=$a; done
+port=$(printf "%s" "$url" | sed -n "s#^http://127\.0\.0\.1:\([0-9]*\)/healthz\$#\1#p")
+[ -n "$port" ] && [ -f "$STUB_DIR/healthz.$port" ] || exit 7
+[ "$(cat "$STUB_DIR/healthz.$port")" != 400 ] || exit 22
+cat "$STUB_DIR/healthz.$port"'
+stub scutil '[ "$*" = "--get ComputerName" ] && [ -f "$STUB_DIR/computername" ] && cat "$STUB_DIR/computername"'
+stub hostname '[ "$*" = "-s" ] && [ -f "$STUB_DIR/hostname" ] && cat "$STUB_DIR/hostname"'
+
+# --- 1. the check before any lookup ------------------------------------------------
+check=$(extract_block "$md" 'antigravity status >/dev/null')
+record yes "check snippet found" "$([ -n "$check" ] && echo yes || echo no)"
+cat >"$tmp/old-notifier" <<'OLD_EOF'
+#!/usr/bin/env bash
+echo "usage: pr-notifier subscribe <owner>/<repo>#<n> [--session <id>]" >&2
+exit 2
+OLD_EOF
+chmod +x "$tmp/old-notifier"
+pn_path="$tmp/home/.local/bin/pr-notifier"
+for sh in $shells; do
+	rm -f "$pn_path"
+	record "no pr-notifier at $pn_path" "$sh: check: no notifier" "$(extra_path="$tmp/agybin:" in_env "$sh" "$check")"
+	ln -sf "$tmp/old-notifier" "$pn_path"
+	record "the pr-notifier at $pn_path has no Antigravity runner or wake (it predates #392)" \
+		"$sh: check: a notifier from before #392" "$(extra_path="$tmp/agybin:" in_env "$sh" "$check")"
+	real_cli
+	record "agy isn't on PATH" "$sh: check: no agy" "$(in_env "$sh" "$check")"
+	record ok "$sh: check: notifier with the runner, and agy" "$(extra_path="$tmp/agybin:" in_env "$sh" "$check")"
+done
+
+# --- 2. the lookup, against the real runner's status ---------------------------------
+# Launch records as the runner writes them (cmd_launch, cmd_turn), under
+# $PR_NOTIFIER_HOME/antigravity/<handle>/record.json.
+agy_home="$PR_NOTIFIER_HOME/antigravity"
+rec() { # rec <handle> <name or -> <dir> <conversation id or -> <launched_at>
+	mkdir -p "$agy_home/$1"
+	jq -n --arg h "$1" --arg n "$2" --arg d "$3" --arg c "$4" --arg at "$5" \
+		'{handle: $h, dir: $d, conversation_id: (if $c == "-" then null else $c end),
+		  spawner: null, allow: ["command(gh)", "command(git)"], print_timeout: 3600, plugin_root: null,
+		  launched_at: $at, turns: 1, turn: null, last: {n: 1, rc: 0, result: "ok"}, plugin: null}
+		 + (if $n == "-" then {} else {name: $n} end)' >"$agy_home/$1/record.json"
+}
+mkdir -p "$agy_home"
+chmod 700 "$agy_home"
+rec agy-00000001 "toolbox #26: fix it" "$launch_phys" conv-0001 2026-11-30T10:00:00Z
+rec agy-00000002 "toolbox #26: fix it" "$launch_phys" conv-0002 2026-11-30T10:05:00Z
+rec agy-00000003 "toolbox #26: fix it" "$launch_phys" - 2026-11-30T09:00:00Z
+rec agy-00000004 "toolbox #263: other" "$launch_phys" conv-0004 2026-11-30T09:30:00Z
+rec agy-00000005 "toolbox #26: fix it" "$tmp/elsewhere" conv-0005 2026-11-30T09:40:00Z
+rec agy-00000006 - "$launch_phys" conv-0006 2026-11-30T09:50:00Z
+# A live runner holds agy-00000001's lock: the runner checks the pid is alive
+# and its command line names agy-runner.
+bash -c 'sleep 120; :' agy-runner-test 2>/dev/null &
+runner_pid=$!
+mkdir "$agy_home/agy-00000001/lock"
+echo "$runner_pid" >"$agy_home/agy-00000001/lock/pid"
+
+lookup=$(extract_block "$md" 'antigravity status > "$records"' | sed 's/<prefix>/toolbox #26: /')
+record yes "lookup snippet found" "$([ -n "$lookup" ] && echo yes || echo no)"
+record 0 "the lookup's placeholder was filled" "$(printf '%s' "$lookup" | grep -c '<prefix>')"
+expected='[{"handle":"agy-00000003","class":"unstarted"},{"handle":"agy-00000001","class":"running"},{"handle":"agy-00000002","class":"resumable"}]'
+real_cli
+for sh in $shells; do
+	for d in "$tmp/launch/real" "$tmp/launch/link"; do
+		got=$(in_env "$sh" "launch_dir='$d'
+$lookup" | jq -c '[.[] | {handle, class}]')
+		record "$expected" "$sh: lookup from $(basename "$d"): running, resumable and unstarted, oldest first" "$got"
+	done
+	got=$(in_env "$sh" "launch_dir='$tmp/elsewhere-not-there'
+$lookup" 2>/dev/null | jq -c '[.[] | .handle]' 2>/dev/null)
+	record "[]" "$sh: lookup from a launch dir that doesn't exist matches nothing" "$got"
+done
+
+# --- 3. the wake and the launch reach the notifier intact ---------------------------
+cat >"$tmp/pn-stub" <<'PN_EOF'
+#!/usr/bin/env bash
+printf '[%s]\n' "$@" >"$STUB_DIR/pn-args"
+case $1 in
+wake) echo delivered ;;
+antigravity) cat >"$STUB_DIR/pn-stdin"; echo agy-0000000f ;;
+*) exit 2 ;;
+esac
+PN_EOF
+chmod +x "$tmp/pn-stub"
+wake=$(extract_block "$md" 'wake antigravity <handle>' | sed 's/<handle>/agy-00000002/')
+launch=$(extract_block "$md" 'antigravity launch --dir')
+record yes "wake and launch snippets found" "$([ -n "$wake" ] && [ -n "$launch" ] && echo yes || echo no)"
+# The prompt line is replaced with a prompt a shell would mangle.
+cat >"$tmp/prompt" <<'PROMPT_EOF'
+Fix it: $HOME and ${USER} and $(echo no) and `echo no` stay as written.
+"Double" and 'single' quotes, a \backslash, and a lone $ at the end $
+PROMPT_EOF
+launch=$(printf '%s\n' "$launch" | sed 's/<context> <desc>/toolbox #26: fix it/' |
+	awk -v f="$tmp/prompt" '$0 == "…prompt text, verbatim…" { while ((getline l < f) > 0) print l; next } { print }')
+record 0 "the launch's placeholders were filled" "$(printf '%s' "$launch" | grep -cE '<context>|…prompt')"
+for sh in $shells; do
+	ln -sf "$tmp/pn-stub" "$pn_path"
+	got=$(in_env "$sh" "$wake")
+	record "delivered|[wake][antigravity][agy-00000002]" "$sh: wake: its answer and arguments" \
+		"$got|$(tr -d '\n' <"$STUB_DIR/pn-args")"
+	rm -f "$STUB_DIR/pn-stdin"
+	got=$(in_env "$sh" "launch_dir='$tmp/launch/real'
+$launch")
+	record "agy-0000000f|[antigravity][launch][--dir][$tmp/launch/real][--name][toolbox #26: fix it]" \
+		"$sh: launch: its handle and arguments" "$got|$(tr -d '\n' <"$STUB_DIR/pn-args")"
+	record same "$sh: launch: the prompt arrives on stdin byte for byte" \
+		"$(cmp -s "$tmp/prompt" "$STUB_DIR/pn-stdin" && echo same || echo differs)"
+done
+
+# --- 4. where the owner can look ------------------------------------------------------
+where=$(extract_block "$md" "remote-control serve\$" |
+	sed 's/<handle> <handle>/agy-00000011 agy-00000012 agy-00000013 agy-00000014/')
+record yes "where-to-look snippet found" "$([ -n "$where" ] && echo yes || echo no)"
+record 0 "the where-to-look placeholder was filled" "$(printf '%s' "$where" | grep -c '<handle>')"
+uuid=00000000-0000-4000-8000-0000000000aa
+conv=0f1e2d3c-0000-4000-8000-000000000001
+rec agy-00000011 "toolbox look" "$launch_phys" "$conv" 2026-11-30T11:00:00Z
+rec agy-00000012 "toolbox look" "$launch_phys" - 2026-11-30T11:01:00Z
+rec agy-00000013 "toolbox look" "$launch_phys" 'bad](https://example.com/x' 2026-11-30T11:02:00Z
+# agy-00000014 has no record: status fails for it.
+st="$tmp/home/.gemini/antigravity-cli/antigravity_state.pbtxt"
+state_file() { # state_file <top-level uuid value>, after a nested and a longer-named field
+	cat >"$st" <<STATE_EOF
+seen_nuxs:  {
+  uids:  24
+  installation_uuid:  "11111111-1111-4111-8111-111111111111"
+}
+old_installation_uuid:  "22222222-2222-4222-8222-222222222222"
+agent_onboarding_completed:  AGENT_ONBOARDING_STATE_COMPLETE
+installation_uuid:  "$1"
+migrations:  {
+  key:  3
+  value:  MIGRATION_STATUS_COMPLETED
+}
+STATE_EOF
+}
+serve_up() { # the serve, as this user, with one port that errors and one that answers
+	printf '4242\t%s\t/opt/antigravity/bin/antigravity remote-control serve\n' "$me" >"$STUB_DIR/procs"
+	printf 'p4242\nf20\nn127.0.0.1:5001\nf21\nn127.0.0.1:5002\n' >"$STUB_DIR/lsof.4242"
+	echo 400 >"$STUB_DIR/healthz.5001"
+	echo '{"instanceId":"x","status":"ok"}' >"$STUB_DIR/healthz.5002"
+}
+reset_stubs() { rm -f "$STUB_DIR"/procs "$STUB_DIR"/lsof.* "$STUB_DIR"/healthz.* "$STUB_DIR"/computername "$STUB_DIR"/hostname; }
+link="https://antigravity.google.com/r/$uuid-v2?p=c%2F$conv%3Fproject%3Ddefault-cli-project"
+rest=$(printf 'agy-00000012\t-\nagy-00000013\t-\nagy-00000014\t-')
+with_link=$(printf 'agy-00000011\tlink\t%s\n%s' "$link" "$rest")
+local_form() { printf 'agy-00000011\tlocal\t%s\t%s\n%s' "$1" "$conv" "$rest"; }
+real_cli
+for sh in $shells; do
+	reset_stubs
+	serve_up
+	state_file "$uuid"
+	echo "Studio" >"$STUB_DIR/computername"
+	record "$with_link" "$sh: serve up, instance read: a link, and a dash for no or a bad conversation id" "$(in_env "$sh" "$where")"
+
+	echo 400 >"$STUB_DIR/healthz.5002"
+	record "$(local_form Studio)" "$sh: serve process whose ports don't answer ok: the local form" "$(in_env "$sh" "$where")"
+
+	reset_stubs
+	echo "Studio" >"$STUB_DIR/computername"
+	# Only a shell whose command line mentions the serve: the anchored match skips it.
+	printf '4343\t%s\t/bin/zsh -c agy remote-control serve > serve.log 2>&1 && pwd -P >| /tmp/cwd\n' "$me" >"$STUB_DIR/procs"
+	printf 'n127.0.0.1:5003\n' >"$STUB_DIR/lsof.4343"
+	echo '{"status":"ok"}' >"$STUB_DIR/healthz.5003"
+	record "$(local_form Studio)" "$sh: a shell that only mentions the serve isn't the serve" "$(in_env "$sh" "$where")"
+
+	reset_stubs
+	serve_up
+	echo "Studio" >"$STUB_DIR/computername"
+	printf '4242\t%s\t/opt/antigravity/bin/antigravity remote-control serve\n' "$((me + 1))" >"$STUB_DIR/procs"
+	record "$(local_form Studio)" "$sh: another user's serve doesn't count" "$(in_env "$sh" "$where")"
+
+	serve_up
+	state_file "not-a-uuid"
+	record "$(local_form Studio)" "$sh: an instance that isn't a UUID: the local form" "$(in_env "$sh" "$where")"
+	rm -f "$st"
+	record "$(local_form Studio)" "$sh: no state file: the local form" "$(in_env "$sh" "$where")"
+
+	state_file "$uuid"
+	rm -f "$STUB_DIR/computername"
+	echo "studio-host" >"$STUB_DIR/hostname"
+	rm -f "$STUB_DIR/procs"
+	record "$(local_form studio-host)" "$sh: no serve, no ComputerName: the host name" "$(in_env "$sh" "$where")"
+	printf 'Lab|s `Box`\n' >"$STUB_DIR/computername"
+	record "$(local_form "Labs Box")" "$sh: a pipe and backticks leave the machine's name" "$(in_env "$sh" "$where")"
+	rm -f "$STUB_DIR/computername" "$STUB_DIR/hostname"
+	record "$(local_form "this machine")" "$sh: no name at all" "$(in_env "$sh" "$where")"
+done
+
+# --- 5. SKILL.md routes the unit here ------------------------------------------------
+record yes "SKILL.md names the backend" "$(grep -q 'backends/antigravity.md' "$skill_md" && echo yes || echo no)"
+record yes "SKILL.md names the antigravity harness" "$(grep -q '`antigravity`' "$skill_md" && echo yes || echo no)"
+# The runner's interface the doc builds on, as this repo's pr-notifier states it.
+runner="$repo/plugins/pr-notifier/scripts/agy-runner.sh"
+record yes "the runner takes launch --dir and --name" \
+	"$(grep -q 'pr-notifier antigravity launch --dir <dir> \[--name <name>\]' "$runner" && echo yes || echo no)"
+record yes "the notifier takes wake <harness> <handle>" \
+	"$(grep -q 'pr-notifier wake <harness> <handle>' "$cli" && echo yes || echo no)"
+
+finish
