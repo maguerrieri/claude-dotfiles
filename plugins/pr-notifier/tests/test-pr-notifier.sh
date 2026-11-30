@@ -189,6 +189,14 @@ repos/*/commits/*)
 	# pr-wait.sh (#358): $STUB/commits-<last path segment>.json.
 	out=$(cat "$STUB/commits-${ep##*/}.json")
 	;;
+repos/*/rules/branches/*)
+	# The base branch's rulesets, for pr-wait.sh's required checks: none.
+	out='[]'
+	;;
+repos/*/branches/*)
+	# The base branch, with no protection.
+	out='{"name": "main", "protection": {"enabled": false}}'
+	;;
 repos/*/issues/*/comments)
 	# A POST is saved, one JSON line per comment, to $STUB/posts.
 	[ "$method" = POST ] || { echo "gh stub: $method $ep" >&2; exit 1; }
@@ -3893,7 +3901,7 @@ record 1 'an event without a PR: the header alone' \
 # The real pr-wait.sh, vendored, reads a green head through the gh stub.
 unset PR_NOTIFIER_PR_WAIT
 wreset
-jq -n '{number: 7, html_url: "https://github.com/o/r/pull/7", state: "open", merged_at: null, head: {sha: "'"$HA"'"}}' >"$STUB/pr-7.json"
+jq -n '{number: 7, html_url: "https://github.com/o/r/pull/7", state: "open", merged_at: null, head: {sha: "'"$HA"'"}, base: {ref: "main"}}' >"$STUB/pr-7.json"
 echo '{"total_count":1,"check_runs":[{"name":"test","status":"completed","conclusion":"success","check_suite":{"id":1}}]}' >"$STUB/commits-check-runs.json"
 echo '{"total_count":0,"check_suites":[]}' >"$STUB/commits-check-suites.json"
 echo '{"state":"success","statuses":[]}' >"$STUB/commits-status.json"
