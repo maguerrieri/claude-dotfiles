@@ -503,7 +503,9 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     whatever pushed the head in between (a CI fix, a restack, a conflict merge, an owner head, a
     rewrite or split a spawner called). The newest disposition comment therefore always holds
     every held finding still open, and FINISH Step 1's held-findings check reads only that one. A
-    held finding leaves the list once its fix lands or it is decided;
+    held finding leaves the list once its fix lands or it is decided. Until then, a hand-back
+    posts this comment with the carried lines even after a clean round, so `<m>` still counts
+    them;
   - rewrite the PR line with the count and `<m>`, the number of `agree, held` lines in that comment,
     then hand back at the usual reviewed-PR stopping point.
 
