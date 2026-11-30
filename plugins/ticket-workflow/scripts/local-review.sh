@@ -109,23 +109,33 @@
 # first line of the session's record of the review, with `<n>` left to fill in
 # (REVIEW_BOT, *Local reviewer*), then a last line with the state, which is
 # also the answer:
-#   local-review: done | failed | unsupported | withheld | timed out |
-#                 nothing to review
+#   local-review: done | failed | withheld | timed out | nothing to review |
+#                 usage error | unavailable: <cause> | refused: <why>
 #
-# Exit codes:
+# Exit codes. Only 6 may be recorded as the review being unavailable, which
+# passes the review gate, so it is only ever a cause of the reviewer's own
+# setup this script names on purpose, never one the change under review
+# could bring about. Every other ending, and any this list doesn't name,
+# keeps the gate shut.
 #   0  done: the reviewer exited 0 and wrote an answer, in <out>/review.out
 #   1  the reviewer failed: it exited non-zero, wrote nothing, or (Codex) its
 #      header doesn't show the read-only sandbox; the end of its log is on
 #      stderr
-#   2  a usage or setup error, something to fix (a bad rev or path, a reviewer
-#      that isn't installed or has tools outside its sandbox, an --out inside a
-#      git work tree); the last line `local-review: unsupported` when Codex's
-#      sandbox can't run the installed Codex, which no retry fixes
+#   2  usage error: the call is wrong (a bad rev, path or option, an --out
+#      inside a git work tree or a shared temporary directory). Fix the call
 #   3  withheld: the answer or the log held a credential-shaped string from
 #      outside the bundle, or stopped being a plain file. Don't open the
 #      .withheld file and don't run it again: tell the owner
-#   4  timed out: the reviewer was stopped, and what it wrote is kept
+#   4  timed out: the reviewer was stopped, and what it wrote is kept. Never
+#      unavailable: a change too big to review in time is one cause
 #   5  nothing to review: the scope's diff is empty
+#   6  unavailable: the reviewer's own setup can't run a review here (it isn't
+#      installed, or isn't logged in (Codex), its install is where its sandbox
+#      can't run it, agy has MCP servers or plugins or no usable jq for its
+#      gate), named on the last line
+#   7  refused: the change's files can't make the reviewer's copy (two paths
+#      landing on one file), or something failed that this script can't
+#      attribute. Tell the owner
 #
 # Written for macOS's /bin/bash 3.2 (no associative arrays, no "${arr[@]}" on
 # an array that can be empty under set -u). LOCAL_REVIEW_CODEX and
@@ -143,9 +153,24 @@ charter="$here/../skills/ticket-workflow/roles/reviewer.md"
 usage="usage: local-review.sh codex|agy [--base <rev>] [--head <rev>] [--file <path>]... [--context <path>]... [--focus <text>] [--max <n>] [--model <name>] [--effort <level>] [--timeout <dur>] [--out <dir>] [-C <repo dir>]"
 nl=$'\n'
 
-die() { # die <message>: exit 2, the message on stderr
+die() { # die <message>: the call's own mistake, exit 2, the message on stderr
 	echo "local-review.sh: $*" >&2
+	echo "local-review: usage error"
 	exit 2
+}
+unavailable() { # unavailable <cause>: the reviewer's own setup can't run a review here, exit 6
+	# The one ending a session may record as `unavailable`, which passes the
+	# gate, so only causes this script names on purpose reach it, and never one
+	# the change under review could bring about.
+	echo "local-review.sh: $*" >&2
+	echo "local-review: unavailable: $*"
+	exit 6
+}
+refuse() { # refuse <message>: the change's doing, or a failure this script can't attribute, exit 7
+	# The gate stays shut: a session records no `unavailable` line for it.
+	echo "local-review.sh: $*" >&2
+	echo "local-review: refused: $*"
+	exit 7
 }
 
 dur() { # dur <value>: prints the duration in seconds, or fails
@@ -230,24 +255,24 @@ case $reviewer in
 codex) bin=${LOCAL_REVIEW_CODEX:-codex} ;;
 agy) bin=${LOCAL_REVIEW_AGY:-agy} ;;
 esac
-found=$(command -v "$bin" 2>/dev/null) || die "$reviewer isn't installed here ('$bin' not found)"
-[ -f "$found" ] || die "$reviewer is not a file here ('$found')"
+found=$(command -v "$bin" 2>/dev/null) || unavailable "$reviewer isn't installed here ('$bin' not found)"
+[ -f "$found" ] || unavailable "$reviewer is not a file here ('$found')"
 case $found in /*) ;; *) found="$PWD/$found" ;; esac # it runs from the bundle
 # Canonical paths (no ., .. or symlinked directory), so the guard below
 # compares like with like.
-bindir=$(cd "$(dirname "$found")" && pwd -P) || die "can't resolve the directory of '$found'"
+bindir=$(cd "$(dirname "$found")" && pwd -P) || unavailable "can't resolve the directory of '$found'"
 realdir=$(cd "$(dirname "$(readlink -f "$found" 2>/dev/null || echo "$found")")" && pwd -P) ||
-	die "can't resolve where '$found' is installed"
+	unavailable "can't resolve where '$found' is installed"
 home=$(cd "${HOME:-/}" 2>/dev/null && pwd -P) || home=${HOME:-/}
 # Codex's sandbox must read these two directories to run its own binary, so
 # they can't be ones that hold this user's files: never /, the home directory
 # or an ancestor of it.
 if [ "$reviewer" = codex ]; then
 	for d in "$bindir" "$realdir"; do
-		case $d in /?*) ;; *) die "won't let the reviewer's sandbox read '$d' (not an absolute path below /)" ;; esac
-		case $home/ in "$d"/*) die "won't let the reviewer's sandbox read '$d', which holds the home directory" ;; esac
+		case $d in /?*) ;; *) unavailable "won't let the reviewer's sandbox read '$d' (not an absolute path below /)" ;; esac
+		case $home/ in "$d"/*) unavailable "won't let the reviewer's sandbox read '$d', which holds the home directory" ;; esac
 		# Nor inside it: a ~/.local/bin holds the user's own scripts too.
-		case $d/ in "$home"/*) die "won't let the reviewer's sandbox read '$d', inside the home directory; install codex outside it (Homebrew's cask is tested)" ;; esac
+		case $d/ in "$home"/*) unavailable "won't let the reviewer's sandbox read '$d', inside the home directory; install codex outside it (Homebrew's cask is tested)" ;; esac
 	done
 fi
 
@@ -277,21 +302,29 @@ for v in HOME USER LOGNAME SHELL TMPDIR LANG LC_ALL LC_CTYPE TERM CODEX_HOME \
 	esac
 	envs+=("$v=$value")
 done
-[ -r "$charter" ] || die "the reviewer's charter is missing: $charter"
+[ -r "$charter" ] || refuse "the reviewer's charter is missing: $charter"
+
+# A Codex that isn't logged in fails every review the same way, which is its
+# setup, so it's named here rather than read from a failed run. Its output can
+# name the account, so it isn't shown.
+if [ "$reviewer" = codex ]; then
+	env -i "${envs[@]}" "$found" login status >/dev/null 2>&1 ||
+		unavailable "codex isn't logged in here ('codex login status' failed)"
+fi
 
 # Antigravity has no switch to leave its MCP servers and plugins out of one
 # run, and their tools run outside its terminal sandbox, with this user's
 # access. So it runs only while it has none. Its tool gate (below) needs jq.
 if [ "$reviewer" = agy ]; then
 	env -i "${envs[@]}" sh -c 'command -v jq' >/dev/null 2>&1 ||
-		die "agy's tool gate needs jq, which isn't on PATH"
+		unavailable "agy's tool gate needs jq, which isn't on PATH"
 	# Their output isn't shown: a server's listing can hold its credentials.
 	tools=$(env -i "${envs[@]}" "$found" mcp list 2>&1)
 	[ "$tools" = "No MCP servers configured." ] ||
-		die "agy has MCP servers configured (or 'agy mcp list' failed), whose tools would run outside its sandbox; it reviews only with none"
+		unavailable "agy has MCP servers configured (or 'agy mcp list' failed), whose tools would run outside its sandbox; it reviews only with none"
 	tools=$(env -i "${envs[@]}" "$found" plugin list 2>&1)
 	[ "$tools" = "No plugins installed." ] ||
-		die "agy has plugins installed (or 'agy plugin list' failed), whose tools would run outside its sandbox; it reviews only with none"
+		unavailable "agy has plugins installed (or 'agy plugin list' failed), whose tools would run outside its sandbox; it reviews only with none"
 fi
 
 # --- the repository and the scope --------------------------------------------
@@ -321,9 +354,9 @@ if [ -n "$from" ]; then
 	# The files under review: every path the diff touches that still exists
 	# at the head (a deletion is in the diff alone).
 	under=$(g diff --name-only --diff-filter=d --no-ext-diff "$from" "$head_sha" -- "$@") ||
-		die "git diff failed for $from..$head_sha"
+		refuse "git diff failed for $from..$head_sha"
 	changed=$(g diff --name-only --no-ext-diff "$from" "$head_sha" -- "$@") ||
-		die "git diff failed for $from..$head_sha"
+		refuse "git diff failed for $from..$head_sha"
 	if [ -z "$changed" ]; then
 		echo "reviewer: $reviewer"
 		echo "head: $head_sha"
@@ -370,8 +403,8 @@ shared_tmp() { # shared_tmp <dir>: succeeds when <dir> is in a shared temporary 
 made=''
 if [ -z "$out" ]; then
 	cache=${XDG_CACHE_HOME:-$home/.cache}/local-review
-	(umask 077 && mkdir -p "$cache") || die "can't make $cache"
-	out=$(mktemp -d "$cache/run.XXXXXX") || die "can't make a directory in $cache"
+	(umask 077 && mkdir -p "$cache") || refuse "can't make $cache"
+	out=$(mktemp -d "$cache/run.XXXXXX") || refuse "can't make a directory in $cache"
 	made=yes
 else
 	if [ -e "$out" ]; then
@@ -396,11 +429,11 @@ if shared_tmp "$out"; then
 fi
 chmod 700 "$out" 2>/dev/null
 bundle="$out/bundle"
-mkdir -p "$bundle/files" || die "can't make $bundle"
+mkdir -p "$bundle/files" || refuse "can't make $bundle"
 # These paths go into Codex's TOML config and Antigravity's hooks.json as
 # quoted strings.
 for d in "$out" "$bindir" "$realdir"; do
-	case $d in *'"'* | *\'* | *'\'* | *[[:cntrl:]]*) die "can't pass the path '$d' to the reviewer's sandbox" ;; esac
+	case $d in *'"'* | *\'* | *'\'* | *[[:cntrl:]]*) refuse "can't pass the path '$d' to the reviewer's sandbox" ;; esac
 done
 
 # Antigravity's --sandbox confines its terminal, but its own tools run outside
@@ -417,10 +450,10 @@ if [ "$reviewer" = agy ]; then
 	# through PATH, a jq the reviewer planted in a directory it can write
 	# (its workspace, /tmp, a relative PATH entry) could answer for it.
 	jq_bin=$(env -i "${envs[@]}" sh -c 'command -v jq') && jq_bin=$(readlink -f "$jq_bin" 2>/dev/null || echo "$jq_bin")
-	case $jq_bin in /?*) ;; *) die "agy's tool gate needs jq at an absolute path, not '$jq_bin'" ;; esac
-	case $jq_bin in *'"'* | *\'* | *'\'* | *[[:cntrl:]]* | *' '*) die "can't put jq's path '$jq_bin' in agy's tool gate" ;; esac
-	! shared_tmp "$jq_bin" || die "won't let agy's tool gate run '$jq_bin', in a directory its sandbox can write"
-	case $jq_bin in "$out"/*) die "won't let agy's tool gate run '$jq_bin', in its own workspace" ;; esac
+	case $jq_bin in /?*) ;; *) unavailable "agy's tool gate needs jq at an absolute path, not '$jq_bin'" ;; esac
+	case $jq_bin in *'"'* | *\'* | *'\'* | *[[:cntrl:]]* | *' '*) unavailable "can't put jq's path '$jq_bin' in agy's tool gate" ;; esac
+	! shared_tmp "$jq_bin" || unavailable "won't let agy's tool gate run '$jq_bin', in a directory its sandbox can write"
+	case $jq_bin in "$out"/*) unavailable "won't let agy's tool gate run '$jq_bin', in its own workspace" ;; esac
 	gate=$(
 		cat <<'GATE_EOF'
 PATH=/usr/bin:/bin
@@ -435,10 +468,10 @@ fi
 GATE_EOF
 	)
 	gate=${gate//@JQ@/$jq_bin}
-	mkdir -p "$bundle/.agents" || die "can't make $bundle/.agents"
+	mkdir -p "$bundle/.agents" || refuse "can't make $bundle/.agents"
 	jq -n --arg cmd "$gate" \
 		'{"local-review-gate": {PreToolUse: [{matcher: "*", hooks: [{type: "command", command: $cmd, timeout: 10}]}]}}' \
-		>"$bundle/.agents/hooks.json" || die "can't write the agy tool gate"
+		>"$bundle/.agents/hooks.json" || refuse "can't write the agy tool gate"
 fi
 
 bpath() { # bpath <path>: where a repository path sits under files/
@@ -446,11 +479,12 @@ bpath() { # bpath <path>: where a repository path sits under files/
 	# workspace's .agents and .gemini directories, and a hook runs outside its
 	# sandbox. Whether it reads them below the workspace's root is untested, and
 	# a name list can't match every name a case-insensitive volume folds to one
-	# of them (`.Agents`), so for agy every directory of the change whose name
-	# starts with `.` gets `.pr` appended. Appending one suffix can't map two
-	# paths to one, and the prompt explains it.
+	# of them (`.Agents`), so for agy every file and directory name of the change
+	# that starts with `.` gets `.pr` appended. Appending one suffix to every such
+	# name, a file's included, can't map two paths to one, nor put a file where
+	# another path needs a directory, and the prompt explains it.
 	if [ "$reviewer" = agy ]; then
-		printf '%s\n' "$1" | LC_ALL=C awk -F/ -v OFS=/ '{ for (i = 1; i < NF; i++) if ($i ~ /^\./) $i = $i ".pr"; print }'
+		printf '%s\n' "$1" | LC_ALL=C awk -F/ -v OFS=/ '{ for (i = 1; i <= NF; i++) if ($i ~ /^\./) $i = $i ".pr"; print }'
 	else
 		printf '%s\n' "$1"
 	fi
@@ -461,14 +495,18 @@ copy() { # copy <path>: the file at the head, into the bundle at its path
 	case $nl$copied in *"$nl$1$nl"*) return 0 ;; esac # under review and context both
 	b=$(bpath "$1") || return 1
 	[ "$b" = "$1" ] || renamed=yes
-	# Two paths of the change that land on one file (names differing only in
-	# case, on a case-insensitive volume) would show the reviewer one of them.
+	# Two paths of the change that land on one file, or a file where another
+	# path needs a directory (names differing only in case, on a
+	# case-insensitive volume), would show the reviewer one of them, so the
+	# copy stops. Whatever stops it here, the change's files are the cause or
+	# may be.
 	if [ -e "$bundle/files/$b" ] || [ -L "$bundle/files/$b" ]; then
-		echo "local-review.sh: '$1' lands on a file another path of the change already wrote ('files/$b'), likely names that differ only in case on this volume. This is the change's doing, not the machine's: post no unavailable line, which would pass the gate; tell the owner." >&2
-		exit 2
+		refuse "'$1' lands on a file another path of the change already wrote ('files/$b'), likely names that differ only in case on this volume"
 	fi
 	dir=$(dirname "$b")
-	mkdir -p "$bundle/files/$dir" && g cat-file blob "$head_sha:$1" >"$bundle/files/$b" || return 1
+	mkdir -p "$bundle/files/$dir" 2>/dev/null ||
+		refuse "can't make 'files/$dir' for '$1': another path of the change holds a file there, likely names that differ only in case on this volume"
+	g cat-file blob "$head_sha:$1" >"$bundle/files/$b" || return 1
 	copied="$copied$1$nl"
 }
 nfiles=0
@@ -480,7 +518,7 @@ while IFS= read -r p; do
 		skipped="$skipped- \`$p\`$nl"
 		continue
 	fi
-	copy "$p" || die "can't copy '$p' at $head_sha"
+	copy "$p" || refuse "can't copy '$p' at $head_sha"
 	nfiles=$((nfiles + 1))
 	listed="$listed- \`$p\`$nl"
 done <<EOF
@@ -490,7 +528,7 @@ ncontext=0
 clisted=''
 while IFS= read -r p; do
 	[ -n "$p" ] || continue
-	copy "$p" || die "can't copy '$p' at $head_sha"
+	copy "$p" || refuse "can't copy '$p' at $head_sha"
 	ncontext=$((ncontext + 1))
 	clisted="$clisted- \`$p\`$nl"
 done <<EOF
@@ -498,14 +536,14 @@ $contexts
 EOF
 if [ -n "$from" ]; then
 	g diff --no-color --no-ext-diff --no-textconv "$from" "$head_sha" -- "$@" >"$bundle/changes.diff" ||
-		die "git diff failed for $from..$head_sha"
+		refuse "git diff failed for $from..$head_sha"
 	deleted=$(g diff --name-only --diff-filter=D --no-ext-diff "$from" "$head_sha" -- "$@")
 fi
 
 # --- the prompt ---------------------------------------------------------------
 
 rules=$(awk '/<!-- reviewer-rules:end -->/ { f = 0 } f { print } /<!-- reviewer-rules:start -->/ { f = 1 }' "$charter")
-[ -n "$rules" ] || die "the reviewer's rules are missing from $charter"
+[ -n "$rules" ] || refuse "the reviewer's rules are missing from $charter"
 scope_files=''
 [ $# -eq 0 ] || scope_files=", limited to the files listed below"
 {
@@ -523,7 +561,7 @@ scope_files=''
 		printf -- '- `.agents/`: this harness'\''s guard on your tools, which lets you use the terminal only. Not part of the change.\n'
 	fi
 	if [ -n "$renamed" ]; then
-		printf -- '- A directory of the change whose name starts with `.` is under `files/` with `.pr` appended (`.github` as `.github.pr`), so this harness never reads one as its own config. Cite its repository path.\n'
+		printf -- '- A file or directory of the change whose name starts with `.` is under `files/` with `.pr` appended (`.github` as `.github.pr`, `.env` as `.env.pr`), so this harness never reads one as its own config. Cite its repository path.\n'
 	fi
 	printf '\n'
 	if [ "$nfiles" -gt 0 ]; then
@@ -556,7 +594,7 @@ EOF
 	# before it otherwise, a Unicode space or a quote included. The second pass
 	# catches the second of two adjacent ones.
 } | LC_ALL=C sed -E -e 's/(^|[^A-Za-z0-9./_-])@/\1＠/g' -e 's/(^|[^A-Za-z0-9./_-])@/\1＠/g' \
-	>"$out/prompt.txt" || die "can't write $out/prompt.txt"
+	>"$out/prompt.txt" || refuse "can't write $out/prompt.txt"
 
 # --- the run -------------------------------------------------------------------
 
@@ -753,20 +791,27 @@ if [ -n "$withheld" ]; then
 	exit 3
 fi
 if [ "$status" = timeout ]; then
+	# Never `unavailable`: a change too big to review in time is one cause, and
+	# Codex writes its answer only at the end, so an empty answer can't tell a
+	# reviewer that never started from one the change kept busy.
 	echo "local-review.sh: $reviewer timed out after $timeout; what it wrote is in $out" >&2
 	echo "local-review: timed out"
 	exit 4
 fi
 # Codex's sandbox helper re-runs the binary, which fails this way when the
 # profile can't reach where Codex is installed: a layout to support, not a
-# failed review to retry. Only Codex's own error line counts, with no answer
-# written, since the log also echoes the PR's text.
+# failed review to retry. It fails while Codex creates its session, before its
+# first turn (a `user` line in its log), and the log echoes the PR's text only
+# from that turn on, so only an error line before it counts, with no answer
+# written: a PR that plants the line and then makes the run fail can't end
+# this way.
 if [ "$reviewer" = codex ] && [ "$status" -ne 0 ] && [ -z "$(tr -d '[:space:]' <"$out/review.out")" ] &&
-	grep -qE "fs sandbox helper failed with status .*sandbox-exec: execvp\(\) of '[^']*' failed" "$out/review.err" 2>/dev/null; then
-	echo "local-review.sh: Codex's sandbox couldn't run Codex from $bindir or $realdir: this install layout isn't supported yet (tested: Homebrew's codex cask); the end of its log ($out/review.err):" >&2
+	awk '$0 == "user" { exit }
+		/fs sandbox helper failed with status .*sandbox-exec: execvp\(\) of .* failed/ { found = 1 }
+		END { exit !found }' "$out/review.err" 2>/dev/null; then
+	echo "local-review.sh: the end of Codex's log ($out/review.err):" >&2
 	tail -n 5 "$out/review.err" >&2
-	echo "local-review: unsupported"
-	exit 2
+	unavailable "Codex's sandbox couldn't run Codex from $bindir or $realdir: this install layout isn't supported yet (tested: Homebrew's codex cask)"
 fi
 failed=''
 if [ "$status" -ne 0 ]; then
