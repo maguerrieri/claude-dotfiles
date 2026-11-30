@@ -960,7 +960,9 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     reviewer the line names its newest `Local review:` comment from the tree's login, which must
     name the PR's head while that reviewer's coverage holds. That comment is one of three: a
     record with a line for each of its `<n>` findings and no `fixing` line, since fixes that
-    haven't landed leave the head unfinished and the head they land on needs its own review; an
+    haven't landed leave the head unfinished and the head they land on needs its own review, and
+    with `agree, held` lines only under a valid cap marker (below), since below the cap a finding
+    agreed with is fixed, not held; an
     `unavailable` line; or a `not needed` line whose cited head has this reviewer's record or
     `unavailable` line. Without `+ cloud` this stands in for gate (2)'s alternatives, but a cloud
     review the PR has anyway still needs gate (2) as the steps above define it. With `+ cloud`,
