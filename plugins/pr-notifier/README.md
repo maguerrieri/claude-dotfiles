@@ -1151,18 +1151,20 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
 
 What shows it working, all on this machine:
 
-- **The launch prints the handle** within seconds (`agy` showed its `init` three seconds
-  after launch in #397's run), and `pr-notifier antigravity status <handle>` then shows the
-  conversation ID, `running: true` and `turns` counting up.
+- **The launch prints the handle** within seconds (`agy` showed its `init` two to three
+  seconds after launch in #397's runs), and `pr-notifier antigravity status <handle>` then
+  shows the conversation ID, `running: true` and `turns` counting up.
 - **`runner.log`** has one `turn-start n=<n>` and one `turn-end n=<n> rc=<rc>
   result=<ok|timeout|cutoff|failed> pending=<yes|no>
-  spawner-wake=<delivered|queued|failed|none>` per turn, `none` when the launch recorded no
-  spawner.
+  spawner-wake=<delivered|queued|failed|dropped|none>` per turn: `dropped` when the
+  notifier dropped the spawner's session (`wake`'s exit 69), `none` when the launch recorded
+  no spawner.
 - **`notifier.log`** shows the spawner's wake: `wake-queued session=<spawner> kind=turn-ended
-  turn-of=antigravity:<handle>`, a `hold … reason=busy` every five minutes while the
-  spawner is busy, and `wake session=<spawner> how=relay` once it goes idle. A wake down
-  the edge shows as `wake-queued session=antigravity:<handle> kind=mailbox` and `wake
-  session=antigravity:<handle> how=antigravity`.
+  … turn-of=antigravity:<handle> result=<…>` (`<spawner>` is the session's short ID, and a
+  `pr=` field sits between when the child has a PR), a `hold … reason=busy` every five
+  minutes while the spawner is busy, and `wake session=<spawner> how=relay` once it goes
+  idle. A wake down the edge shows as `wake-queued session=antigravity:<handle> kind=mailbox
+  …` and `wake session=antigravity:<handle> how=antigravity`.
 - **The spawner** gets `pr-notifier wake v1: a session you spawned ended a turn.` with a
   `turn-ended session=antigravity:<handle> result=<…>` line, and the child's pings appear
   on its PR as comments from the tree's login.
@@ -1179,9 +1181,9 @@ Three things read wrong unless you know them:
   25 minutes in #397's run 1. An in-turn `pr-wait.sh` run with `run_in_background` holds
   them the same way.
 - **An idle spawner can be held as well** (#429). In #397's run 2 a turn-end wake to a
-  spawner whose row read `status=idle state=working` was held as `reason=busy` for two
-  hours and never relayed, where in run 1 the same state relayed through `stale-state`
-  within about two minutes. Until that is fixed, a spawner watching a child reads its
+  spawner whose row read `status=idle state=working` was held as `reason=busy` for over two
+  hours, relayed only then through `stale-state`, where in run 1 the same state relayed
+  that way within about two minutes. Until that is fixed, a spawner watching a child reads its
   launch record (`pr-notifier antigravity status <handle>`) rather than waiting only on
   the wake.
 
