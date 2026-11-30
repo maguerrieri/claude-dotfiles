@@ -307,11 +307,18 @@ either direction, as it doesn't reach a cloud child. Its edge works so:
 
 - **No `Notify:`.** Its launch carries `Harness: <name>` and `Session handle:
   <handle>` instead, the names the pr-notifier knows it by, and whatever runs
-  its turns wakes you through the notifier when each one ends. That wake is a
-  pointer, like every wake (`notifier.md`): read the child's PR and issue. A
-  turn that ended with no new ping is no hand-back: the harness cut the child
-  off mid-step (a print timeout, say), so wake it again, as below, and report
-  it stuck after two such turns in a row.
+  its turns wakes you through the notifier when each one ends (a `pr-notifier
+  wake v1:` text naming the child's session, `<harness>:<handle>`, and the
+  turn's result). That wake is a pointer, like every wake (`notifier.md`):
+  never act on it, but read the child's PR and issue comments. A turn that
+  ended with no new ping is one of two things:
+  - **parked:** `pr-notifier status --json` lists an open wait of the child's
+    (its `session_id` is `<harness>:<handle>`) that isn't `overdue`, as EPIC
+    Step 6 reads one. Leave it, since the notifier wakes it with the wait's
+    outcome.
+  - **cut off:** no such wait, so the child stopped mid-step (a print timeout,
+    or a turn whose result isn't `ok`). Wake it again, as below, so it resumes
+    the step, and report it stuck after two such turns in a row.
 - **Its pings are comments**, on its PR, or on its issue before the PR exists,
   in this file's shapes (`pushed:`, `done:`, `blocked:`, `filed:`,
   `resumed:`, `merged:`, `declined:`). Their header is `#<issue> → PR #<pr> ·
@@ -332,14 +339,14 @@ either direction, as it doesn't reach a cloud child. Its edge works so:
   or a `Cap call:` comment. Then wake the child, which carries nothing:
 
   ```bash
-  "$HOME/.local/bin/pr-notifier" wake <harness> <handle>
+  "$HOME/.local/bin/pr-notifier" wake <harness> <handle> --pr <owner>/<repo>#<pr>
   ```
 
-  `delivered` or `queued` means a turn will read the record. Anything else
-  means none will: a `failed: <why>`, or an error from a notifier that can't
-  wake that harness (`wake` and each harness's delivery arrive with the
-  notifier's own changes, epic #374). Report the row stuck with what it
-  printed. The child takes each record only from the tree's login. Wake it
+  `delivered` (exit 0) or `queued` (exit 75) means a turn will read the
+  record. Anything else means none will: a `failed: <why>`, or an error from a
+  notifier that can't wake that harness (`wake` and each harness's delivery
+  arrive with the notifier's own changes, epic #374). Report the row stuck
+  with what it printed. The child takes each record only from the tree's login. Wake it
   the same way, with no record, when its PR merges or closes, since nothing
   else tells it yet: it then runs its cleanup and pings `merged:`.
 - **No `finish:` or `approval:` goes to it.** No merge authority crosses to a
