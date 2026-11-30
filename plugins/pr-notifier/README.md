@@ -450,7 +450,12 @@ since only a yes is cached), and, when GraphQL shows an edit, whose last editor 
 accepted as well. Each item's text is capped (`owner_text_cap`),
 the wake's in all (`owner_text_budget`), and it is cleaned of control and invisible
 characters, with every line prefixed `> `, so no line of it can pass for a line of the
-template.
+template. Two more things keep a quote to the owner's own words and nothing else. The
+lines the owner quoted from someone else (markdown blockquote lines, as GitHub's quote
+reply writes them, and the lines that continue them) are left out, and the quote is
+marked `text=truncated`. And every at sign is made fullwidth (U+FF20), because Claude
+Code attaches the file that an at sign followed by a path names to a prompt that
+mentions it, and a wake is a prompt.
 
 The quoted text is GraphQL's, never REST's: the body returned in the same read as the
 item's `lastEditedAt` and `editor`, so the text and the editor it was checked against

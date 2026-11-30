@@ -116,6 +116,21 @@ def class($i):
 def record($i; $verdict; $reason):
   {key: $i.key, actor: ($i.actor // ""), verdict: $verdict, reason: $reason};
 
+# A body without the words it quotes from someone else, as {text, dropped}.
+# GitHub's quote reply puts another author's text in the owner's comment as
+# markdown blockquote lines, and the owner check vouches for the comment's
+# author, not for whom it quotes. So a line whose first character after any
+# indentation is ">" is dropped, and so is every line after it up to the next
+# blank one, which markdown reads as the same quoted paragraph. Lines end as
+# markdown ends them: LF, CR, or both.
+def unquoted:
+  reduce (gsub("\r\n?"; "\n") | split("\n"))[] as $l ({keep: [], quoting: false, dropped: false};
+    if ($l | test("\\A[ \\t]*>")) then .quoting = true | .dropped = true
+    elif ($l | test("\\A[ \\t]*\\z")) then .quoting = false | .keep += [$l]
+    elif .quoting then .
+    else .keep += [$l] end)
+  | {text: (.keep | join("\n")), dropped};
+
 ($psf[0] // {}) as $ps
 | ($ps.seen // []) as $seen
 | ($seen | map({(.): true}) | add // {}) as $seenset
@@ -157,8 +172,9 @@ def record($i; $verdict; $reason):
     else empty end;
 # The owner's text for an item whose author the owner check accepted: the
 # body GraphQL returned, read in the same query as its last edit and editor,
-# when it was never edited or its last editor passes the check too. REST's
-# times play no part. {text_unverified} for an owner's item GraphQL didn't
+# when it was never edited or its last editor passes the check too, less any
+# lines it quotes from someone else (unquoted), whose loss marks the text
+# cut. REST's times play no part. {text_unverified} for an owner's item GraphQL didn't
 # return (a failed read, no node id) or that someone else, or an editor
 # GraphQL can't name, last edited; {} for anyone else's.
   def owner_text($i):
@@ -167,7 +183,8 @@ def record($i; $verdict; $reason):
       | if $ed == null or ($ed.body | type) != "string" then {text_unverified: true}
         elif $ed.edited_at != null and (($ed.login // "") == "" or (owner_ok({actor: $ed.login, type: ($ed.type // "")}) | not))
         then {text_unverified: true}
-        else {text: $ed.body[0:$text_store], text_cut: (($ed.body | length) > $text_store)} end
+        else ($ed.body | unquoted) as $u
+          | {text: $u.text[0:$text_store], text_cut: ($u.dropped or ($u.text | length) > $text_store)} end
     end;
 # Who and when, as the wake shows it: the item's creation, and its last
 # update when that differs: the later of REST's updated_at and the
