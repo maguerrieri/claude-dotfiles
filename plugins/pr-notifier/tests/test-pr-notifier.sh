@@ -2052,6 +2052,62 @@ nt $((UWAKE + 70)) check
 record '0|0|yes' 'a reset wake whose session now reads terminal is dropped at delivery' \
 	"$(wakes)|$(held)|$(logged 'usage-skip session=aaaaaaaa kind=interactive')"
 
+# The final self-review of b66bc86, landed on the owner's word: a usage
+# hold waits the wake only. A session whose row is gone is still dropped
+# after hold_bound, before its reset, since a deleted session can't be woken.
+reset
+CLAUDE_CODE_SESSION_ID=$SID nt "$T0" usage-watch >/dev/null
+cutoff "$SID" "$CUT" "$RESET"
+agents "$(agent stopped "$SID2")"
+timeline 7 "$(comment 7 101 mari User "$T1")"
+nt "$T" check
+record 1 'a usage-held session with no row: its event is held' "$(held)"
+nt $((T + 1801)) check
+record '0|0||' 'and after hold_bound, before its reset, it is dropped, watch and all' "$(wakes)|$(held)|$(subs)|$(watches)"
+record yes 'logged' "$(logged 'drop session=aaaaaaaa reason=session-gone gone=30m')"
+# A watch with no held events at all, which deliver never reads, goes the
+# same way once its reset passes.
+ureset
+cutoff "$SID" "$CUT" "$RESET"
+agents "$(agent stopped "$SID2")"
+nt $((CUT + 10)) check
+nt "$UWAKE" check
+record aaaaaaaa 'a watch alone, with no row at its reset, is kept for hold_bound' "$(watches)"
+nt $((UWAKE + 1801)) check
+record '|0' 'then dropped, unwoken' "$(watches)|$(wakes)"
+# A relay taken late is confirmed while the hold lasts: the merge wake the
+# session took just before its turn ran into the limit ends the PR's
+# subscription now, not at the reset with a second merge wake.
+reset
+CLAUDE_CODE_SESSION_ID=$SID nt "$T0" usage-watch >/dev/null
+settings '{"relay_wait":0}'
+agents "$(agent idle-blocked)"
+echo held >"$STUB/relay.mode"
+pr 7 merged "$T1"
+nt "$T" check
+record 1 'the merge wake is relayed, unconfirmed' "$(relays)"
+jq -cn --arg t "$(iso $((T + 2)))" '{type: "user", origin: {kind: "peer", msg_id: "m-1"}, timestamp: $t,
+	isSidechain: false, message: {content: "the merge wake"}}' >>"$HOME/.claude/projects/p/$SID.jsonl"
+cutoff "$SID" $((T + 3)) $((T + 3600))
+nt $((T + 60)) check
+record yes "a held session's late relay is confirmed" "$(logged 'wake session=aaaaaaaa how=relay-late')"
+record '|0|1' 'so the subscription ends now, with no second wake' "$(subs)|$(held)|$(relays)"
+# Claude Code's own replies (model <synthetic>, no API error, such as "No
+# response requested.") are no model call: one after a cut-off leaves the
+# cut-off standing, and the hook's watch with it.
+reset
+nt "$T0" unsubscribe o/r#7 --session "$SID" >/dev/null
+cutoff "$SID" "$CUT" "$RESET"
+hookrun "$CUT" "$SID" rate_limit
+nt $((CUT + 10)) check
+jq -cn --arg t "$(iso $((CUT + 60)))" '{type: "assistant", uuid: "syn-1", timestamp: $t, isSidechain: false, isApiErrorMessage: false,
+	message: {model: "<synthetic>", role: "assistant", content: [{type: "text", text: "No response requested."}],
+	          usage: {input_tokens: 0, output_tokens: 0}}}' >>"$HOME/.claude/projects/p/$SID.jsonl"
+nt $((CUT + 120)) check
+record aaaaaaaa 'a synthetic reply after a cut-off keeps the auto watch' "$(watches)"
+nt "$UWAKE" check
+record 1 'and the reset wake goes' "$(wakes)"
+
 # Not cut-offs: an API rate limit with no reset, and a subagent's limit.
 ureset
 jq -cn --arg t "$(iso "$CUT")" '{type: "assistant", uuid: "api429", timestamp: $t, isSidechain: false,
@@ -2337,6 +2393,20 @@ CLAUDE_CODE_SESSION_ID=$SID nt "$T0" subscribe o/r#7 >/dev/null
 out=$(nt "$T0" unsubscribe o/r#7 --session "$SID" --with-usage-watch)
 record "|pr-notifier: unsubscribed aaaaaaaa from o/r#7, and stopped watching it for a usage-limit reset" \
 	'--with-usage-watch drops both, and says so' "$(subs)$(watches)|$out"
+# But only with the session's last subscription, as a final wake drops it:
+# one still subscribed to another PR is still at work (the final
+# self-review of b66bc86, landed on the owner's word).
+pr 8 open
+timeline 8
+CLAUDE_CODE_SESSION_ID=$SID nt "$T0" usage-watch >/dev/null
+CLAUDE_CODE_SESSION_ID=$SID nt "$T0" subscribe o/r#7 >/dev/null
+CLAUDE_CODE_SESSION_ID=$SID nt "$T0" subscribe o/r#8 >/dev/null
+out=$(nt "$T0" unsubscribe o/r#7 --session "$SID" --with-usage-watch)
+record "o/r#8@aaaaaaaa|aaaaaaaa|pr-notifier: unsubscribed aaaaaaaa from o/r#7" \
+	'--with-usage-watch keeps the watch while another subscription stays' "$(subs)|$(watches)|$out"
+out=$(nt "$T0" unsubscribe o/r#8 --session "$SID" --with-usage-watch)
+record "||pr-notifier: unsubscribed aaaaaaaa from o/r#8, and stopped watching it for a usage-limit reset" \
+	'and drops it with the last' "$(subs)|$(watches)|$out"
 
 # A PR's final wake that ends a session's last subscription ends its usage watch too.
 reset

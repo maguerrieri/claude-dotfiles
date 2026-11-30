@@ -122,6 +122,9 @@ record "pr-subscription: pr-notifier isn't installed here ($tmp/home/.local/bin/
 record "" "no notifier installed: nothing on stderr" "$(cat "$tmp/err")"
 run CLAUDE_CODE_SESSION_ID=$sid -- unsubscribe o/r#1
 record 0 "no notifier installed: unsubscribe skips too" "$rc"
+run CLAUDE_CODE_SESSION_ID=$sid -- usage-unwatch
+record "0 pr-subscription: pr-notifier isn't installed here ($tmp/home/.local/bin/pr-notifier), so the usage watch wasn't dropped" \
+	"no notifier installed: usage-unwatch says so, with no PR wording" "$rc $out"
 mv "$tmp/stub.away" "$stub"
 
 # The stable path, and only the stable path: no notifier there means none.

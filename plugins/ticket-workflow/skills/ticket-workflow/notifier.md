@@ -122,7 +122,7 @@ bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/pr-subscription.sh" unsubscribe <
 
 Where a FINISH leaves the cleanup to the child (a stacked child's PR landed from the owner's session: the FINISH intro; EPIC Step 7 landing a local child's layer: `phases/epic.md`), it unsubscribes nobody, so the child keeps its subscription and its merge wake runs that cleanup. A cloud session never subscribed.
 
-**`unsubscribe` drops the same session's usage watch too** (*Usage-limit reset wake*), in the same notifier call, since a session done with its PR is done with its issue's work. A session with no PR has only the watch, which `usage-unwatch` drops:
+**`unsubscribe` drops the same session's usage watch too** (*Usage-limit reset wake*), in the same notifier call, when that was the session's last subscription, since a session done with every PR it watched is done with its issue's work. A session with no PR has only the watch, which `usage-unwatch` drops:
 
 ```bash
 bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/pr-subscription.sh" usage-unwatch

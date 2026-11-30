@@ -540,21 +540,25 @@ sessions), never by spending an allowance to cause one:
   going again, or after `hold_bound` with no cut-off in the transcript (an API 429 fires
   the hook too), and the next cut-off signs the session up again. `usage-watch`, run by
   hand, makes a **standing** watch instead, which only an unwatch ends. `usage-unwatch`
-  drops either, and so does `unsubscribe --with-usage-watch`, under the same lock, which
-  ticket-workflow's `pr-subscription.sh unsubscribe` passes; both cancel a sign-up no check
-  has taken in yet, so a replaced session isn't watched again. The notifier's own
-  retirement of an auto watch keeps one, since a sign-up still waiting then came after
-  that check took the others in: a newer cut-off's. The notifier drops a watch
-  along with its session (no row for `hold_bound`, or a cwd that's gone: *Delivery*), with
-  its last subscription when a PR's final wake ends that, and when the session's
-  transcript stays missing for `hold_bound`.
+  drops either, and so does `unsubscribe --with-usage-watch` when that ends the session's
+  last subscription (a session still subscribed to another PR is still at work), under the
+  same lock, which ticket-workflow's `pr-subscription.sh unsubscribe` passes; both cancel a
+  sign-up no check has taken in yet, so a replaced session isn't watched again. The
+  notifier's own retirement of an auto watch keeps one, since a sign-up still waiting then
+  came after that check took the others in: a newer cut-off's. The notifier drops a watch
+  along with its session (no row for `hold_bound`, or a cwd that's gone: *Delivery*), a
+  usage hold notwithstanding, and for a watched session with no held events once its reset
+  has passed; with its last subscription when a PR's final wake ends that; and when the
+  session's transcript stays missing for `hold_bound`.
 - **Reading.** Each check reads each watched session's newest transcript file, at most
   once a `usage_interval`: its last megabyte, for the last `user` or `assistant` entry not
   on a sidechain. A cut-off (the entry above, with a numeric `resetsAt`) is recorded with
   its limit, its reset and its time. A model's reply (an assistant entry that isn't an API
-  error) clears it, since a model call went through. Anything else changes nothing: a user
-  turn still waiting for its reply (the wake itself, which may yet run into a limit),
-  another API error, or a tail with no turn in it.
+  error) clears it, since a model call went through. A reply Claude Code writes itself
+  (model `<synthetic>`, such as `No response requested.`) is no model call, so it's
+  skipped and the turn before it decides. Anything else changes nothing: a user turn still
+  waiting for its reply (the wake itself, which may yet run into a limit), another API
+  error, or a tail with no turn in it.
 - **Holding.** While a watched session's limit hasn't reset, delivery holds its PR events
   (`hold … reason=usage-limit <limit> until <time>`) instead of waking it into the limit,
   where the wake would be lost, and after the reset until its reset wake lands: while its
@@ -564,7 +568,9 @@ sessions), never by spending an allowance to cause one:
   reported stale, however long the limit lasts; the hold after them (the stagger's, a busy
   session's) is an ordinary one, whose clock starts when the wait ends, and can go stale
   after `hold_bound`. A cut-off no reset wake will follow (a terminal session's, or one
-  past `usage_rehits`) holds them only until the reset.
+  past `usage_rehits`) holds them only until the reset. Only the wake waits: a relay
+  the session took late is still confirmed (so a merged PR's subscription ends then, not
+  at the reset), and a session with no row is still dropped after `hold_bound`.
 - **Waking.** Once `resetsAt` plus `usage_slack` has passed (and never sooner than five
   minutes after the cut-off itself, in case a reset was already past), a `usage-reset`
   event joins the session's held events and goes through the usual delivery: a relay to a
