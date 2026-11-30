@@ -9,6 +9,7 @@ on:
       - "plugins/ticket-workflow/skills/**"
       - "plugins/spawn/**"
       - "plugins/pr-notifier/bin/pr-notifier"
+      - "plugins/pr-notifier/lib/**"
       - "plugins/pr-notifier/scripts/agy-runner.sh"
       - ".github/workflows/ticket-workflow-ci.yml"
   pull_request:
@@ -19,6 +20,7 @@ on:
       - "plugins/ticket-workflow/skills/**"
       - "plugins/spawn/**"
       - "plugins/pr-notifier/bin/pr-notifier"
+      - "plugins/pr-notifier/lib/**"
       - "plugins/pr-notifier/scripts/agy-runner.sh"
       - ".github/workflows/ticket-workflow-ci.yml"
 

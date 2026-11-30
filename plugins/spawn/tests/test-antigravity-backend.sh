@@ -16,8 +16,10 @@
 #   dir's physical path match (so a launch dir reached through a symlink still
 #   does), a prefix ending at its delimiter doesn't match a longer ID, and
 #   matches sort oldest first; a launch dir that doesn't resolve, a listing
-#   that fails and one that isn't JSON each print a `lookup failed:` line,
-#   never an empty match that would read as "launch fresh";
+#   that fails, one that writes to stderr (the runner skips a record it can't
+#   read and still exits 0 when that record isn't the last), and one that
+#   isn't a JSON array (not JSON, empty, an object) each print a `lookup
+#   failed:` line, never an empty match that would read as "launch fresh";
 # - the wake and the launch reach the notifier with their arguments intact,
 #   and the launch hands the prompt over on stdin byte for byte, with every
 #   `$`, backtick and quote in it unexpanded;
@@ -26,7 +28,8 @@
 #   has its shape, and a process of this user's whose command line ends
 #   `remote-control serve` has a local port answering /healthz with
 #   status ok; otherwise it gives the machine's name and the conversation id,
-#   or a dash when the record has no conversation;
+#   a dash when the record has no conversation, and `?` when the runner has
+#   no record for the handle;
 # - SKILL.md sends an antigravity unit to the backend.
 #
 # Runs the snippets under bash, and under zsh too when it's installed (the Bash
@@ -120,6 +123,12 @@ printf '#!/usr/bin/env bash\necho "pr-notifier: no installed pr-notifier plugin 
 chmod +x "$tmp/missing-plugin"
 mkdir -p "$tmp/broken/antigravity/agy-0000000b"
 printf '{"handle": "agy-0000000b", "dir": ' >"$tmp/broken/antigravity/agy-0000000b/record.json"
+# The same broken record listed before a good one: the runner skips it with an
+# error on stderr and exits 0, so only its stderr shows the listing is short.
+mkdir -p "$tmp/mixed/antigravity/agy-0000000a" "$tmp/mixed/antigravity/agy-0000000c"
+cp "$tmp/broken/antigravity/agy-0000000b/record.json" "$tmp/mixed/antigravity/agy-0000000a/record.json"
+printf '{"handle": "agy-0000000c", "name": "toolbox #26: fix it", "dir": "/nowhere", "launched_at": "2026-11-30T08:00:00Z"}\n' \
+	>"$tmp/mixed/antigravity/agy-0000000c/record.json"
 pn_path="$tmp/home/.local/bin/pr-notifier"
 for sh in $shells; do
 	rm -f "$pn_path"
@@ -137,6 +146,9 @@ for sh in $shells; do
 	got=$(PR_NOTIFIER_HOME="$tmp/broken" extra_path="$tmp/agybin:" in_env "$sh" "$check")
 	case $got in "the pr-notifier at $pn_path failed (exit "[1-9]*"): "?*) got=failed ;; esac
 	record failed "$sh: check: a broken launch record is a failure, with its message" "$got"
+	got=$(PR_NOTIFIER_HOME="$tmp/mixed" extra_path="$tmp/agybin:" in_env "$sh" "$check")
+	case $got in "the pr-notifier at $pn_path failed (exit 0): "?*) got=failed ;; esac
+	record failed "$sh: check: a broken record the runner skips with exit 0 is still a failure" "$got"
 done
 
 # --- 2. the lookup, against the real runner's status ---------------------------------
@@ -170,7 +182,10 @@ lookup=$(extract_block "$md" 'antigravity status > "$records"' | sed 's/<prefix>
 record yes "lookup snippet found" "$([ -n "$lookup" ] && echo yes || echo no)"
 record 0 "the lookup's placeholder was filled" "$(printf '%s' "$lookup" | grep -c '<prefix>')"
 printf '#!/usr/bin/env bash\necho "not json"\n' >"$tmp/not-json"
-chmod +x "$tmp/not-json"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp/empty"
+printf '#!/usr/bin/env bash\necho "{}"\n' >"$tmp/object"
+printf '#!/usr/bin/env bash\necho "[]"\necho "jq: error: a record" >&2\n' >"$tmp/stderr-only"
+chmod +x "$tmp/not-json" "$tmp/empty" "$tmp/object" "$tmp/stderr-only"
 expected='[{"handle":"agy-00000003","class":"unstarted"},{"handle":"agy-00000001","class":"running"},{"handle":"agy-00000002","class":"resumable"}]'
 real_cli
 for sh in $shells; do
@@ -184,11 +199,22 @@ $lookup" 2>/dev/null)
 	record "lookup failed: the launch dir doesn't resolve" "$sh: lookup: a launch dir that doesn't resolve is a failure, not no match" "$got"
 	got=$(PR_NOTIFIER_HOME="$tmp/broken" in_env "$sh" "launch_dir='$tmp/launch/real'
 $lookup" 2>/dev/null)
-	record "lookup failed: the listing failed" "$sh: lookup: a listing that fails is a failure, not no match" "$got"
-	ln -sf "$tmp/not-json" "$pn_path"
+	case $got in "lookup failed: the listing failed: "?*) got=failed ;; esac
+	record failed "$sh: lookup: a listing that fails is a failure, not no match" "$got"
+	got=$(PR_NOTIFIER_HOME="$tmp/mixed" in_env "$sh" "launch_dir='$tmp/launch/real'
+$lookup" 2>/dev/null)
+	case $got in "lookup failed: the listing failed: "?*) got=failed ;; esac
+	record failed "$sh: lookup: a listing short of a record it couldn't read is a failure, though it exits 0" "$got"
+	for listing in not-json empty object; do
+		ln -sf "$tmp/$listing" "$pn_path"
+		got=$(in_env "$sh" "launch_dir='$tmp/launch/real'
+$lookup" 2>/dev/null)
+		record "lookup failed: the listing isn't the runner's JSON array" "$sh: lookup: a listing that is $listing is a failure" "$got"
+	done
+	ln -sf "$tmp/stderr-only" "$pn_path"
 	got=$(in_env "$sh" "launch_dir='$tmp/launch/real'
 $lookup" 2>/dev/null)
-	record "lookup failed: the listing isn't the runner's JSON" "$sh: lookup: a listing that isn't JSON is a failure" "$got"
+	record "lookup failed: the listing failed: jq: error: a record" "$sh: lookup: an array with an error beside it is a failure" "$got"
 	real_cli
 done
 record 0 "the lookup removes its records file" "$(find "$tmp/t" -type f | wc -l | tr -d ' ')"
@@ -239,7 +265,7 @@ conv=0f1e2d3c-0000-4000-8000-000000000001
 rec agy-00000011 "toolbox look" "$launch_phys" "$conv" 2026-11-30T11:00:00Z
 rec agy-00000012 "toolbox look" "$launch_phys" - 2026-11-30T11:01:00Z
 rec agy-00000013 "toolbox look" "$launch_phys" 'bad](https://example.com/x' 2026-11-30T11:02:00Z
-# agy-00000014 has no record: status fails for it.
+# agy-00000014 has no record: status fails for it, which prints `?`, not `-`.
 st="$tmp/home/.gemini/antigravity-cli/antigravity_state.pbtxt"
 state_file() { # state_file <top-level uuid value>, after a nested and a longer-named field
 	cat >"$st" <<STATE_EOF
@@ -264,7 +290,7 @@ serve_up() { # the serve, as this user, with one port that errors and one that a
 }
 reset_stubs() { rm -f "$STUB_DIR"/procs "$STUB_DIR"/lsof.* "$STUB_DIR"/healthz.* "$STUB_DIR"/computername "$STUB_DIR"/hostname; }
 link="https://antigravity.google.com/r/$uuid-v2?p=c%2F$conv%3Fproject%3Ddefault-cli-project"
-rest=$(printf 'agy-00000012\t-\nagy-00000013\t-\nagy-00000014\t-')
+rest=$(printf 'agy-00000012\t-\nagy-00000013\t-\nagy-00000014\t?')
 with_link=$(printf 'agy-00000011\tlink\t%s\n%s' "$link" "$rest")
 local_form() { printf 'agy-00000011\tlocal\t%s\t%s\n%s' "$1" "$conv" "$rest"; }
 real_cli
