@@ -203,8 +203,12 @@ scratch_path() {
 agent_re='"agent_id"[[:space:]]*:[[:space:]]*"[^"]'
 if [[ $input =~ $agent_re ]]; then
 	subagent_write=no
+	# The script's one option, --antigravity (the foreign-implementer skill's),
+	# comes before the subcommand, so the rule reads the command with that word
+	# dropped: dropping it only puts the subcommand next to the path. (The rule
+	# itself stays the copy the ledger plugin's guard is held to.)
 	if [[ $input == *role-marker.sh* ]] &&
-		printf '%s' "$input" | jq -e -f "$hook_dir/role-guard-marker-write.jq" >/dev/null 2>&1; then
+		printf '%s' "${input//--antigravity /}" | jq -e -f "$hook_dir/role-guard-marker-write.jq" >/dev/null 2>&1; then
 		subagent_write=yes
 	else
 		# A file edit in the roles directory.
