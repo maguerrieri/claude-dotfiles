@@ -476,7 +476,10 @@ the turn:
 
 - **Registering.** `--timeout` takes `pr-wait.sh`'s durations (seconds, or a number with
   `s`, `m` or `h`), from a minute to six hours, 30 minutes by default; `--bot` names a
-  review wait's bot (`copilot` by default, as `pr-wait.sh`'s). One wait per session, PR
+  review wait's bot (`copilot` by default, as `pr-wait.sh`'s), and one `pr-wait.sh` has no
+  `bot_<name>` for (Codex's is #260) is refused. A review wait never requests the bot:
+  the session does that first, and a bot neither requested nor running for `--idle` ends
+  the wait as `idle`. One wait per session, PR
   and kind is open at once: a new one replaces the last. It exits 0 only when it
   registered, and **refuses (exit 1) when no check has run for `wait_liveness`** (five
   minutes), since a session that parks on a dead job would never be woken; the caller

@@ -82,7 +82,9 @@ bot's review of it, or GitHub's mergeability, and end its turn:
   all, when its check job hasn't run for five minutes, so a session never parks on a dead
   job. ticket-workflow calls it through `scripts/pr-subscription.sh wait`.
 - It reads the wait with its vendored copy of `pr-wait.sh`, so an outcome means what that
-  script's exit means. One open wait per session, PR and kind: a new one replaces the
+  script's exit means. A `review` wait requests nothing: ask the bot to review first, and
+  one that is neither requested nor running for five minutes ends the wait as `idle`. Only
+  a bot that script has a wait for is held (Copilot so far). One open wait per session, PR and kind: a new one replaces the
   last. `unwait <ref> [--for <kind>]` drops them, and so does `unsubscribe`.
 - `--in-place` (which `pr-subscription.sh` passes for a session whose kind reads as
   anything but background) means the session is woken only by a message while it's open,
