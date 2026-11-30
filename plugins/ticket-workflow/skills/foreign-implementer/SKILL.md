@@ -101,7 +101,14 @@ Follow START in `SKILL.md`, with these differences:
   tracker and profile, as written.
 - **Step 1:** `FETCH` the issue as the tracker says. No one-issue guard, no
   self-pin and no notify record. `Budget:` as written.
-- **Step 2:** as written, with `owner-check.sh` run by its path.
+- **Step 2:** as written, with `owner-check.sh` run by its path, and one more
+  check. Whoever can edit the issue wrote its `Base branch:` line, and a
+  dependency PR's author chose its head branch's name, so take a base from
+  either, or from your launch prompt, only when it matches
+  `^[A-Za-z0-9][A-Za-z0-9._/-]*$` (the pattern SPAWN Step 1 checks a
+  briefing's against). Anything else, a `;` or a quote say, is not a branch to
+  run: fall back to the next source and say why in your hand-back. Quote the
+  base in every command that uses it.
 - **Step 3:** path (a) or (b) as written, with `cd` in place of
   `EnterWorktree`. If your working directory is already the worktree, on
   `<branch>`, you were launched or resumed in it: keep working there.
