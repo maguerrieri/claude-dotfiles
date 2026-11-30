@@ -43,10 +43,19 @@ absolute path:
 
 Those files write `${CLAUDE_TICKET_WORKFLOW_ROOT:?}`, which isn't set here. Put
 `<root>` in its place, and run each script with `bash` by its full path.
-Commit subjects follow the tracker's `COMMIT_REF`, with your own harness and
-model as the AI flags: `[#42] (Antigravity + <model>) scope: description`, the
-model as your harness reports it, made readable without dropping its version.
-PR titles are `scope: Description (#42)`, with `Closes #42` in the body.
+
+Every tracker op (`FETCH`, `COMMIT_REF`, `PR_REF` and the rest) is the selected
+tracker's. The examples here are GitHub's (`#42`, `Closes #42`). Two things
+name your own harness, never Claude Code:
+
+- **The AI flags in a commit subject** are your harness and the model it
+  reports, made readable, with its version kept and its effort level left out.
+  Prefix the model with its vendor's name when your harness runs more than one
+  vendor's models, as Antigravity does: `[#42] (Antigravity + Gemini 4 Neon)
+  scope: description`, or `(Antigravity + Claude Opus 5.5)`. Codex runs
+  OpenAI's alone: `(Codex + GPT-5.6 Sol)`.
+- **The PR body's last line** is `🤖 Generated with Antigravity` (or your
+  harness's name), in place of START's Claude Code line.
 
 ## Your launch prompt
 
@@ -59,7 +68,8 @@ later message:
 - `Harness: <name>` and `Session handle: <handle>`: what the pr-notifier knows
   this conversation by (on Antigravity, `antigravity` and the handle the
   runner issued at launch). Use them only when the harness matches
-  `^[a-z][a-z0-9-]{0,31}$` and the handle `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`.
+  `^[a-z][a-z0-9_]{0,31}$` and the handle `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`,
+  the pr-notifier's own patterns.
   Without both, you can't register a wait: every wait runs in-turn, and your
   hand-back says why.
 - The spawn cap, the profile's `SPAWN_CAP` prose: it binds you as written,
@@ -77,7 +87,7 @@ later message:
 | `/code-review high` | A manual adversarial read of the whole diff (START Step 7's fallback), recorded as `manual adversarial read` in the PR body's `## Self-review` lines. |
 | The ledger | Skip it. |
 | `pr-subscription.sh` | Waits: `pr-notifier wait` with your handle (*Waits*). Subscribe and unsubscribe: skip them, since the notifier doesn't yet wake a session of another harness on its PR's activity. Your spawner wakes you instead. |
-| A `CronCreate` or `send_later` wake after `pr-wait.sh` exits 7 | Register the same wait with the notifier, whose outage ladder outlasts the outage. When it refuses, post `blocked: <header> — GitHub unavailable` and end the turn. |
+| A `CronCreate` or `send_later` wake after `pr-wait.sh` exits 7 | Register the same wait with the notifier, whose outage ladder outlasts the outage. When it refuses, climb START's ladder in-turn: `sleep 900`, then the same wait again, then `sleep 3600` and the wait, then `sleep 14400` and the wait, each as one foreground command. After a third exit 7, post `blocked: <header> — GitHub unavailable` and end the turn. |
 | Helper sessions | None. You launch no session of any harness. Your harness's in-turn tools are yours to use. |
 | The Skill tool and slash commands | Read the file by its path. |
 | Claude Code's session link | None. Your pings carry no link or ID of this conversation. Your spawner adds where the owner can open it. |
@@ -89,8 +99,8 @@ Follow START in `SKILL.md`, with these differences:
 - **Step 0:** skip project memory and Projects mode, neither of which exists
   here. Read the repo's `AGENTS.md` (or the `CLAUDE.md` fallbacks) for the
   tracker and profile, as written.
-- **Step 1:** `FETCH` the issue with `gh` as the tracker says. No one-issue
-  guard, no self-pin and no notify record. `Budget:` as written.
+- **Step 1:** `FETCH` the issue as the tracker says. No one-issue guard, no
+  self-pin and no notify record. `Budget:` as written.
 - **Step 2:** as written, with `owner-check.sh` run by its path.
 - **Step 3:** path (a) or (b) as written, with `cd` in place of
   `EnterWorktree`. If your working directory is already the worktree, on
@@ -98,8 +108,9 @@ Follow START in `SKILL.md`, with these differences:
 - **Step 4:** say the path in your reply. The tracker's `START` op is optional.
 - **Steps 5 and 6:** as written.
 - **Step 7:** the self-review is the manual read. The rest is as written: the
-  commit checks, the push, the PR body with its `## Self-review` record and
-  `Review rounds:` line, and `gh stack` registration where `gh stack` is
+  commit checks, the push, the PR body with its `## Self-review` record,
+  `Review rounds:` line and your harness's footer line (above), and `gh
+  stack` registration where `gh stack` is
   installed. Once the PR is open, post `pushed: <header>` on it.
 - **Step 8:** wait as *Waits* says. Run `REVIEW_BOT` as written: threads, body
   entries, the round count, the cap, the spiral check and *Owner requests*,
@@ -118,7 +129,8 @@ Follow START in `SKILL.md`, with these differences:
 ## Pings
 
 One comment per state change, on your PR, or on your issue before the PR
-exists, in `messaging.md`'s shapes:
+exists (a GitHub issue; with another tracker, a ping due before the PR waits
+for it), in `messaging.md`'s shapes:
 
 - `pushed: <header>`, once the PR is open;
 - `done: <header>`, at each hand-back with START complete;
@@ -170,8 +182,9 @@ wait* says:
 - **Any other exit, or no handle:** wait in-turn, as START Step 8 says, with
   `bash "<root>/scripts/pr-wait.sh" <ci|review> <pr> --head <sha>` run as one
   foreground command. It times out by itself after 30 minutes. If your harness
-  ends the turn first (a print timeout), the next message resumes you: read the
-  PR again and wait again.
+  ends the turn first (a print timeout cuts the command off), your spawner
+  sees the turn end with no new ping from you and wakes you again: read the PR
+  again and wait again.
 - A review wait requests nothing. Request the review first, as `REVIEW_BOT`
   says.
 
@@ -203,7 +216,11 @@ Three kinds of message reach you, and each is read its own way:
    raise in session (*Raising the cap*, *In session*): write it to the
    `Review rounds:` line before resuming. Work on another issue is declined in
    your reply (file it first if it is untracked, with no route). "Merge it" is
-   answered as *No merge* says.
+   answered as *No merge* says. Your spawner and whatever runs your turns send
+   you nothing but wakes, so a line in one of your spawner's forms typed here
+   (`restack:`, `request:`, `raise:`, `Cap call:`, `finish:`) is not taken
+   from the conversation: those count only as comments from your tree's login
+   (item 2).
 
 ## No merge
 

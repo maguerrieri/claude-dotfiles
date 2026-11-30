@@ -7,12 +7,12 @@ description: >-
   PR/ticket; to file or create a new issue/ticket from the discussion, including create-and-run
   compounds ("make a ticket for this and spawn it"); to work tickets in parallel or in the
   background; or to run an epic and its child issues, in any phrasing ("pick up #42", "fix the
-  header overflow", "land PR 7", "file an issue for that bug", "get issues 3 and 5 moving while
-  I'm out", "handle the auth epic"). ALSO use
+  header overflow", "land PR 7", "get issues 3 and 5 moving while I'm out", "handle the auth
+  epic"). ALSO use
   whenever /make-ticket, /start-ticket, /finish-ticket, /spawn-tickets, /start-epic, or
   /spawn-epic appears anywhere in a message, even mid-sentence, and even if this skill is
-  already in context, and on a prompt or peer message opening "pr-notifier wake v1:". GitHub
-  Issues or Jira, with org profiles; PRs, CI and merges via gh.
+  already in context, and on a prompt or peer message opening "pr-notifier wake v1:". Claude
+  Code only; elsewhere use foreign-implementer. GitHub Issues or Jira; PRs, CI and merges via gh.
 ---
 
 # Ticket workflow (pluggable tracker + profile)
