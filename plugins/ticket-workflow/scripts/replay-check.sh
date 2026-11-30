@@ -7,9 +7,12 @@
 # for commit: both linear (no merge commit on either side), and each new
 # commit's tree exactly its old counterpart merged onto the new commit before
 # it (git merge-tree --write-tree --merge-base, the merge a cherry-pick
-# makes). An old commit whose replay changes nothing (an empty commit, or one
-# whose change the new base already holds) has no counterpart, since a rebase
-# drops it, and every new commit needs one. The same changes, in the same
+# makes). An old commit whose replay changes nothing has no counterpart when
+# the rebase drops it: always for one that became empty (its change is
+# already in the new base), and sometimes for one that started empty, which
+# git's rebase keeps by default. So a commit that started empty is matched to
+# the next new commit when that one is empty too, and otherwise skipped. Every
+# new commit needs a counterpart. The same changes, in the same
 # places, with nothing added, byte for byte. git cherry and git range-diff
 # don't promise that: cherry compares patch ids, which ignore whitespace,
 # range-diff compares patches, in which two different binary files read the
@@ -74,8 +77,22 @@ while [ "$i" -le "$n" ]; do
 		no "commit $i of $1..$2 ($o) doesn't replay cleanly onto $prev_n (a conflict, or a git before 2.40)"
 	tree=$(printf '%s\n' "$tree" | head -n 1)
 	[[ $tree =~ $sha_re ]] || no "git merge-tree printed no tree for commit $i (a git before 2.40?)"
-	if [ "$tree" = "$(git rev-parse --verify --quiet "$prev_n^{tree}" 2>/dev/null)" ]; then
-		# Its replay changes nothing, so a rebase drops it: no counterpart.
+	prev_n_tree=$(git rev-parse --verify --quiet "$prev_n^{tree}" 2>/dev/null)
+	if [ "$tree" = "$prev_n_tree" ]; then
+		# Its replay changes nothing. One that started empty (its tree is its
+		# parent's, the commit before it in a linear range) may have been kept
+		# as an empty commit: match it to the next new commit when that one is
+		# empty too. Otherwise the rebase dropped it, so it has no counterpart.
+		if [ "$(git rev-parse --verify --quiet "$o^{tree}" 2>/dev/null)" = "$(git rev-parse --verify --quiet "$prev_o^{tree}" 2>/dev/null)" ] && [ "$j" -le "$m" ]; then
+			c=$(printf '%s\n' "$new_list" | sed -n "${j}p")
+			if [ "$(git rev-parse --verify --quiet "$c^{tree}" 2>/dev/null)" = "$prev_n_tree" ]; then
+				prev_o=$o
+				prev_n=$c
+				i=$((i + 1))
+				j=$((j + 1))
+				continue
+			fi
+		fi
 		prev_o=$o
 		i=$((i + 1))
 		continue
