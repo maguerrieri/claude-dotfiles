@@ -18,13 +18,7 @@
 #   comments must come from the login the session posts as, gh api user's
 #   (anyone can comment on a public repo's PR);
 # - a failed read of the login or the comments skips nothing, so the count
-#   errs high;
-# - the local reviewer's own count (*Local reviewer*, *Rounds*): a head is a
-#   round once a `Local review:` record from the session's login names it,
-#   two reviewers or a narrower scope on one head add nothing, a not-needed
-#   or unavailable line is none, owner heads are freed by the record's time,
-#   `+ cloud` adds the bot's heads, and a failed read prints no count, since
-#   here it would count low.
+#   errs high.
 #
 # Runs the snippet under bash, and under zsh too when it's installed (the
 # Bash tool runs zsh). Needs jq.
@@ -51,8 +45,8 @@ cat >"$tmp/bin/gh" <<'STUB_EOF'
 #!/usr/bin/env bash
 case "$2" in
 user) [ -n "${STUB_LOGIN:-}" ] || { echo 'HTTP 401' >&2; exit 1; }; printf '%s\n' "$STUB_LOGIN" ;;
-*/issues/35/comments*) [ -z "${STUB_FAIL_COMMENTS:-}" ] || { echo 'HTTP 502' >&2; exit 1; }; [ -z "${STUB_PARTIAL_COMMENTS:-}" ] || { echo '[[]]'; echo 'HTTP 502' >&2; exit 1; }; cat "$STUB_DIR/comments.json" ;;
-*/pulls/35/reviews*) [ -z "${STUB_PARTIAL_REVIEWS:-}" ] || { echo '[[]]'; echo 'HTTP 502' >&2; exit 1; }; cat "$STUB_DIR/reviews.json" ;;
+*/issues/35/comments*) [ -z "${STUB_FAIL_COMMENTS:-}" ] || { echo 'HTTP 502' >&2; exit 1; }; cat "$STUB_DIR/comments.json" ;;
+*/pulls/35/reviews*) cat "$STUB_DIR/reviews.json" ;;
 *) echo "unexpected gh call: $*" >&2; exit 1 ;;
 esac
 STUB_EOF
@@ -224,70 +218,6 @@ for sh in "${shells[@]}"; do
 	base; review 2; record 2 "$sh: a re-review of the same head isn't a round" "$(count "$sh")"
 	base; review 3 'Copilot was unable to review this pull request because of a quota.'
 	record 2 "$sh: an unable body isn't a round" "$(count "$sh")"
-done
-
-# --- The local reviewer's count (REVIEW_BOT, *Local reviewer*, *Rounds*) -------
-# Its own snippet: the session's `Local review:` records are the reviewed
-# heads, with the engaged cloud bot's reviews too under `+ cloud`, and both
-# reads must succeed, since a failed read would count low here.
-
-local_count() { # local_count <shell> [bot login]: the local snippet's count
-	local snippet
-	snippet=$(extract_block "$profile" 'comments=$(gh api' | sed -e 's/<pr>/35/g' -e "s/<bot login>/${2-}/g")
-	count "$1"
-}
-record yes "local count snippet found in the profile" \
-	"$([ -n "$(extract_block "$profile" 'comments=$(gh api')" ] && echo yes || echo no)"
-lrec() { # lrec <id> <head n> [reviewer] [login] [scope]: a Local review: record, its one line
-	comment "$1" "${4:-owner}" "$(printf 'Local review: %s (model-x) on %s %s: 1 findings' \
-		"${3:-codex}" "$(sha "$2")" "${5:-range $(sha 0)..$(sha "$2")}")"
-}
-
-for sh in "${shells[@]}"; do
-	reset; lrec 201 1; lrec 202 2; lrec 203 3
-	record 3 "$sh: local: each reviewed head is a round" "$(local_count "$sh")"
-	reset; lrec 201 1; lrec 202 2; lrec 203 2 agy
-	record 2 "$sh: local: two reviewers on one head are one round" "$(local_count "$sh")"
-	reset; lrec 201 1; lrec 202 1 codex owner "range $(sha 0)..$(sha 1) files a.sh"
-	record 1 "$sh: local: a narrower second review of a head adds nothing" "$(local_count "$sh")"
-	reset; lrec 201 1; lrec 202 2 agy owner 'files a.sh, b.md'
-	record 2 "$sh: local: a files-only record counts" "$(local_count "$sh")"
-	reset; lrec 201 1; comment 202 owner "Local review: not needed on $(sha 2), a restack of $(sha 1) without conflicts"
-	record 1 "$sh: local: a not-needed line is no round" "$(local_count "$sh")"
-	reset; lrec 201 1; comment 202 owner "Local review: unavailable on $(sha 2) — codex timed out twice; handing back on CI + the owner's review"
-	record 1 "$sh: local: an unavailable line is no round" "$(local_count "$sh")"
-	reset; lrec 201 1; lrec 202 2 codex drive-by
-	record 1 "$sh: local: a record from another login is no record" "$(local_count "$sh")"
-	reset; lrec 201 1; comment 202 owner "Quoting it: Local review: codex (m) on $(sha 2) range $(sha 0)..$(sha 2): 0 findings"
-	record 1 "$sh: local: a record must open its comment" "$(local_count "$sh")"
-	reset; lrec 201 1; comment 202 owner "Local review: codex (m) on $(sha 2 | cut -c1-12) range x..y: 0 findings"
-	record 1 "$sh: local: a record needs the full sha" "$(local_count "$sh")"
-	reset; lrec 201 1; lrec 202 2 claude
-	record 1 "$sh: local: a reviewer the script doesn't know is no record" "$(local_count "$sh")"
-	reset; lrec 201 1; comment 202 owner -; lrec 203 2
-	record 2 "$sh: local: a comment with a null body breaks nothing" "$(local_count "$sh")"
-
-	# Owner heads: the record's created_at is the review's time.
-	reset; lrec 201 1; lrec 202 2; request 101 'one'; marker 102 3 101; lrec 203 3
-	record 2 "$sh: local: an owner head's review is freed" "$(local_count "$sh")"
-	reset; lrec 201 1; request 101 'one'; lrec 202 2; marker 102 3 101; lrec 203 3
-	record 3 "$sh: local: a request posted before the current head's record pairs with that head" "$(local_count "$sh")"
-
-	# + cloud: the bot's heads and the local heads together, one round per head.
-	reset; review 1; review 2; lrec 201 2; lrec 202 3
-	record 3 "$sh: + cloud: bot and local heads are counted once each" \
-		"$(local_count "$sh" copilot-pull-request-reviewer)"
-	record 2 "$sh: local only: a bot review isn't counted without + cloud" "$(local_count "$sh")"
-	reset; review 1; review 2 'Copilot was unable to review this pull request because of a quota.'; lrec 201 3
-	record 2 "$sh: + cloud: an unable body isn't a round" "$(local_count "$sh" copilot-pull-request-reviewer)"
-
-	# Both reads must succeed: a failed one prints no number at all.
-	reset; lrec 201 1; lrec 202 2
-	record "" "$sh: local: a failed login read prints no count" "$(STUB_LOGIN='' local_count "$sh")"
-	record "" "$sh: local: a failed comments read prints no count" "$(STUB_FAIL_COMMENTS=1 local_count "$sh")"
-	# A read that prints a page it got and then fails is a failed read too.
-	record "" "$sh: local: a comments read that fails after a page prints no count" "$(STUB_PARTIAL_COMMENTS=1 local_count "$sh")"
-	record "" "$sh: local: a reviews read that fails after a page prints no count" "$(STUB_PARTIAL_REVIEWS=1 local_count "$sh")"
 done
 
 finish

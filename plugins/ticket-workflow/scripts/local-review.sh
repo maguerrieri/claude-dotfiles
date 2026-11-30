@@ -106,7 +106,7 @@
 # attributes, any config directory or hooks file it adds, and any text a
 # reviewer's run prints. None of that may make the reviewer read or run what it
 # shouldn't, hide part of the change from it, or end a review `unavailable`,
-# which passes the gate. It does not defend against the calling session's own
+# which would blame the reviewer's setup for what the change did. It does not defend against the calling session's own
 # environment and shell: a variable set before the script starts, or a hook
 # the session's shell has already been told to trust. direnv and mise each
 # need a per-directory trust step (`direnv allow`, `mise trust`) before their
@@ -122,19 +122,19 @@
 # (its log; Codex's header there names the model and the sandbox it ran
 # with). On stdout, one `<key>: <value>` line each for reviewer, model,
 # effort, sandbox, head, range or files, output and a `record:` line, the
-# first line of the session's record of the review, with `<n>` left to fill in
-# (REVIEW_BOT, *Local reviewer*), then a last line with the state, which is
-# also the answer:
+# line the session adds to the PR's `## Self-review` record, with `<n>` left to
+# fill in (REVIEW_BOT, *Local reviewer*), then a last line with the state,
+# which is also the answer:
 #   local-review: done | failed | withheld | timed out | nothing to review |
 #                 usage error | unavailable: <cause> | refused: <why>
 #
-# Exit codes. Only 6 may be recorded as the review being unavailable, which
-# passes the review gate, so it is only ever a cause of the reviewer's own
-# setup this script names on purpose, never one the change under review
-# could bring about. Nothing a run PRINTED ever decides it: 6 comes
-# only from checks made BEFORE the review, from /, a directory the change
-# can't influence, with no environment that points into the repository.
-# Every other ending, and any this list doesn't name, keeps the gate shut.
+# Exit codes. 6, unavailable, says the reviewer's own setup stopped the review,
+# so it is only ever a cause of that setup this script names on purpose,
+# never one the change under review could bring about. Nothing a run PRINTED
+# ever decides it: 6 comes only from checks made BEFORE the review, from /, a
+# directory the change can't influence, with no environment that points into
+# the repository. Every other ending but 0 is the change's doing, a failed
+# run, or unknown.
 #   0  done: the reviewer exited 0 and wrote an answer, in <out>/review.out
 #   1  the reviewer failed: it exited non-zero, wrote nothing, or (Codex) its
 #      header doesn't show the read-only sandbox; the end of its log is on
