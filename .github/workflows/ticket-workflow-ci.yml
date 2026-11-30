@@ -37,6 +37,8 @@ jobs:
         run: bash plugins/ticket-workflow/tests/test-pr-wait.sh
       - name: Replay check tests
         run: bash plugins/ticket-workflow/tests/test-replay-check.sh
+      - name: Branch-name check tests (a name from an issue, a PR or a comment, before it reaches a command)
+        run: bash plugins/ticket-workflow/tests/test-branch-name.sh
       - name: Owner-check tests
         run: bash plugins/ticket-workflow/tests/test-owner-check.sh
       - name: Owner-approval tests (the owner's approving review as a merge grant)
