@@ -84,10 +84,11 @@ run the rest:
   (`pr-wait.sh`, `owner-review.sh`, `owner-check.sh`, `owner-comment.sh`). A
   `--jq` filter stays inside its `gh` call, as the files write it.
 - **The workflow's scripts as `bash <root>/scripts/<name>.sh <args>`**, with
-  `<root>` written out as an absolute path, not a variable, `~` or a quoted
-  string (unless the path holds a space), so a rule for the plugin's scripts
-  can match it. Run the pr-notifier the same way, as
-  `<home>/.local/bin/pr-notifier <args>` with your home directory written out.
+  `<root>` written out as an absolute path, not a variable or `~` (quoting it
+  is fine). The runner's allow list for each turn covers exactly that form for
+  every script, and `<home>/.local/bin/pr-notifier <args>` with your home
+  directory written out, so those calls skip your harness's reviewers. Every
+  other call, which the list doesn't cover, goes to them.
 - **Every body goes in a file.** A ping, a PR or issue body, a disposition
   comment, an `Owner request:` record, a rewritten PR body and a commit
   message are all written with your harness's file tool, to a file in your
