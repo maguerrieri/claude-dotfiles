@@ -12,6 +12,8 @@
 #   role-marker.sh notify <<'NOTIFY_NAME_EOF'   record the Notify: target
 #   <session name>
 #   NOTIFY_NAME_EOF
+#   role-marker.sh --antigravity <subcommand> …  the same, keyed on Antigravity's
+#                                               conversation id alone (below)
 #
 # The docs run it as `bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/role-marker.sh" …`;
 # the SessionStart hook sets that variable.
@@ -41,9 +43,12 @@
 # implementer) passes that session's CLAUDE_CODE_SESSION_ID down to its own
 # shells, and Claude Code started from an agy shell inherits the conversation
 # id. Claude Code's own id stays first, as it always was, and the
-# foreign-implementer skill runs this script under
-# `env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_SESSION_ID`, so on Antigravity it
-# keys on the conversation, or writes nothing, never on the spawner.
+# foreign-implementer skill runs this script with --antigravity, which takes
+# ANTIGRAVITY_CONVERSATION_ID alone and ignores both Claude Code variables, so
+# on Antigravity it keys on the conversation, or writes nothing, never on the
+# spawner. It is an option rather than an `env -u` prefix so the call stays the
+# plain `bash <root>/scripts/role-marker.sh <args>` that a foreign runner's
+# allow list matches.
 #
 # Every write goes to a temp file in the roles directory and is renamed over
 # the marker, so a reader never sees half of one, and ends with a newline.
@@ -56,6 +61,11 @@ set -uo pipefail
 # encoding, and the trim below must match notify_name_ok's C-locale classes.
 export LC_ALL=C
 
+antigravity=
+if [ "${1:-}" = --antigravity ]; then
+	antigravity=yes
+	shift
+fi
 cmd=${1:-}
 here=$(dirname "${BASH_SOURCE[0]}")
 
@@ -67,7 +77,7 @@ fail() {
 	exit 1
 }
 
-usage='usage: role-marker.sh show | pin <planner|epic-coordinator|implementer> [--issue <id>] | unpin | notify (name on stdin)'
+usage='usage: role-marker.sh [--antigravity] show | pin <planner|epic-coordinator|implementer> [--issue <id>] | unpin | notify (name on stdin)'
 
 # shellcheck source=marker-lib.sh
 . "$here/marker-lib.sh" 2>/dev/null || fail 'marker-lib.sh is missing'
@@ -131,8 +141,13 @@ notify)
 *) fail "$usage" ;;
 esac
 
-sid="${CLAUDE_CODE_SESSION_ID:-${CLAUDE_SESSION_ID:-${ANTIGRAVITY_CONVERSATION_ID:-}}}"
-[ -n "$sid" ] || fail 'no session id (none of CLAUDE_CODE_SESSION_ID, CLAUDE_SESSION_ID and ANTIGRAVITY_CONVERSATION_ID is set)'
+if [ -n "$antigravity" ]; then
+	sid=${ANTIGRAVITY_CONVERSATION_ID:-}
+	[ -n "$sid" ] || fail 'no session id (--antigravity, and ANTIGRAVITY_CONVERSATION_ID is not set)'
+else
+	sid="${CLAUDE_CODE_SESSION_ID:-${CLAUDE_SESSION_ID:-${ANTIGRAVITY_CONVERSATION_ID:-}}}"
+	[ -n "$sid" ] || fail 'no session id (none of CLAUDE_CODE_SESSION_ID, CLAUDE_SESSION_ID and ANTIGRAVITY_CONVERSATION_ID is set)'
+fi
 marker_id_ok "$sid" || fail 'the session id is not a plain token'
 marker_roles_dir || fail 'neither CLAUDE_SESSION_ROLES_DIR nor HOME is set'
 marker="$roles_dir/$sid"

@@ -14,7 +14,8 @@
 #   launch strips CLAUDE_SESSION_ID, and the marker is reached only through
 #   role-marker.sh: no block names the roles directory or a session-id
 #   variable (Antigravity's included), and each run of the script is a
-#   documented form (the foreign-implementer skill's names the root <root>);
+#   documented form (the foreign-implementer skill's names the root <root>
+#   and passes --antigravity);
 # - the FINISH intro's read of the recorded spawner (the marker's notify:
 #   line, which a finish: clearance is checked against) is role-marker.sh
 #   show, as in both charters, and returns what role-marker.sh notify wrote,
@@ -36,12 +37,12 @@ trap 'rm -rf "$roles_dir" "$fixture_dir"' EXIT
 
 # The one form every doc runs the script in, and the foreign-implementer
 # skill's, allowed in that skill only. It names the plugin root <root>, since
-# no hook sets the variable on another harness, and strips Claude Code's
-# session ids, which an agy shell can inherit from its spawner, so that the
-# script keys on Antigravity's conversation id or writes nothing.
+# no hook sets the variable on another harness, and passes --antigravity,
+# which ignores the Claude Code session ids an agy shell can inherit from its
+# spawner, so that the script keys on Antigravity's conversation id or writes
+# nothing.
 run_prefix='bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/role-marker.sh" '
-foreign_env='env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_SESSION_ID '
-foreign_prefix="${foreign_env}"'bash "<root>/scripts/role-marker.sh" '
+foreign_prefix='bash "<root>/scripts/role-marker.sh" --antigravity '
 foreign_doc='skills/foreign-implementer/SKILL[.]md$'
 
 # --- The self-pin, run as a child session --------------------------------
@@ -92,7 +93,7 @@ record "parent=planner| " "no session id skips the write" "$(pin_as_child)"
 # The foreign-implementer skill's Step 1, pin and show, run as an agy shell
 # would: the spawner's Claude Code ids inherited, and Antigravity's
 # conversation id set or not.
-foreign_pin=$(extract_block "$plugin/skills/foreign-implementer/SKILL.md" 'role-marker.sh" pin implementer --issue <id>' |
+foreign_pin=$(extract_block "$plugin/skills/foreign-implementer/SKILL.md" 'role-marker.sh" --antigravity pin implementer --issue <id>' |
 	sed -e "s|<root>|$plugin|g" -e "s/<id>/52/g")
 record yes "foreign self-pin found in the foreign-implementer skill" "$([ -n "$foreign_pin" ] && echo yes || echo no)"
 foreign_pin_as() { # foreign_pin_as [VAR=value ...]
@@ -135,10 +136,9 @@ record "CLAUDE_SESSION_ID CLAUDE_TICKET_WORKFLOW_ROOT " "hook exports the id on 
 #   joined) that runs claude with --bg, --background, -p or --print is a
 #   launch, and must strip CLAUDE_SESSION_ID;
 # - no line names CLAUDE_SESSION_ID, CLAUDE_CODE_SESSION_ID or
-#   ANTIGRAVITY_CONVERSATION_ID (but for that env -u, and the foreign form's
-#   in the foreign-implementer skill) or the roles directory (session-roles,
-#   CLAUDE_SESSION_ROLES_DIR, roles_dir): role-marker.sh finds both, so a
-#   block that names them is reading or writing the marker by hand;
+#   ANTIGRAVITY_CONVERSATION_ID (but for that env -u) or the roles directory
+#   (session-roles, CLAUDE_SESSION_ROLES_DIR, roles_dir): role-marker.sh finds
+#   both, so a block that names them is reading or writing the marker by hand;
 # - each line naming role-marker.sh runs it in the documented form, with a
 #   subcommand the script has, or, in the foreign-implementer skill only, in
 #   its foreign form, pinning an implementer with its issue or showing;
@@ -146,8 +146,7 @@ record "CLAUDE_SESSION_ID CLAUDE_TICKET_WORKFLOW_ROOT " "hook exports the id on 
 scan_blocks() { # scan_blocks <file> ...
 	# The documented commands, each to the end of its command; notify's quoted
 	# heredoc can't sit inside the single-quoted program, so it comes in here.
-	awk -v prefix="$run_prefix" -v foreign_prefix="$foreign_prefix" -v foreign_env="$foreign_env" \
-		-v foreign_doc="$foreign_doc" \
+	awk -v prefix="$run_prefix" -v foreign_prefix="$foreign_prefix" -v foreign_doc="$foreign_doc" \
 		-v commands="^(show|unpin|pin <role>|pin <role> --issue <id>|notify <<'NOTIFY_NAME_EOF')[ \t]*(;|&&|[|][|]|\$)" \
 		-v foreign_commands="^(show|pin implementer --issue <id>)[ \t]*(;|&&|[|][|]|\$)" '
 		# Does the role-marker.sh at index i of line run as <pre> and <cmds>
@@ -168,10 +167,6 @@ scan_blocks() { # scan_blocks <file> ...
 			}
 			foreign = file ~ foreign_doc
 			rest = text
-			# The foreign form names both Claude Code ids, only to strip them.
-			if (foreign)
-				while ((i = index(rest, foreign_prefix)))
-					rest = substr(rest, 1, i - 1) substr(rest, i + length(foreign_env))
 			gsub(/env -u CLAUDE_SESSION_ID/, "", rest)
 			if (rest ~ /CLAUDE_(CODE_)?SESSION_ID|ANTIGRAVITY_CONVERSATION_ID/)
 				printf "%s:%d: session id named outside role-marker.sh\n", file, at
@@ -239,8 +234,8 @@ scan_foreign_fixture() { # scan_foreign_fixture <block text>
 record 0 "scan: the foreign skill's pin passes there" "$(scan_foreign_fixture "${foreign_prefix}pin implementer --issue <id>")"
 record 0 "scan: the foreign skill's show passes there" "$(scan_foreign_fixture "${foreign_prefix}show")"
 record 0 "scan: the documented form passes there too" "$(scan_foreign_fixture "${run_prefix}show")"
-record 2 "scan: the foreign form anywhere else" "$(scan_fixture "${foreign_prefix}pin implementer --issue <id>")"
-record 1 "scan: the foreign form without its env -u" "$(scan_foreign_fixture 'bash "<root>/scripts/role-marker.sh" pin implementer --issue <id>')"
+record 1 "scan: the foreign form anywhere else" "$(scan_fixture "${foreign_prefix}pin implementer --issue <id>")"
+record 1 "scan: the foreign form without --antigravity" "$(scan_foreign_fixture 'bash "<root>/scripts/role-marker.sh" pin implementer --issue <id>')"
 record 1 "scan: the foreign form pinning another role" "$(scan_foreign_fixture "${foreign_prefix}pin planner")"
 record 1 "scan: the foreign form unpinning" "$(scan_foreign_fixture "${foreign_prefix}unpin")"
 record 2 "scan: the foreign form, then a hand-written read (roles dir and id named)" \

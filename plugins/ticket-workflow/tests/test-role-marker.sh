@@ -190,6 +190,31 @@ record "child=planner| parent=implementer| exit 0" "id: ANTIGRAVITY_CONVERSATION
 record "child=planner| parent=implementer| exit 0" "id: empty Claude Code ids fall through to the conversation" \
 	"$(pin_with CLAUDE_CODE_SESSION_ID= CLAUDE_SESSION_ID= ANTIGRAVITY_CONVERSATION_ID=child)"
 record "parent=implementer| exit 1" "id: a conversation id that isn't a plain token" "$(pin_with ANTIGRAVITY_CONVERSATION_ID=../parent)"
+# --antigravity, the foreign-implementer skill's form: the conversation's id
+# alone, whatever Claude Code ids the shell inherited, and nothing without it.
+pin_agy() { # pin_agy [VAR=value ...]: pin_with's run with --antigravity
+	rm -rf "${roles_dir:?}"
+	mkdir -p "$roles_dir"
+	printf 'implementer\n' >"$roles_dir/parent"
+	env -i PATH="$PATH" HOME="$tmp/home" CLAUDE_SESSION_ROLES_DIR="$roles_dir" "$@" "$BASH" "$script" --antigravity pin planner 2>"$tmp/err"
+	local status=$?
+	for f in "$roles_dir"/*; do
+		[ -f "$f" ] && printf '%s=%s ' "$(basename "$f")" "$(tr '\n' '|' <"$f")"
+	done
+	printf 'exit %s' "$status"
+}
+record "child=planner| parent=implementer| exit 0" "--antigravity: the conversation's id over inherited Claude Code ids" \
+	"$(pin_agy CLAUDE_CODE_SESSION_ID=parent CLAUDE_SESSION_ID=parent ANTIGRAVITY_CONVERSATION_ID=child)"
+out=$(env -i PATH="$PATH" CLAUDE_SESSION_ROLES_DIR="$roles_dir" CLAUDE_CODE_SESSION_ID=parent ANTIGRAVITY_CONVERSATION_ID=child "$BASH" "$script" --antigravity show 2>&1)
+record "planner" "--antigravity show reads the conversation's marker, not the inherited id's" "$out"
+record "parent=implementer| exit 1" "--antigravity: no conversation id writes nothing, never the inherited one's marker" \
+	"$(pin_agy CLAUDE_CODE_SESSION_ID=parent CLAUDE_SESSION_ID=parent)"
+record 1 "--antigravity: says why" "$(grep -c 'ANTIGRAVITY_CONVERSATION_ID is not set' "$tmp/err")"
+record "parent=implementer| exit 1" "--antigravity: a conversation id that isn't a plain token" "$(pin_agy ANTIGRAVITY_CONVERSATION_ID=../parent)"
+record "parent=implementer| exit 1" "--antigravity alone is a usage error" \
+	"$(rm -rf "${roles_dir:?}"; mkdir -p "$roles_dir"; printf 'implementer\n' >"$roles_dir/parent"
+	env -i PATH="$PATH" CLAUDE_SESSION_ROLES_DIR="$roles_dir" ANTIGRAVITY_CONVERSATION_ID=x "$BASH" "$script" --antigravity 2>/dev/null
+	s=$?; for f in "$roles_dir"/*; do printf '%s=%s ' "$(basename "$f")" "$(tr '\n' '|' <"$f")"; done; printf 'exit %s' "$s")"
 record "parent=implementer| exit 1" "id: none, nothing written" "$(pin_with)"
 record 1 "id: none says why" "$(grep -c 'no session id' "$tmp/err")"
 for bad in ../parent . 'a/b' 'a b' '..'; do

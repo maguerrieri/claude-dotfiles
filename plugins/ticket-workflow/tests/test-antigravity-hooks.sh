@@ -258,14 +258,14 @@ record 0 "coordinator, charter in the transcript: no charter" "$(printf '%s\n' "
 
 # --- role-marker.sh writes the marker these read -----------------------------
 
-# As the foreign-implementer skill runs it: the spawner's Claude Code ids
-# stripped, so the script keys on the conversation (test-session-identity.sh
+# As the foreign-implementer skill runs it: --antigravity, with the spawner's
+# Claude Code ids inherited, keys on the conversation (test-session-identity.sh
 # runs the skill's own lines).
 rm -rf "$roles_dir"
 env -i PATH="$PATH" HOME="$tmp/home" CLAUDE_SESSION_ROLES_DIR="$roles_dir" ANTIGRAVITY_CONVERSATION_ID="$cid" \
 	CLAUDE_CODE_SESSION_ID=the-spawner CLAUDE_SESSION_ID=the-spawner \
-	env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_SESSION_ID "$BASH" "$plugin/scripts/role-marker.sh" pin implementer --issue 395
-record "implementer|issue: 395|" "role-marker.sh, Claude Code's ids stripped, keys on ANTIGRAVITY_CONVERSATION_ID" \
+	"$BASH" "$plugin/scripts/role-marker.sh" --antigravity pin implementer --issue 395
+record "implementer|issue: 395|" "role-marker.sh --antigravity keys on ANTIGRAVITY_CONVERSATION_ID" \
 	"$(tr '\n' '|' <"$roles_dir/$cid" 2>/dev/null)"
 record no "role-marker.sh then leaves the spawner's marker alone" "$([ -e "$roles_dir/the-spawner" ] && echo yes || echo no)"
 out=$(printf '%s' "$(command_payload "$spawn")" | (cd "$plugin" && CLAUDE_SESSION_ROLES_DIR="$roles_dir" PLUGIN_ROOT="$plugin" bash ./hooks/antigravity-hook.sh PreToolUse))
