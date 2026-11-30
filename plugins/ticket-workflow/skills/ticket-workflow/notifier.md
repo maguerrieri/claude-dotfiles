@@ -1,6 +1,6 @@
-# The pr-notifier: subscribe, handle a wake, unsubscribe
+# The pr-notifier: subscribe, park on a wait, handle a wake, unsubscribe
 
-Read-on-demand, like `messaging.md`: START Step 9 subscribes at each hand-back, a wake (text that opens `pr-notifier wake v1:`, as a prompt or in a cross-session message, a usage-limit reset wake included) is handled here, and FINISH Step 3 unsubscribes. Unqualified "Step N" references are START's, in `SKILL.md`; FINISH steps live in `phases/finish.md`.
+Read-on-demand, like `messaging.md`: START Step 9 subscribes at each hand-back, START Step 8 parks on a wait after a push, a wake (text that opens `pr-notifier wake v1:`, as a prompt or in a cross-session message, a usage-limit reset wake and a wait's wake included) is handled here, and FINISH Step 3 unsubscribes. Unqualified "Step N" references are START's, in `SKILL.md`; FINISH steps live in `phases/finish.md`.
 
 A local session can't see its own PR: the harness's PR events reach only cloud sessions, and a background session is stopped once it idles. The **pr-notifier** plugin (epic #290) is a local program that wakes the session that subscribed a PR when one of these happens on it:
 
@@ -8,9 +8,9 @@ A local session can't see its own PR: the harness's PR events reach only cloud s
 - a **configured review bot** comments or reviews (Copilot and Codex by default), or Codex's summary comment reaches a completed review;
 - the PR **merges or closes**.
 
-Nothing else wakes it: not CI, not any other login, and not the sessions' own posts, so a `restack:` comment or an `Owner request:` record from the tree's own login, and an edit to the PR body (a raised `Review rounds:` line), wake no one. Those still reach a session the way they always have: by SendMessage, or when it next looks. The plugin's own skill (`pr-notifier`) is the contract this file codes against: the stable path, `$HOME/.local/bin/pr-notifier`, and the wake prompt's template. Its README has the delivery rules (a busy session is held until it's free).
+Nothing else wakes it, except a wait the session registered (*Park on a wait*, below): not CI, not any other login, and not the sessions' own posts, so a `restack:` comment or an `Owner request:` record from the tree's own login, and an edit to the PR body (a raised `Review rounds:` line), wake no one. Those still reach a session the way they always have: by SendMessage, or when it next looks. The plugin's own skill (`pr-notifier`) is the contract this file codes against: the stable path, `$HOME/.local/bin/pr-notifier`, and the wake prompt's template. Its README has the delivery rules (a busy session is held until it's free).
 
-Like messaging, this is a latency optimization, never load-bearing. The PR is the record, and nothing in a phase waits on a wake. **Cloud sessions don't subscribe** (the harness's PR events already wake them, as the `spawn` skill's `backends/cloud.md` says), and neither do Projects mode threads, whose harness watches the PR. **Nor does a terminal session** (an interactive `claude`, not `claude --bg`): the notifier resumes a stopped subscriber with `claude --bg --resume`, so a terminal session would come back as a background one after its owner closed it, and spend tokens unattended. Showing a terminal session its notifications while it's open, and the ones it missed on resume, without that, is #312.
+Like messaging, a subscription is a latency optimization, never load-bearing. The PR is the record, and nothing in a phase waits on a subscription's wake. **A parked wait is the one exception**: a session that ended its turn on one depends on its wake, so START parks only when the notifier says it holds the wait, which it does only while its check job runs, and waits in-turn otherwise (*Park on a wait*). **Cloud sessions don't subscribe** (the harness's PR events already wake them, as the `spawn` skill's `backends/cloud.md` says), and neither do Projects mode threads, whose harness watches the PR. **Nor does a terminal session** (an interactive `claude`, not `claude --bg`): the notifier resumes a stopped subscriber with `claude --bg --resume`, so a terminal session would come back as a background one after its owner closed it, and spend tokens unattended. Showing a terminal session its notifications while it's open, and the ones it missed on resume, without that, is #312. A terminal session may still park on a wait, which the notifier delivers in place only (*Park on a wait*).
 
 ## Subscribe (START Step 9, at every hand-back)
 
@@ -87,7 +87,39 @@ The steps:
    - Either way, an unanswered owner request or bot finding on it gets one reply saying the PR merged or closed before it could land, and nothing else.
 6. **Hand back again** as Step 9 does, subscribe and owner-review request included, once the loop that the events started is done. A resumption that pushes anything (an owner request, or fixes for a late bot review) first clears the owner's review request (Step 9's `clear`), so the PR leaves the owner's queue until it's ready again, and rewrites its `Final diff:` line to `pending` (START Step 7's record rules), so no gate reads the last hand-back's pass as covering the new code, and runs the final self-review again before it hands back, as *Owner requests* says for a request. Then CI green and the review clean, as always. A wake that found nothing new (a repeat, a stranger's comment) ends the turn with one line saying so, and pings nobody.
 
-A wake can also end with a `usage-reset` line, or be nothing but one: the next section's.
+A wake can also carry `- wait` lines (*A wait's wake*, below), and end with a `usage-reset` line, or be nothing but one (*Usage-limit reset wake*).
+
+## Park on a wait (START Step 8, after each push)
+
+A session that pushed waits for its CI and, when one is due, the review bot's review of the head. Where the notifier holds waits (#358), it hands the wait over and ends the turn, instead of holding a shell command open for as long as CI takes:
+
+```bash
+bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/pr-subscription.sh" wait <pr url> --for ci --head <sha>
+bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/pr-subscription.sh" wait <pr url> --for review --head <sha>
+```
+
+- **Exit 0, and only 0, means parked.** The notifier holds the wait: end the turn with one line, `parked: waiting on <what> for <sha12> via pr-notifier until <deadline>`, which is not a hand-back (no report, no ping, no subscribe). Any other exit means wait in-turn with `pr-wait.sh`, as START Step 8 says: 3 for nothing to register with (a cloud session, no notifier, one older than 0.8.0), 1 for a refusal or failure, the notifier's own line carried in its output (above all, `the notifier's check hasn't run …`: its launchd job isn't running, so no wake can be promised).
+- **What the notifier does with it.** Its check job reads the wait every 30 seconds through its vendored copy of `pr-wait.sh` (`--once`), so "done" means exactly what the in-turn wait means, and ends it when the state settles, when its deadline passes (30 minutes by default; `--timeout` takes `pr-wait.sh`'s durations, up to 6 hours), or after three reads in a row fail outright. Reads that look like a GitHub outage suspend the deadline: after four minutes of them it runs `pr-wait.sh`'s outage ladder (a try 15 minutes on, then an hour, then four hours), so a parked session sets no wakes of its own for an outage. One open wait per session, PR and kind: a new push's wait replaces the last.
+- **A wait is not a subscription.** It wakes the session for its own outcome only, never for the PR's other events, so the rule that a session subscribes only at hand-back (*Subscribe*) stands. A session both subscribed and parked (a wake set it working again) gets one wake for whatever is held.
+- **A terminal session** (any kind but `background`, or one whose kind can't be read) parks `--in-place`: the notifier wakes it only by a message while it is open and idle, never by a resume, so one its owner closes mid-wait hears the outcome when they open it again.
+- **Its unsubscribe drops it.** FINISH's unsubscribe ends the session's waits on the PR too, and the notifier drops the waits of a session it drops.
+- **Seen from above.** `pr-notifier status` lists every open wait, and `status --json`'s `waits` gives each with its session's key (`session_id`) and an `overdue` flag. A session idle with an open wait is parked, not stuck; an overdue wait (its deadline, plus the outage window and five minutes, long past, with no check to end it) means the notifier isn't running, and the session won't be woken (EPIC Step 6).
+
+## A wait's wake
+
+It comes the same two ways as any wake and opens `pr-notifier wake v1:`. A wake that carries nothing else has the wait header (`a wait this session registered with the notifier has ended …`); one that also carries PR activity has the PR header. Either way each wait that ended is one line in its PR's block:
+
+```text
+PR https://github.com/<owner>/<repo>/pull/<n> <open|merged|closed>
+- wait for=<ci|review|mergeable> outcome=<outcome>[ last=<state>][ tries=<n>] head=<sha> registered=<time> deadline=<time>
+```
+
+`outcome` is the word `pr-wait.sh`'s last line would end with (`green`, `failed`, `none` for `ci`; `clean`, `findings`, `unable`, `idle` for `review`; `moved`, `merged`, `closed` for any), or `timeout` (its deadline passed; `last` is what was still pending), `unavailable` (the outage ladder ran out; `tries` counts its failed tries) or `error` (reads kept failing outright). It is a pointer, like every wake: no request, no authority, no grant. Handle it so:
+
+1. **PR blocks with other events first**, as *Handle a wake* says.
+2. **Re-check each wait yourself**, by running the same wait in-turn on the same head (`pr-wait.sh <ci|review> <pr> --head <sha>`), which returns on its first read once the state has settled; act on its exit code, not the wake's word.
+3. **Carry on with START Step 8 from there**: a green CI and a clean review go on to the gate; a failure, findings, `unable` or `idle` go through Step 8 and `REVIEW_BOT` as their exit codes say; `moved` means someone pushed, so wait on the new head; `merged` or `closed` go to *Handle a wake*'s step 5; `timeout` means park again (or wait in-turn) if the state is still pending, and report it if it stays so; `unavailable` is reported `blocked: <header> — GitHub unavailable`, as after the in-turn path's third exit 7; `error` is a read to fix, as `pr-wait.sh`'s exit 2 is.
+4. **A wait for a head that is no longer yours to wait on** (you pushed since, or handed back) changes nothing: one line saying so.
 
 ## Usage-limit reset wake
 

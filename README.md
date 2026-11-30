@@ -49,7 +49,10 @@ trust prompt, and a committed SessionStart hook installs it in cloud sessions
   than the owner's, the owner's approving review of such a PR's head is an
   instruction to merge it: its session lands it through FINISH's gate, unless
   the review or the owner says to hold, and a PR stacked on another waits for
-  its parent (not in cloud sessions).
+  its parent (not in cloud sessions). After each push such a session (a
+  terminal one too) also hands its CI and review waits to the notifier and ends
+  its turn, woken with the outcome, and waits in-turn only where the notifier
+  can't hold the wait.
   Inside a Claude Project it switches to a Projects mode that leaves branch creation,
   PR watching and fan-out to the Projects harness: the spawning commands start
   project threads instead of background sessions, each thread keeps to one issue
@@ -66,7 +69,7 @@ trust prompt, and a committed SessionStart hook installs it in cloud sessions
   query, polls the account's GitHub notifications and
   sweeps each subscribed PR, filters on the PR's timeline (a stranger's comment
   wakes nothing), and delivers a fixed wake prompt of URLs and checked details (quoting
-  the owner's own text is an experimental setting, off by default: #444): in place to a live session, by a one-shot Haiku relay's message, or by resuming a stopped one. A background session that a usage limit cuts off is also woken once that limit resets, a few per account at a time: the plugin's `StopFailure` hook signs it up. A launchd job runs it every 15 seconds; installing that job is a checklist,
+  the owner's own text is an experimental setting, off by default: #444): in place to a live session, by a one-shot Haiku relay's message, or by resuming a stopped one. A background session that a usage limit cuts off is also woken once that limit resets, a few per account at a time: the plugin's `StopFailure` hook signs it up. A session can also hand it a wait on its PR's CI, review or mergeability and end its turn: the notifier reads the wait with the same script an in-turn wait uses, and wakes the session with the outcome, a timeout, or a GitHub outage its retries couldn't outlast. A launchd job runs it every 15 seconds; installing that job is a checklist,
   [its INSTALL.md](plugins/pr-notifier/INSTALL.md), around `scripts/install.sh`. See
   [its README](plugins/pr-notifier/README.md).
 - **ledger** — a per-session record of the decisions the owner made and what

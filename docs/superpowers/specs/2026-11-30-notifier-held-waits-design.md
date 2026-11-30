@@ -143,8 +143,29 @@ The owner decided (comment on #358, 2026-12-01) that the pr-notifier delivers ev
 - **Delivery has one entry point per harness**: `deliver` dispatches a session to
   `deliver_<harness>`, and today's delivery is `deliver_claude`. Each harness also has a
   `handle_ok_<harness>` that validates its handles. A harness with neither is refused at
-  registration, so #374's first child adds a harness by adding those two functions, with
-  the wake text (`lib/wake.jq`) shared.
+  registration, so #374's first child adds a harness by adding those two functions (in a
+  `lib/harness-<name>.sh` the CLI sources), with the wake text (`lib/wake.jq`) shared.
+
+The #374 coordinator checked this interface (its comment on #358) and asked for four
+things, all taken:
+
+1. **The handle is opaque**: it matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`, and
+   `handle_ok_<harness>` alone decides whether it is known, since #374's runner issues its
+   own handles before a harness's native id exists.
+2. **`deliver_<harness> <key> <wake file>` has three results**: exit 0 delivered (the
+   events go), 75 busy (held, tried again at the next check, with no backoff and no
+   failure counted), anything else failed (backed off as a refused resume is).
+3. **Dispatch comes first**: a non-Claude key never reaches `claude agents` rows, a
+   recorded `PATH`, the session kind or `--in-place`, the cwd-gone rule, the usage hold or
+   stop-then-resume, all of which are `deliver_claude`'s. A `state_<harness>` isn't needed
+   by the dispatcher; #374 can add one if its delivery wants it.
+4. **The wake text goes to `deliver_<harness>` as a file path**, never an argument; an
+   event with no PR renders no PR block, so a later event kind with no PR or wait doesn't
+   break the template; and delivery for one session is callable outside a check pass,
+   under the same lock (`prepare_delivery`, then `deliver <key>`), for #374's `wake`.
+
+EPIC Step 6's parked rule reads `status --json`'s waits by key, so it works for a session
+with no `claude agents` row.
 
 ## Terminal sessions: in place only
 
@@ -177,8 +198,8 @@ A dead job now means a parked session is never woken. Three lines of defense:
 3. **The tier above reads it.** EPIC Step 6 calls a child stuck when its session is idle;
    a parked session is idle. So a child whose session is idle with an open wait that isn't
    overdue is **parked**, not stuck: keep polling. One whose wait is overdue is stuck
-   (resume it; the resumed session finds its `parked:` line and waits in-turn). A planner's
-   sweep reads it the same way.
+   (resume it; the resumed session finds its `parked:` line and waits in-turn). The owner,
+   or a planner, can read the same `status` by hand.
 
 ## A parked session doesn't look handed back
 

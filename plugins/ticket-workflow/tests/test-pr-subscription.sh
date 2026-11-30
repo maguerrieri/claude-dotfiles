@@ -6,7 +6,8 @@
 #   STUB_OUT     what the stub prints
 #   STUB_RC      the exit code it gives
 #   STUB_OLD     play a notifier older than 0.7.0: a usage error (exit 2) for
-#                usage-unwatch and for unsubscribe --with-usage-watch
+#                usage-unwatch, for unsubscribe --with-usage-watch, and for
+#                wait (older than 0.8.0)
 # Every call is logged as "<args> sid=<CLAUDE_CODE_SESSION_ID>" to $STUB_ARGS.
 # claude is replaced by one that serves `agents --json --all`:
 #   STUB_KIND    this session's row's kind (default background; none: no row
@@ -35,7 +36,7 @@ cat >"$stub" <<'STUB_EOF'
 printf '%s sid=%s\n' "$*" "${CLAUDE_CODE_SESSION_ID:-}" >>"$STUB_ARGS"
 [ -z "${STUB_OUT:-}" ] || printf '%s\n' "$STUB_OUT"
 case $1 in
-usage-*) [ -z "${STUB_OLD:-}" ] || exit 2 ;;
+usage-* | wait) [ -z "${STUB_OLD:-}" ] || exit 2 ;;
 unsubscribe) case " $* " in *" --with-usage-watch "*) [ -z "${STUB_OLD:-}" ] || exit 2 ;; esac ;;
 esac
 exit "${STUB_RC:-0}"
@@ -226,6 +227,49 @@ for args in "subscribe o/r#1" "unsubscribe o/r#1" "usage-unwatch"; do
 	record 1 "one line of output: $args" "$(lines "$out")"
 done
 
+# --- wait (#358): 0 only when the notifier holds it --------------------------
+
+A=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+run CLAUDE_CODE_SESSION_ID=$sid STUB_NAME='r #7: x' STUB_OUT="pr-notifier: waiting on ci for o/r#7" \
+	-- wait https://github.com/o/r/pull/7 --for ci --head "$A"
+record 0 "wait: registered is exit 0" "$rc"
+record "wait o/r#7 --for ci --head $A --name r #7: x sid=$sid" "wait: a background session's wait, with its name" "$calls"
+record "pr-subscription: pr-notifier: waiting on ci for o/r#7" "wait: relays the notifier's line" "$out"
+run CLAUDE_CODE_SESSION_ID=$sid -- wait o/r#7 --for review --head "$A" --timeout 45m
+record "wait o/r#7 --for review --head $A --timeout 45m sid=$sid" "wait: passes --timeout" "$calls"
+for k in interactive none null; do
+	run CLAUDE_CODE_SESSION_ID=$sid STUB_KIND=$k -- wait o/r#7 --for ci --head "$A"
+	record "0 wait o/r#7 --for ci --head $A --in-place" "wait: a session whose kind reads $k waits in place" "$rc ${calls% sid=*}"
+done
+run CLAUDE_CODE_SESSION_ID=$sid STUB_AGENTS_RC=1 -- wait o/r#7 --for ci --head "$A"
+record "0 wait o/r#7 --for ci --head $A --in-place" "wait: a listing that fails waits in place too" "$rc ${calls% sid=*}"
+
+# Anything but 0 means wait in-turn, and each line says so.
+run CLAUDE_CODE_SESSION_ID=$sid STUB_RC=1 STUB_OUT="pr-notifier: the notifier's check hasn't run yet, so no wake can be promised; wait in-turn instead" \
+	-- wait o/r#7 --for ci --head "$A"
+record 1 "wait: a refusal is exit 1" "$rc"
+record "pr-subscription: pr-notifier wait o/r#7 failed (exit 1): pr-notifier: the notifier's check hasn't run yet, so no wake can be promised; wait in-turn instead; wait in-turn with pr-wait.sh" \
+	"wait: and says so" "$out"
+run CLAUDE_CODE_SESSION_ID=$sid STUB_OLD=1 -- wait o/r#7 --for ci --head "$A"
+record 3 "wait: a notifier too old for waits is a skip, exit 3" "$rc"
+record "pr-subscription: this pr-notifier doesn't hold waits (an install older than 0.8.0), so the ci wait on o/r#7 wasn't registered; wait in-turn with pr-wait.sh" \
+	"wait: which says to wait in-turn" "$out"
+run CLAUDE_CODE_SESSION_ID=$sid CLAUDE_CODE_REMOTE=true -- wait o/r#7 --for ci --head "$A"
+record "3 0" "wait: a cloud session skips, exit 3, without calling the notifier" "$rc $(lines "$calls")"
+mv "$stub" "$tmp/stub.away"
+run CLAUDE_CODE_SESSION_ID=$sid -- wait o/r#7 --for ci --head "$A"
+record 3 "wait: no notifier installed is exit 3" "$rc"
+mv "$tmp/stub.away" "$stub"
+run -- wait o/r#7 --for ci --head "$A"
+record "1 0" "wait: no session id is exit 1" "$rc $(lines "$calls")"
+for bad in "--for lint --head $A" "--head $A" "--for ci" "--for ci --head aaaa" "--for ci --head $A --timeout soon" "--for ci --head $A --session $sid"; do
+	# shellcheck disable=SC2086
+	run CLAUDE_CODE_SESSION_ID=$sid -- wait o/r#7 $bad
+	record "2 0" "wait: rejects '$bad'" "$rc $(lines "$calls")"
+done
+run CLAUDE_CODE_SESSION_ID=$sid -- subscribe o/r#7 --for ci
+record 2 "--for is for wait only" "$rc"
+
 # --- the docs' one-liners --------------------------------------------------
 
 # Prints the first line, in any fenced code block of <file>, that ends with
@@ -244,7 +288,7 @@ run_doc() { # run_doc <file> <text> [VAR=value ...]
 	local file=$1 text=$2 line
 	shift 2
 	line=$(fenced_line_ending "$file" "$text" |
-		sed -e 's|<pr url>|https://github.com/o/r/pull/5|g' -e "s|<session id>|$other_sid|g")
+		sed -e 's|<pr url>|https://github.com/o/r/pull/5|g' -e "s|<session id>|$other_sid|g" -e "s|<sha>|$A|g")
 	record yes "doc line found: $text in ${file#"$skill"/}" "$([ -n "$line" ] && echo yes || echo no)"
 	: >"$STUB_ARGS"
 	env -i PATH="$PATH" HOME="$tmp/home" STUB_ARGS="$STUB_ARGS" CLAUDE_TICKET_WORKFLOW_ROOT="$plugin" \
@@ -265,6 +309,13 @@ run_doc "$skill/phases/finish.md" 'pr-subscription.sh" unsubscribe <pr url>' CLA
 record "unsubscribe o/r#5 --with-usage-watch sid=$sid" "FINISH Step 3's unsubscribe runs as documented" "$calls"
 run_doc "$skill/phases/finish.md" 'pr-subscription.sh" unsubscribe <pr url> --session <session id>' CLAUDE_CODE_SESSION_ID=$sid
 record "unsubscribe o/r#5 --with-usage-watch --session $other_sid sid=$sid" "FINISH Step 2's unsubscribe of the child runs as documented" "$calls"
+head_now=$(git -C "$plugin" rev-parse HEAD)
+run_doc "$skill/SKILL.md" 'wait <pr url> --for ci --head "$(git rev-parse HEAD)"' CLAUDE_CODE_SESSION_ID=$sid
+record "wait o/r#5 --for ci --head $head_now sid=$sid" "START Step 8's park on CI runs as documented" "$calls"
+run_doc "$skill/notifier.md" 'pr-subscription.sh" wait <pr url> --for ci --head <sha>' CLAUDE_CODE_SESSION_ID=$sid
+record "wait o/r#5 --for ci --head $A sid=$sid" "notifier.md's park on CI runs as documented" "$calls"
+run_doc "$skill/notifier.md" 'pr-subscription.sh" wait <pr url> --for review --head <sha>' CLAUDE_CODE_SESSION_ID=$sid
+record "wait o/r#5 --for review --head $A sid=$sid" "notifier.md's park on a review runs as documented" "$calls"
 run_doc "$skill/notifier.md" 'pr-subscription.sh" usage-unwatch --session <session id>' CLAUDE_CODE_SESSION_ID=$sid
 record "usage-unwatch --session $other_sid sid=$sid" "notifier.md's usage-unwatch --session runs as documented" "$calls"
 
