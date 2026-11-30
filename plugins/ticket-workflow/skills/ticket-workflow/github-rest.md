@@ -135,12 +135,14 @@ Both print each match's author and whether its head is a fork's (a deleted fork 
 gh api 'repos/{owner}/{repo}/issues/<epic_id>/comments' -F body=@- <<'MARKER_EOF'   # post a marker: the line on stdin
 claim: <session> -> <files>
 MARKER_EOF
-me=$(gh api user -q .login) && [ -n "$me" ] &&                                      # the login your spawn tree posts as
-  all=$(bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/gh-rest-list.sh" 'repos/{owner}/{repo}/issues/<epic_id>/comments') ||
+if me=$(gh api user -q .login) && [ -n "$me" ] &&                                   # the login your spawn tree posts as
+  all=$(bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/gh-rest-list.sh" 'repos/{owner}/{repo}/issues/<epic_id>/comments'); then
+  printf '%s' "$all" | jq -r --arg me "$me" '.[] | select(.user.login == $me) | .body'   # the markers it posted
+  printf '%s' "$all" | jq -r --arg me "$me" '[.[] | select(.user.login != $me)
+    | select((.body // "") | test("^\\s*(claim|pushed|done|stack|budget|session|request):")) | .user.login] | unique[]'   # other logins that posted one
+else
   echo "COORD read failed"
-printf '%s' "$all" | jq -r --arg me "$me" '.[] | select(.user.login == $me) | .body'   # the markers it posted
-printf '%s' "$all" | jq -r --arg me "$me" '[.[] | select(.user.login != $me)
-  | select((.body // "") | test("^\\s*(claim|pushed|done|stack|budget|session|request):")) | .user.login] | unique[]'   # other logins that posted one
+fi
 ```
 Only your tree's login's markers count, a failed read is no read, and a second writer with write access stops the read, as the github tracker's `COORD` says.
 

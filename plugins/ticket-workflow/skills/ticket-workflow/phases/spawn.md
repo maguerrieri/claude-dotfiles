@@ -124,7 +124,7 @@ Link each Session cell to the session's page exactly as the `spawn` skill's step
 
 When a model was resolved, say which one the siblings were launched on, and name any `Session model` line skipped, for an invalid value or a role that doesn't exist (`launch-model.md`); a resumed row keeps its launch model, so don't claim the new one for it. When the request itself named a model ("/spawn-tickets 12 on opus"), say that it picked none, since the lines are the only input, so nobody assumes it took effect.
 
-Print the inspect path your **backend** specifies — locally `claude agents` / `claude attach "<name>"` / `claude logs "<name>"` (quote the name — it contains spaces), which stay even when the names are linked; on cloud, the session IDs plus `list_sessions` / `get_session`, since the CLI commands don't reach a web user.
+Print the inspect path your **backend** specifies — locally `claude agents` / `claude attach <handle>` / `claude logs <handle>`, each with the handle the launch printed, never the session name, which can carry an issue's title (the `spawn` skill's `backends/local.md`, *Report*), and which stay even when the names are linked; on cloud, the session IDs plus `list_sessions` / `get_session`, since the CLI commands don't reach a web user.
 
 ## SPAWN does NOT
 

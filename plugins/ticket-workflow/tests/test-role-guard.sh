@@ -121,6 +121,28 @@ heredoc_launch=$(printf '%s\n' "read -r -d '' name <<'LAUNCH_NAME_EOF'" 'repo #7
 	"read -r -d '' p <<'LAUNCH_PROMPT_EOF'" '/start-ticket 7 the briefing' 'Role: implementer' 'Notify: repo planning' 'LAUNCH_PROMPT_EOF' \
 	'( cd "$launch_dir" && env -u CLAUDE_SESSION_ID claude --bg --name "$name" "$p" )')
 bash_case deny implementer "name and prompt in heredocs" "$heredoc_launch"
+# The templates give the prompt's delimiter a suffix the session picks; the
+# guard reads the heredoc whatever the delimiter holds, including the
+# template's placeholder copied as written, and a suffix with a hyphen.
+for delim in LAUNCH_PROMPT_EOF_q7z 'LAUNCH_PROMPT_EOF_<suffix>' LAUNCH_PROMPT_EOF_a-9 'LAUNCH PROMPT EOF'; do
+	bash_case deny implementer "prompt heredoc delimited by $delim" "$(printf '%s\n' "read -r -d '' name <<'LAUNCH_NAME_EOF'" 'repo #7: fix it' 'LAUNCH_NAME_EOF' \
+		"read -r -d '' p <<'$delim'" '/start-ticket 7 the briefing' 'Role: implementer' "$delim" \
+		'( cd "$launch_dir" && env -u CLAUDE_SESSION_ID claude --bg --name "$name" "$p" )')"
+done
+bash_case deny implementer "double-quoted delimiter with a placeholder" "$(printf '%s\n' 'read -r -d "" p <<"LAUNCH_PROMPT_EOF_<suffix>"' '/spawn-tickets 3 5' 'LAUNCH_PROMPT_EOF_<suffix>' 'claude --bg --name x "$p"')"
+bash_case deny implementer "unquoted hyphenated delimiter" "$(printf '%s\n' 'read -r -d "" p <<EOF-7' '/start-ticket 7' 'EOF-7' 'claude --bg --name x "$p"')"
+# A planted line that only starts like the delimiter doesn't close the heredoc
+# for the guard either, so the prompt's lead is still read.
+bash_case deny implementer "a line that only starts like the delimiter" "$(printf '%s\n' "read -r -d '' p <<'LAUNCH_PROMPT_EOF_q7z'" '/start-ticket 7' 'LAUNCH_PROMPT_EOF_q7zz' 'LAUNCH_PROMPT_EOF_q7z' 'claude --bg --name x "$p"')"
+# Every launch shape the templates show reads the prompt into "$p" from a
+# heredoc, and the guard follows "$p" to that text: with a model flag, and on
+# a resume whose re-brief leads with an issue-spawning command.
+bash_case deny implementer "template launch with a model" "$(printf '%s\n' "read -r -d '' name <<'LAUNCH_NAME_EOF'" 'repo #7: fix it' 'LAUNCH_NAME_EOF' \
+	"read -r -d '' p <<'LAUNCH_PROMPT_EOF_q7z'" '/start-ticket 7 the briefing' 'LAUNCH_PROMPT_EOF_q7z' \
+	'( cd "$launch_dir" && env -u CLAUDE_SESSION_ID claude --bg --model "opus" --name "$name" "$p" )')"
+bash_case deny implementer "template resume whose re-brief leads with /start-ticket" "$(printf '%s\n' "read -r -d '' p <<'LAUNCH_PROMPT_EOF_q7z'" '/start-ticket 8 resumed' 'LAUNCH_PROMPT_EOF_q7z' \
+	'( cd "/repo" && env -u CLAUDE_SESSION_ID claude --bg --resume 5f0c2a9e-3b1d-4c7a-9e21-6d8f0b4a7c13 "$p" )')"
+bash_case allow implementer "a helper's prompt in a suffixed heredoc" "$(printf '%s\n' "read -r -d '' p <<'LAUNCH_PROMPT_EOF_q7z'" 'Investigate the flaky build for #7 (it fails under /start-ticket); report back only.' 'LAUNCH_PROMPT_EOF_q7z' 'claude --bg --name x "$p"')"
 bash_case allow epic-coordinator "name and prompt in heredocs, coordinator" "$heredoc_launch"
 bash_case allow implementer "a helper's name and prompt in heredocs" "$(printf '%s\n' "read -r -d '' name <<'LAUNCH_NAME_EOF'" 'helper: flaky build' 'LAUNCH_NAME_EOF' \
 	"read -r -d '' p <<'LAUNCH_PROMPT_EOF'" 'Investigate the flaky build for #7; report findings back only.' 'LAUNCH_PROMPT_EOF' \

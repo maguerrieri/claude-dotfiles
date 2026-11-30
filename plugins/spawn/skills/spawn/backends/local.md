@@ -303,7 +303,12 @@ Name column = the `--name` you passed (for a resumed unit, its existing name,
 marked *resumed*), linked to the session's page from *Session links* above
 when the read found one, and the plain name in backticks when it didn't.
 Point at the inspect commands: `claude agents` (list),
-`claude attach "<name>"` (open), `claude logs "<name>"` (read-only). Quote
-names — they contain spaces. Those are for the user's terminal, and they stay
-in the report whether or not the names are linked. From a tool call,
+`claude attach <handle>` (open), `claude logs <handle>` (read-only), each with
+the unit's handle (the one `claude --bg` printed, or a resumed row's
+`sessionId`), never its name. A name can carry an issue's title, and a title
+can hold a `$(...)` or a backtick that the user's shell would run once they
+paste a command holding it, quoted or not; a handle is an id the CLI printed.
+Show the name as text, in the table, never inside a command. Those commands
+are for the user's terminal, and they stay in the report whether or not the
+names are linked. From a tool call,
 list with `claude agents --json --all` (above).

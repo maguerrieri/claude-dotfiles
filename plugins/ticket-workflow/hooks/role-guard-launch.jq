@@ -24,10 +24,12 @@ def make_route: "\\A\\s*/(?:ticket-workflow:)?make-ticket(?:\\s+--(?:spawn|start
 def leads: test(spawn_lead) or test(make_route);
 
 # The body of a heredoc token (<<'EOF' ... EOF) or of a heredoc command
-# substitution ($(cat <<'EOF' ... EOF)).
+# substitution ($(cat <<'EOF' ... EOF)): everything between the operator's
+# line and the closing delimiter's line, whatever the delimiter holds (#409's
+# launch templates give it a suffix, `LAUNCH_PROMPT_EOF_<suffix>`).
 def heredoc_body:
   sub("\\A(?:\\$\\(cat[ \\t]*)?<<[^\\n]*\\n"; "")
-  | sub("(?:\\A|\\n)[ \\t]*\\w+[ \\t]*(?:\\n[ \\t]*\\))?\\s*\\z"; "");
+  | sub("(?:\\A|\\n)[^\\n]*(?:\\n[ \\t]*\\))?\\s*\\z"; "");
 
 # A word's text: a heredoc command substitution replaced by its body, or else
 # the quoting removed piece by piece ("/start-ticket "$id reads as one text).
@@ -47,8 +49,11 @@ def stdin_text:
 
 # A heredoc, operator through closing delimiter. Group r<n> holds the rest of
 # the operator's line, which is still command text (`<<'EOF' | claude -p`).
+# A quoted delimiter can hold any character but its quote and a line break
+# (`'LAUNCH_PROMPT_EOF_<suffix>'`, a suffix with a `-`); an unquoted one, any
+# character the shell doesn't read as syntax.
 def heredoc_re($n):
-  "<<-?[ \\t]*(?:'(?<q\($n)>\\w+)'|\"(?<d\($n)>\\w+)\"|\\\\?(?<b\($n)>\\w+))(?<r\($n)>[^\\n]*)\\n(?:[\\s\\S]*?\\n)?[ \\t]*(?:\\k<q\($n)>|\\k<d\($n)>|\\k<b\($n)>)";
+  "<<-?[ \\t]*(?:'(?<q\($n)>[^'\\n]+)'|\"(?<d\($n)>[^\"\\n]+)\"|\\\\?(?<b\($n)>[^\\s'\"<>|&;()`$\\\\]+))(?<r\($n)>[^\\n]*)\\n(?:[\\s\\S]*?\\n)?[ \\t]*(?:\\k<q\($n)>|\\k<d\($n)>|\\k<b\($n)>)";
 
 # A redirection with its target (2>/dev/null, >>log, <in, &>out, 2>&1) or a
 # here-string (<<<"text"). << is a heredoc, and <( and >( are process
