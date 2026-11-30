@@ -50,12 +50,22 @@
 # checkout it can run, and no project configuration of the repository's: Codex
 # finds no project to trust there and loads no project-local config, so this
 # script never passes Codex's --trust (it persists, and is the owner's call),
-# and the repository's own AGENTS.md is not in the bundle's root. Codex runs
-# with `-c sandbox_mode="read-only" -c approval_policy="never"` and
-# --ephemeral; Antigravity with --sandbox and --add-dir on the bundle's real
-# path (`pwd -P`; its terminal sandbox doesn't follow a symlinked mount such
-# as macOS's /var → /private/var). Both reviewers still run as this user, and
-# their read-only commands can read what this user can read.
+# and the repository's own AGENTS.md is not in the bundle's root.
+#
+# The sandboxes. Codex's read-only sandbox alone lets its commands read
+# anything this user can (seen on 2026-11-30 with a canary file outside the
+# bundle), so it also gets a permission profile, `local_review`, whose
+# commands read only the bundle, the minimal system paths and Codex's own
+# install directories, with no network (the same canary then read "Operation
+# not permitted"); plus approval_policy="never" and --ephemeral. Antigravity
+# runs with --sandbox, whose commands can't read outside the workspace (the
+# canary again), and --add-dir on the bundle's real path (`pwd -P`; its
+# terminal sandbox doesn't follow a symlinked mount such as macOS's /var →
+# /private/var). Each CLI itself still runs as this user, with its own
+# login. And since a prompt-injected reviewer could still copy a secret it
+# reached into its answer, which the calling session reads into its
+# transcript, an answer or log holding a credential-shaped string is
+# withheld: renamed to <file>.withheld, never printed, and the call fails.
 #
 # Output, in <out>: prompt.txt (what the reviewer was asked), review.out (its
 # answer: Codex's final message, Antigravity's text output) and review.err
@@ -70,8 +80,9 @@
 # Exit codes:
 #   0  done: the reviewer exited 0 and wrote an answer, in <out>/review.out
 #   1  the reviewer failed: it exited non-zero, wrote nothing, or (Codex) its
-#      header shows a sandbox other than read-only; the end of its log is on
-#      stderr
+#      header shows a sandbox other than read-only, and the end of its log is
+#      on stderr; or its answer or log held a credential-shaped string and is
+#      withheld (don't open the .withheld file: tell the owner)
 #   2  a usage or setup error, something to fix (a bad rev or path, a reviewer
 #      that isn't installed, an --out inside a git work tree)
 #   4  timed out: the reviewer was stopped, and what it wrote is kept
@@ -173,7 +184,9 @@ case $reviewer in
 codex) bin=${LOCAL_REVIEW_CODEX:-codex} ;;
 agy) bin=${LOCAL_REVIEW_AGY:-agy} ;;
 esac
-command -v "$bin" >/dev/null 2>&1 || die "$reviewer isn't installed here ('$bin' not found)"
+found=$(command -v "$bin" 2>/dev/null) || die "$reviewer isn't installed here ('$bin' not found)"
+bindir=$(dirname "$found")
+realdir=$(dirname "$(readlink -f "$found" 2>/dev/null || echo "$found")")
 [ -r "$charter" ] || die "the reviewer's charter is missing: $charter"
 
 # --- the repository and the scope --------------------------------------------
@@ -250,6 +263,10 @@ out=$(cd "$out" && pwd -P) || die "can't enter '$out'"
 	die "--out '$out' is inside a git repository; give a directory outside every work tree"
 bundle="$out/bundle"
 mkdir -p "$bundle/files" || die "can't make $bundle"
+# These paths go into Codex's TOML config as quoted strings.
+for d in "$bundle" "$bindir" "$realdir"; do
+	case $d in *'"'* | *'\'* | *[[:cntrl:]]*) die "can't pass the path '$d' to the reviewer's sandbox" ;; esac
+done
 
 copy() { # copy <path>: the file at the head, into the bundle at its path
 	local dir
@@ -324,7 +341,15 @@ EOF
 # --- the run -------------------------------------------------------------------
 
 run_codex() {
-	set -- exec review -c 'sandbox_mode="read-only"' -c 'approval_policy="never"' --skip-git-repo-check --ephemeral
+	# Codex's read-only sandbox alone still reads anything this user can, so a
+	# permission profile narrows its reads to the bundle, the minimal system
+	# paths a shell needs, and Codex's own install directories (its sandbox
+	# helper re-runs the binary), with no network.
+	set -- exec review -c 'sandbox_mode="read-only"' -c 'approval_policy="never"' \
+		-c 'default_permissions="local_review"' \
+		-c "permissions.local_review.filesystem={\":minimal\"=\"read\", \"$bundle\"=\"read\", \"$bindir\"=\"read\", \"$realdir\"=\"read\"}" \
+		-c 'permissions.local_review.network.enabled=false' \
+		--skip-git-repo-check --ephemeral
 	[ "$effort" = default ] || set -- "$@" -c "model_reasoning_effort=\"$effort\""
 	[ -z "$model" ] || set -- "$@" -m "$model"
 	cd "$bundle" && exec "$bin" "$@" - <"$out/prompt.txt" >"$out/review.out" 2>"$out/review.err"
@@ -377,6 +402,19 @@ if [ -z "$status" ]; then
 fi
 pid=''
 
+# A reviewer reads untrusted text, which can ask it to copy a secret into its
+# answer, and the session that called it reads the answer into a transcript it
+# can't purge. So an answer or a log holding a credential-shaped string is
+# withheld (renamed, never printed), and the call fails.
+creds='(^|[^A-Za-z0-9])(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|ya29\.[0-9A-Za-z_-]{20,})|-----BEGIN [A-Z ]*PRIVATE KEY-----'
+withheld=''
+for f in review.out review.err; do
+	if [ -f "$out/$f" ] && grep -qE -- "$creds" "$out/$f"; then
+		mv "$out/$f" "$out/$f.withheld"
+		withheld="${withheld:+$withheld, }$out/$f.withheld"
+	fi
+done
+
 # --- the answer -----------------------------------------------------------------
 
 header() { # header <field>: a field of Codex's header block in its log, the
@@ -414,6 +452,11 @@ echo "files: $nfiles under review, $ncontext for context"
 echo "output: $out/review.out"
 echo "record: Local review: $reviewer ($ran_model) on $head_sha $scope: <n> findings"
 
+if [ -n "$withheld" ]; then
+	echo "local-review.sh: what looks like a credential is in the reviewer's output, withheld as $withheld. Don't open it: tell the owner, who decides whether to rotate it." >&2
+	echo "local-review: failed"
+	exit 1
+fi
 if [ "$status" = timeout ]; then
 	echo "local-review.sh: $reviewer timed out after $timeout; what it wrote is in $out" >&2
 	echo "local-review: timed out"
