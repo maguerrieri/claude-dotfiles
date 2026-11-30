@@ -286,6 +286,22 @@ record yes "codex: --effort passes through" "$(has_arg codex 'model_reasoning_ef
 record "Local review: codex (gpt-stub) on $head range $base..$head files a.sh: <n> findings" \
 	"codex: the record names the range and the files" "$(field record)"
 
+# --focus - reads the focus from stdin, so text quoting code never sits in a
+# command line's quotes; it reaches the prompt as written.
+printf '%s\n' 'Look at `$(touch pwned)` and "$HOME".' 'A second line.' >"$tmp/focus"
+next_out
+record 0 "codex: --focus - reads stdin" "$(run codex --base "$base" --focus - --out "$o" <"$tmp/focus")"
+record 1 "the prompt carries the focus from stdin, as written" "$(grep -cxF 'Look at `$(touch pwned)` and "$HOME".' "$o/prompt.txt")"
+record 1 "the prompt carries the focus's second line" "$(grep -cx 'A second line.' "$o/prompt.txt")"
+record no "nothing in the focus ran" "$([ -e "$repo/pwned" ] && echo yes || echo no)"
+
+# The record line is parsed back, so a model name from the log that isn't one
+# reads unknown.
+record 0 "codex: a header model with a parenthesis" "$(STUB_MODEL='gpt (x) on 0000' run codex --base "$base")"
+record unknown "codex: a model that isn't a name reads unknown" "$(field model)"
+record "Local review: codex (unknown) on $head range $base..$head: <n> findings" \
+	"codex: the record carries unknown, never the odd name" "$(field record)"
+
 # Files alone: no diff, each reviewed whole at the head.
 next_out
 record 0 "codex: files alone" "$(run codex --file docs/b.md --file a.sh --effort default --out "$o")"

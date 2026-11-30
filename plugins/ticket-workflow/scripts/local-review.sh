@@ -32,7 +32,9 @@
 # repository's root.
 #
 # Options:
-#   --focus <text>   what to look at hardest, appended to the prompt
+#   --focus <text>   what to look at hardest, appended to the prompt; `-` reads
+#                    it from stdin, so text that quotes a finding or the code
+#                    never sits in a command line's quotes
 #   --max <n>        the most findings to report (default 10)
 #   --model <name>   the reviewer's model (default: its own configured one)
 #   --effort <level> its reasoning effort (default high; `default` passes
@@ -104,7 +106,7 @@
 # (its log; Codex's header there names the model and the sandbox it ran
 # with). On stdout, one `<key>: <value>` line each for reviewer, model,
 # effort, sandbox, head, range or files, output and a `record:` line, the
-# first line of the session's disposition comment with `<n>` left to fill in
+# first line of the session's record of the review, with `<n>` left to fill in
 # (REVIEW_BOT, *Local reviewer*), then a last line with the state, which is
 # also the answer:
 #   local-review: done | failed | unsupported | withheld | timed out |
@@ -206,6 +208,9 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
+if [ "$focus" = - ]; then
+	focus=$(cat) || die "can't read --focus from stdin"
+fi
 [ -n "$base" ] || [ -n "$files" ] ||
 	die "name a scope: --base <rev> for a commit range, or --file <path> for files at the head"
 [[ $max =~ ^[1-9][0-9]*$ ]] || die "--max '$max' is not a positive whole number"
@@ -678,6 +683,10 @@ codex)
 agy) sandbox=sandbox ;; # --sandbox: Antigravity's terminal sandbox
 esac
 [ -n "$ran_model" ] || ran_model=default
+# The record line is parsed back (REVIEW_BOT's *Rounds* query reads the model
+# between parentheses), so a model name from the log that isn't one, such as
+# one holding a parenthesis, reads `unknown` there.
+[[ $ran_model =~ ^[A-Za-z0-9][A-Za-z0-9._:/-]*$ ]] || ran_model=unknown
 
 scope="range $from..$head_sha"
 [ -n "$from" ] || scope=''
