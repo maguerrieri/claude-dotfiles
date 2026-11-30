@@ -268,14 +268,21 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
   bot is wrong — reply explaining why. Then resolve. Reply and resolve are two GraphQL mutations keyed
   on the thread's node `id`:
   ```bash
-  # reply on the thread
-  gh api graphql -f threadId="<thread_id>" -f body="Fixed in <sha> — …" -f query='
+  # reply on the thread, the reply on stdin
+  gh api graphql -f threadId="<thread_id>" -F body=@- -f query='
     mutation($threadId:ID!,$body:String!){
-      addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$threadId, body:$body}){ comment{ id } } }'
+      addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$threadId, body:$body}){ comment{ id } } }' <<'REPLY_EOF'
+  Fixed in <sha> — …
+  REPLY_EOF
   # resolve it
   gh api graphql -f threadId="<thread_id>" -f query='
     mutation($threadId:ID!){ resolveReviewThread(input:{threadId:$threadId}){ thread{ isResolved } } }'
   ```
+  The reply goes on stdin through a quoted heredoc (`-F body=@-`), never in double quotes on the
+  command line: it often quotes the finding or the code, and a backtick or `$(…)` in it would run.
+  Write the closing `REPLY_EOF` in column one (this block's indentation is the list's), and use
+  another delimiter for a reply with a line that is exactly the word. `<thread_id>` is the node
+  `id` the threads query returned, an API field.
 
 - **Address each body entry the same way — fix or explain — in one PR comment.** There is no
   thread to reply on or resolve, so post a **single** comment after the review, one line per body
@@ -347,7 +354,11 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
   went 5 → 6 → 7 by hand. On sprue-works/sonder#509 the owner was iterating with the child in its
   own session, and every push still counted. The child records it in two kinds of PR comment, each at the start
   of its own comment and posted from the GitHub account its spawn tree posts as, the login
-  `gh api user` returns. That is the owner's own account where sessions use the owner's `gh` auth,
+  `gh api user` returns. Post each, and every other record this skill puts on a PR (a `Merge
+  hold:`, a `Cap call:`, a disposition comment), with `gh pr comment <pr> --body-file -` and the
+  comment on stdin through a quoted heredoc, as the body-entry comment below does: a record carries
+  the owner's words, a reviewer's or a finding's, and in double quotes on the command line a
+  backtick or `$(…)` in them would run. That is the owner's own account where sessions use the owner's `gh` auth,
   and an account of the sessions' own (a bot user's) where they don't. **A spawn tree posts as one
   account**, and every login-keyed read here assumes it: these records, the round count that reads
   them, and the `request:` relays (`messaging.md`, EPIC Step 6). A tree whose sessions post as
@@ -388,7 +399,9 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     and never cached between passes. The script runs `scripts/owner-check.sh`, which reads
     GitHub's live permissions on the repo, on the author and, when another login last edited the
     comment, on that editor too. It takes the comment's own URL (REST's `.html_url`, GraphQL's
-    `url`, a wake event's) and `-R` with the PR's repo, which the URL must be on. `HOST` is that
+    `url`: an API field, never a URL copied from a wake's or any comment's text, which goes on the
+    command line before the script can check it) and `-R` with the PR's repo, which the URL must be
+    on. `HOST` is that
     repo's GitHub host (`github.com` for most), named so that no read goes to another host's
     namesake. It prints the comment's text from the same read that named its last editor, and the
     child acts on that printed text, never on a copy read before it, since an edit can land

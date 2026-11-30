@@ -26,10 +26,14 @@ gh issue list --search "<query>" --state open --json number,title,url -L 50
 
 ## CREATE(title, body, labels?)  — file a new issue (FILE phase)
 ```bash
-gh issue create --title "<title>" [--label "<label>"] --body-file - <<'ISSUE_BODY_EOF'
+read -r -d '' title <<'TITLE_EOF'
+<title>
+TITLE_EOF
+gh issue create --title "$title" [--label "<label>"] --body-file - <<'ISSUE_BODY_EOF'
 <body>
 ISSUE_BODY_EOF
 ```
+- Read the title from a quoted heredoc into a variable, and pass only the variable: a title often quotes text from the discussion or another issue, and inside double quotes on the command line a backtick or `$(…)` in it would run. It is one line, and a title that is exactly `TITLE_EOF` takes another delimiter.
 - Pass the body on stdin through a quoted heredoc, with `--body-file -`, and write no file. Issue bodies are multi-line, quote- and backtick-heavy markdown, and the quoted heredoc keeps every backtick, quote and `$` literal, which sidesteps the brittle shell escaping an inline `--body "…"` would need. A temp file did the same, but writing one is a file edit, which can stop on a permission prompt: Claude Code's own for a file under `~/.claude` (where a background job's temp directory is), and a pinned planner's for a file outside its scratch directories.
 - A body line that is exactly `ISSUE_BODY_EOF` would end the heredoc early, so for such a body use another delimiter, the same word in both places.
 - Don't also pipe into the command: under zsh, which runs these commands, a pipe and a heredoc on one command both feed stdin and are concatenated (`multios`).
@@ -72,20 +76,20 @@ GitHub has no native "epic", so an epic is one of these — try in order:
 gh api graphql --paginate -f query='query($owner:String!,$repo:String!,$num:Int!,$endCursor:String){repository(owner:$owner,name:$repo){issue(number:$num){subIssues(first:100, after:$endCursor){totalCount pageInfo{hasNextPage endCursor} nodes{number title state labels(first:20){nodes{name}}}}}}}' -F owner='{owner}' -F repo='{repo}' -F num=<n>
 ```
   `--paginate` auto-follows pages via the `$endCursor`/`pageInfo` pairing (verified on gh 2.88.1), so an epic with **>100** children isn't silently truncated — keep the `$endCursor` var, the `after:$endCursor` arg, and `pageInfo` intact.
-- **Task-list / tracking issue:** the epic's body has a checklist that references child issues (`- [ ] #123`). Parse `#<n>` refs from the body — use `-q .body` so you get raw text, not a JSON object with escaped newlines: `gh issue view <n> --json body -q .body`.
+- **Task-list / tracking issue:** the epic's body has a checklist that references child issues (`- [ ] #123`). Parse `#<n>` refs from the body — use `-q .body` so you get raw text, not a JSON object with escaped newlines: `gh issue view <n> --json body -q .body`. Each ref is text whoever wrote the body chose, and it goes into every command a child's launch runs, so it is a child only once START Step 2's *Values from text* check passes it as a `number`; then take the child's title and labels from `FETCH`, an API read, never from the checklist's text. A ref that fails is no child, and the report says so. (Sub-issues, above, and a label or milestone, below, return numbers as API fields, which need no check.)
 - **Shared label or milestone:** `gh issue list --label "epic:<name>" --json number,title,state,labels -L 500` (or `--milestone "<name>"`) — set `-L`/`--limit` explicitly; `gh issue list` defaults to **30**, which would silently cap a large epic.
 
 Return `(number, title, labels)` for each child — the labels feed the EPIC coupling router (`phases/epic.md` Step 3). If none of these apply, ask the user for the child IDs.
 
 ## DEPS(id)  — intra-epic dependencies for a child (EPIC phase)
 GitHub has no first-class issue dependencies, so derive them:
-- **Body directives:** `Depends on #<n>` / `Blocked by #<n>` / `After #<n>` in the child's body (`gh issue view <n> --json body -q .body` — `-q .body` for raw text). Parse the `#<n>` references.
+- **Body directives:** `Depends on #<n>` / `Blocked by #<n>` / `After #<n>` in the child's body (`gh issue view <n> --json body -q .body` — `-q .body` for raw text). Parse the `#<n>` references. Each `<n>` is text whoever wrote the body chose, so it counts only once START Step 2's *Values from text* check passes it as a `number`, before `DEPENDENCY_PR`, `FETCH` or a launch uses it; one that fails is no dependency, and the report says so.
 - **Ordered task list:** only if the user says the epic's checklist is ordered (each item depends on the one above) — order is *not* dependency by default.
 
 Return the set of child numbers this child is blocked by, **keeping only those that are themselves children of this epic**. Empty set → it's a root.
 
 ## DEPENDENCY_PR(id)  — find the open PR for a dependency (START phase)
-GitHub PRs created by this workflow close their issue from the body, so search for an exact closing reference (not merely `#<n>` appearing in discussion):
+GitHub PRs created by this workflow close their issue from the body, so search for an exact closing reference (not merely `#<n>` appearing in discussion). `<n>` is a dependency the issue's body declared (`DEPS`), so it runs here only once START Step 2's *Values from text* check has passed it as a `number`:
 ```bash
 gh pr list --state open -L 500 --search "#<n> in:body" --json number,headRefName,body,author,isCrossRepository --jq '.[] | select((.body // "") | test("(?i)(closes|fixes|resolves):?\\s+#<n>\\b")) | {number,headRefName,author: .author.login,isCrossRepository}'
 ```

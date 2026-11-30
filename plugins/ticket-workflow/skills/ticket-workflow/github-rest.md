@@ -81,7 +81,10 @@ bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/gh-rest-list.sh" 'repos/{owner}/{
 `START`); REST may create a missing label rather than fail, so `CREATE`'s retry-without-it
 never triggers.
 ```bash
-gh api 'repos/{owner}/{repo}/issues' -f title="<title>" [-f 'labels[]=<label>'] -F body=@- --jq .number <<'ISSUE_BODY_EOF'
+read -r -d '' title <<'TITLE_EOF'
+<title>
+TITLE_EOF
+gh api 'repos/{owner}/{repo}/issues' -f title="$title" [-f 'labels[]=<label>'] -F body=@- --jq .number <<'ISSUE_BODY_EOF'
 <body>
 ISSUE_BODY_EOF
 ```
@@ -125,7 +128,7 @@ The Jira adapter's `DEPENDENCY_PR` matches the ticket key in the title or body i
 ```bash
 bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/gh-rest-list.sh" 'repos/{owner}/{repo}/pulls' -f state=open | jq -c '.[] | select((((.title // "") + "\n" + (.body // "")) | test("(^|[^A-Z0-9])<ID>([^A-Z0-9]|$)"; "i"))) | {number, headRefName: .head.ref, author: .user.login, isCrossRepository: ((.head.repo.full_name // "") != .base.repo.full_name)}'
 ```
-Both print each match's author and whether its head is a fork's (a deleted fork counts as one), which START Step 2 checks, as the adapters' do.
+Both print each match's author and whether its head is a fork's (a deleted fork counts as one), which START Step 2 checks, as the adapters' do. Their `<n>` and `<ID>` come from an issue body's dependency line, so each runs here only once it passes START Step 2's *Values from text*, as the adapters' `DEPS` say; so does each `#<n>` the `EPIC_CHILDREN` body read above parses.
 
 **`COORD`**
 ```bash
@@ -139,10 +142,14 @@ Only your tree's login's markers count, and a second writer with write access st
 
 **Create** (`gh pr create`). Add `-F draft=true` for a draft.
 ```bash
-gh api 'repos/{owner}/{repo}/pulls' -f base='<base_branch>' -f head='<branch>' -f title="<title>" -F body=@- --jq '{number, url: .html_url}' <<'PR_BODY_EOF'
+read -r -d '' title <<'TITLE_EOF'
+<title>
+TITLE_EOF
+gh api 'repos/{owner}/{repo}/pulls' -f base='<base_branch>' -f head='<branch>' -f title="$title" -F body=@- --jq '{number, url: .html_url}' <<'PR_BODY_EOF'
 <body>
 PR_BODY_EOF
 ```
+Both titles come from a quoted heredoc, as the trackers' `CREATE` and START Step 7 say: written in double quotes, a backtick or `$(…)` in one would run.
 
 **Read one PR** (`gh pr view <pr> --json …`, every field set the skill asks for except the
 lists below). The body alone is `--jq .body`.
@@ -357,8 +364,10 @@ coverage check works as written: drop the `resolved` filter and keep the threads
 **Without the MCP tools: reply, then resolve (REST/CCR).**
 
 ```bash
-# reply on the thread
-gh api 'repos/{owner}/{repo}/pulls/<pr>/comments/<comment_id>/replies' -f body="Fixed in <sha> — …"
+# reply on the thread, the reply on stdin as the profile's REVIEW_BOT says
+gh api 'repos/{owner}/{repo}/pulls/<pr>/comments/<comment_id>/replies' -F body=@- <<'REPLY_EOF'
+Fixed in <sha> — …
+REPLY_EOF
 # resolve it
 gh api -X POST 'repos/{owner}/{repo}/pulls/<pr>/ccr/comments/<comment_id>/resolve'
 ```

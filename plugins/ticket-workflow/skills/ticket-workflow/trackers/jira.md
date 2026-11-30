@@ -60,12 +60,12 @@ Jira epics are first-class. `<EPIC-ID>` is the **key** (e.g. `ABC-40`), not a nu
 
 ## DEPS(id)  — intra-epic dependencies for a child (EPIC phase)
 - **Issue links:** Jira's "is blocked by" / "depends on" links (read the child's `issuelinks`).
-- **Body directive (fallback):** a `Depends on <KEY>` / `Blocked by <KEY>` line in the description.
+- **Body directive (fallback):** a `Depends on <KEY>` / `Blocked by <KEY>` line in the description. A key read there is text whoever wrote the description chose, so it counts only once START Step 2's *Values from text* check passes it as a `jira-key`, before `DEPENDENCY_PR` or a launch uses it. A link's key is a field of the issue, which needs no check.
 
 Return the set of child keys this child is blocked by, **keeping only those that are themselves children of this epic**. Empty set → it's a root.
 
 ## DEPENDENCY_PR(id)  — find the open PR for a dependency (START phase)
-Jira PRs reference the ticket key rather than using GitHub closing keywords. Search open PR titles and bodies for the key, then require an exact token match (so `ABC-12` doesn't match `ABC-123`):
+Jira PRs reference the ticket key rather than using GitHub closing keywords. Search open PR titles and bodies for the key, then require an exact token match (so `ABC-12` doesn't match `ABC-123`). A key from a description's `Depends on` line runs here only once it has passed as a `jira-key` (`DEPS`):
 ```bash
 gh pr list --state open -L 500 --search "<ID> in:title,body" --json number,headRefName,title,body,author,isCrossRepository --jq '.[] | select((((.title // "") + "\n" + (.body // "")) | test("(^|[^A-Z0-9])<ID>([^A-Z0-9]|$)"; "i"))) | {number,headRefName,author: .author.login,isCrossRepository}'
 ```
