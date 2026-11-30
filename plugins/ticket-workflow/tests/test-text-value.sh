@@ -1,0 +1,288 @@
+#!/usr/bin/env bash
+# Tests for scripts/text-value.sh, the check a number, a Jira key or a login
+# taken from fetched text passes before the skill puts it into a shell command
+# (START Step 2's *Values from text*): the values each kind lets through, the
+# ones it refuses, how it reads stdin and its one argument, and the heredoc the
+# docs show, run as written under bash and zsh with hostile values, to show
+# none of them runs. Then the docs: no doc hands the script a value but in a
+# quoted heredoc, the sites #409 moved off fetched text read the API field or
+# the author they now read, and every local launch the skills show passes its
+# name and prompt only through quoted heredocs. The same shape as
+# test-branch-name.sh, and the case names describe a hostile value's shape
+# rather than spell it. The script runs under the bash running this file, so
+# `/bin/bash tests/test-text-value.sh` checks it under macOS's bash 3.2.
+#
+#   bash plugins/ticket-workflow/tests/test-text-value.sh
+set -u
+
+here=$(cd "$(dirname "$0")" && pwd)
+plugin=$(cd "$here/.." && pwd)
+script="$plugin/scripts/text-value.sh"
+skill="$plugin/skills/ticket-workflow"
+spawn_skill="$plugin/../spawn/skills/spawn"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+. "$here/lib.sh"
+
+# The exit status of the script given <input> exactly (printf %s), from a
+# directory that isn't a git repo, under a UTF-8 locale where there is one, so
+# the C-locale match is what keeps non-ASCII digits and letters out.
+utf8=$(locale -a 2>/dev/null | grep -i -m1 -E '^(en_US|C)\.utf-?8$')
+check() { # check <input> [args...]
+	local input=$1
+	shift
+	(cd "$tmp" && printf '%s' "$input" | LC_ALL=${utf8:-C} "$BASH" "$script" "$@" >"$tmp/out" 2>"$tmp/err")
+	echo $?
+}
+
+# --- number ------------------------------------------------------------------
+for v in 1 7 42 409 2147483648 5285530608 9999999999999999; do
+	record 0 "number: accepts $v" "$(check "$v"$'\n' number)"
+done
+record 0 'number: accepts a value with no trailing newline' "$(check 42 number)"
+record '' 'prints nothing on success' "$(check 42 number >/dev/null; cat "$tmp/out")"
+record 1 'number: refuses zero' "$(check $'0\n' number)"
+record 1 'number: refuses a leading zero' "$(check $'042\n' number)"
+record 1 'number: refuses a hash sign before it' "$(check $'#42\n' number)"
+record 1 'number: refuses a sign' "$(check $'-42\n' number)"
+record 1 'number: refuses a plus sign' "$(check $'+42\n' number)"
+record 1 'number: refuses 17 digits' "$(check $'12345678901234567\n' number)"
+record 1 'number: refuses a decimal point' "$(check $'4.2\n' number)"
+record 1 'number: refuses hex' "$(check $'0x2a\n' number)"
+record 1 'number: refuses a letter after it' "$(check $'42a\n' number)"
+grep -q 'not starting with 0' "$tmp/err" && got=yes || got=no
+record yes 'number: says why' "$got"
+record 1 'number: refuses a command separator after it' "$(check $'42; touch pwned\n' number)"
+record 1 'number: refuses an and-list after it' "$(check $'42 && touch pwned\n' number)"
+record 1 'number: refuses a pipe after it' "$(check $'42|touch pwned\n' number)"
+record 1 'number: refuses a command substitution' "$(check '$(touch pwned)'$'\n' number)"
+record 1 'number: refuses a backtick substitution' "$(check '`touch pwned`'$'\n' number)"
+record 1 'number: refuses a quote breakout' "$(check $'42"; touch pwned; "\n' number)"
+record 1 'number: refuses a space inside' "$(check $'4 2\n' number)"
+record 1 'number: refuses a glob' "$(check $'4*\n' number)"
+record 1 'number: refuses Arabic-Indic digits' "$(check $'\xd9\xa4\xd9\xa2\n' number)"
+record 1 'number: refuses fullwidth digits' "$(check $'\xef\xbc\x94\xef\xbc\x92\n' number)"
+
+# --- jira-key ----------------------------------------------------------------
+for v in ABC-12 WEB-1024 abc-12 A1-7 Ab2C-0; do
+	record 0 "jira-key: accepts $v" "$(check "$v"$'\n' jira-key)"
+done
+record 1 'jira-key: refuses a bare number' "$(check $'12\n' jira-key)"
+record 1 'jira-key: refuses a one-letter project' "$(check $'A-12\n' jira-key)"
+record 1 'jira-key: refuses a project starting with a digit' "$(check $'1AB-12\n' jira-key)"
+record 1 'jira-key: refuses no number' "$(check $'ABC-\n' jira-key)"
+record 1 'jira-key: refuses an underscore' "$(check $'AB_C-12\n' jira-key)"
+record 1 'jira-key: refuses a command separator after it' "$(check $'ABC-12; touch pwned\n' jira-key)"
+record 1 'jira-key: refuses a command substitution inside' "$(check 'ABC-$(touch pwned)'$'\n' jira-key)"
+record 1 'jira-key: refuses a non-ASCII letter' "$(check $'\xc3\x89BC-12\n' jira-key)"
+grep -q 'a Jira key' "$tmp/err" && got=yes || got=no
+record yes 'jira-key: says why' "$got"
+
+# --- login -------------------------------------------------------------------
+for v in octocat a A1 sprue-works-bot owner-x 0day "$(printf 'a%.0s' $(seq 39))"; do
+	record 0 "login: accepts a ${#v}-character login" "$(check "$v"$'\n' login)"
+done
+record 1 'login: refuses 40 characters' "$(check "$(printf 'a%.0s' $(seq 40))"$'\n' login)"
+record 1 'login: refuses a leading dash' "$(check $'-octocat\n' login)"
+record 1 'login: refuses an at sign' "$(check $'@octocat\n' login)"
+record 1 "login: refuses an app's bracketed suffix" "$(check $'octocat[bot]\n' login)"
+record 1 'login: refuses an underscore' "$(check $'octo_cat\n' login)"
+record 1 'login: refuses a dot' "$(check $'octo.cat\n' login)"
+record 1 'login: refuses a slash' "$(check $'octo/cat\n' login)"
+record 1 'login: refuses a command separator after it' "$(check $'octocat; touch pwned\n' login)"
+record 1 'login: refuses a command substitution' "$(check '$(touch pwned)'$'\n' login)"
+record 1 'login: refuses a quote breakout' "$(check $'octocat\x27; touch pwned; \x27\n' login)"
+record 1 'login: refuses a non-ASCII letter' "$(check $'oct\xc3\xb3cat\n' login)"
+grep -q 'a GitHub login' "$tmp/err" && got=yes || got=no
+record yes 'login: says why' "$got"
+
+# --- every kind: blank, more than one line, the value never echoed ------------
+for kind in number jira-key login; do
+	case $kind in number) good=42 ;; jira-key) good=ABC-12 ;; login) good=octocat ;; esac
+	record 1 "$kind: refuses empty input" "$(check '' "$kind")"
+	record 1 "$kind: refuses a blank line" "$(check $'\n' "$kind")"
+	record 1 "$kind: refuses a second line" "$(check "$good"$'\nrm -rf ~\n' "$kind")"
+	record 1 "$kind: refuses two newlines at the end" "$(check "$good"$'\n\n' "$kind")"
+	record 1 "$kind: refuses a CR" "$(check "$good"$'\r\n' "$kind")"
+	record 1 "$kind: refuses a NUL" "$(cd "$tmp" && printf '%s\000x\n' "$good" | "$BASH" "$script" "$kind" 2>/dev/null; echo $?)"
+	record 1 "$kind: refuses a trailing space" "$(check "$good "$'\n' "$kind")"
+	record 1 "$kind: refuses a leading space" "$(check " $good"$'\n' "$kind")"
+	check "$good; touch pwned"$'\n' "$kind" >/dev/null
+	grep -q 'pwned' "$tmp/err" && got=yes || got=no
+	record no "$kind: does not echo the value" "$got"
+done
+
+# --- usage: the one argument is the kind, never the value ---------------------
+record 2 'refuses no kind' "$(check $'42\n')"
+record 2 'refuses an unknown kind' "$(check $'42\n' sha)"
+record 2 'refuses the value as the argument' "$(check '' 42)"
+record 2 'refuses a second argument' "$(check $'42\n' number 42)"
+record 2 'refuses an option before the kind' "$(check $'42\n' -- number)"
+grep -q 'usage' "$tmp/err" && got=yes || got=no
+record yes 'says how to call it' "$got"
+
+# --- the heredoc SKILL.md shows, run as written --------------------------------
+# Only <kind> and <value> replaced, under bash, and zsh where it's installed
+# (the Bash tool runs zsh): a hostile value is refused and nothing in it runs.
+block=$(extract_block "$skill/SKILL.md" 'scripts/text-value.sh" <kind> <<')
+[ -n "$block" ] && got=yes || got=no
+record yes 'SKILL.md shows the heredoc' "$got"
+shells=(bash)
+command -v zsh >/dev/null 2>&1 && shells+=(zsh)
+run_block() { # run_block <shell> <kind> <value>: the snippet's exit status
+	local snippet
+	# Through the environment, not awk -v, which would apply backslash escapes.
+	snippet=$(printf '%s\n' "$block" | KIND=$2 VALUE=$3 awk '
+		$0 == "<value>" { print ENVIRON["VALUE"]; next }
+		{ gsub(/<kind>/, ENVIRON["KIND"]); print }')
+	(cd "$tmp" && CLAUDE_TICKET_WORKFLOW_ROOT=$plugin "$1" -c "$snippet" >/dev/null 2>&1)
+	echo $?
+}
+hostile_shapes=(
+	'a separator, then a command|42; touch pwned'
+	'an and-list|42 && touch pwned'
+	'a command substitution|$(touch pwned)'
+	'a backtick substitution|`touch pwned`'
+	"a single-quote breakout|42'; touch pwned; '"
+	'a double-quote breakout|42"; touch pwned; "'
+	'a pipe|42 | touch pwned'
+	'an escaped substitution|42\$(touch pwned)'
+)
+for sh in "${shells[@]}"; do
+	record 0 "the snippet passes a number ($sh)" "$(run_block "$sh" number 409)"
+	record 0 "the snippet passes a login ($sh)" "$(run_block "$sh" login octocat)"
+	for entry in "${hostile_shapes[@]}"; do
+		shape=${entry%%|*}
+		value=${entry#*|}
+		for kind in number login; do
+			rm -f "$tmp/pwned"
+			record 1 "the snippet refuses $shape as a $kind ($sh)" "$(run_block "$sh" "$kind" "$value")"
+			[ -e "$tmp/pwned" ] && got=ran || got='did not run'
+			record 'did not run' "nothing in $shape runs as a $kind ($sh)" "$got"
+		done
+	done
+done
+grep -qF 'A value with a line break in it, or one the step can'"'"'t cut' "$skill/SKILL.md" && got=yes || got=no
+record yes 'SKILL.md says a value with a line break is never pasted' "$got"
+
+# --- the docs ----------------------------------------------------------------
+# Every command form of the script in the skills (its name followed by a
+# closing quote, a space or the end of the line) gives it a kind and then a
+# quoted heredoc, never the value as an argument or a here-string.
+bad=$(grep -rnE "text-value\.sh[\"']?( |\$)" "$plugin/skills" --include='*.md' |
+	grep -vE "text-value\.sh[\"']? (number|jira-key|login|<kind>) <<'" || true)
+record '' 'no doc passes the value but in a quoted heredoc' "$bad"
+uses=$(grep -rhoE "text-value\.sh\" (number|jira-key|login) <<'" "$plugin/skills" --include='*.md' | wc -l | tr -d ' ')
+[ "$uses" -ge 1 ] && got=yes || got=no
+record yes 'a phase runs it with a kind and a heredoc' "$got"
+# The patterns live in the script; the docs state them in words.
+count=$(grep -rhoF '[1-9][0-9]{0,15}' "$skill" --include='*.md' | wc -l | tr -d ' ')
+record 0 "the docs never write the number pattern out" "$count"
+count=$(grep -rhoF '[A-Za-z0-9-]{0,38}' "$skill" --include='*.md' | wc -l | tr -d ' ')
+record 0 "the docs never write the login pattern out" "$count"
+grep -qF 'such a value needs no check' "$skill/SKILL.md" && grep -qF '**Values from text.**' "$skill/SKILL.md" && got=yes || got=no
+record yes 'SKILL.md states the rule and that an API field needs no check' "$got"
+
+# EPIC's stack number comes from GitHub's `.stack` field, never from the
+# `stack:` marker, and no command in the skill takes `<s>` from a marker.
+grep -qF 'No session takes `<s>` from that marker' "$skill/phases/epic.md" && got=yes || got=no
+record yes 'EPIC reads a stack number only from the .stack field' "$got"
+grep -qF 'the `stack: <s>` `COORD` marker on the epic, else' "$skill/phases/epic.md" && got=old || got=gone
+record gone "EPIC Step 7 no longer finds the stack by its marker" "$got"
+bad=$(grep -nE '^gh stack link <s> ' "$skill/phases/epic.md" || true)
+record '' "EPIC's commands grow a stack without its number" "$bad"
+
+# Every COORD read keeps only the markers the tree's login posted, by REST's
+# .user.login, and no doc reads them by GraphQL's author.login.
+for file in "$skill/trackers/github.md" "$skill/github-rest.md"; do
+	grep -qF 'select(.user.login == $me)' "$file" && got=yes || got=no
+	record yes "$(basename "$file")'s COORD read keeps its tree's markers" "$got"
+done
+grep -qF 'is the account this session'"'"'s Jira tools post as' "$skill/trackers/jira.md" && got=yes || got=no
+record yes "jira.md's COORD read keeps its tree's markers" "$got"
+bad=$(grep -rnF "comments[].body" "$skill" --include='*.md' || true)
+record '' 'no doc reads every comment body regardless of author' "$bad"
+
+# Every local launch the skills show passes its name and prompt as variables
+# read from quoted heredocs: a `claude --bg` command line in a fenced block
+# never holds a quoted literal prompt or name.
+launch_docs=("$skill/phases/spawn.md" "$skill/phases/epic.md" "$plugin/skills/spawn-epic/SKILL.md"
+	"$spawn_skill/backends/local.md")
+bad=''
+for file in "${launch_docs[@]}"; do
+	bad+=$(awk -v f="$(basename "$file")" '
+		/^[ \t]*```/ { in_block = !in_block; next }
+		in_block && /claude --bg/ {
+			line = $0
+			sub(/--model "<model>"/, "", line)
+			if (line ~ /--name "\$name"/ && line ~ /"\$p" \)?[ \t]*$/) next
+			if (line ~ /--resume [^ ]+ "\$p" \)?[ \t]*$/) next
+			print f ": " $0
+		}' "$file")
+done
+record '' 'every launch and resume passes only heredoc variables' "$bad"
+n=$(cat "${launch_docs[@]}" | grep -cF "<<'LAUNCH_PROMPT_EOF'")
+[ "$n" -ge 5 ] && got=yes || got=no
+record yes 'the launches read their prompts from LAUNCH_PROMPT_EOF heredocs' "$got"
+
+# The launch form SPAWN Step 3 shows, run as written with a hostile name and
+# briefing: what reaches `claude` is the text, byte for byte, and nothing in it
+# runs. A stub `claude` on PATH prints its arguments instead of launching.
+mkdir -p "$tmp/bin"
+cat >"$tmp/bin/claude" <<'STUB'
+#!/bin/sh
+for a in "$@"; do printf '<%s>\n' "$a"; done
+STUB
+chmod +x "$tmp/bin/claude"
+launch=$(extract_block "$skill/phases/spawn.md" "<<'LAUNCH_PROMPT_EOF'")
+[ -n "$launch" ] && got=yes || got=no
+record yes 'SPAWN Step 3 shows the launch' "$got"
+hostile_title='repo #7: a "title" with $(touch pwned) and `touch pwned`'
+hostile_briefing='do the thing; $(touch pwned) `touch pwned` "quoted" \ and $HOME'
+snippet=$(printf '%s\n' "$launch" | TITLE=$hostile_title BRIEFING=$hostile_briefing awk '
+	$0 == "<prefix> <ID>: <desc>" { print ENVIRON["TITLE"]; next }
+	$0 == "/start-ticket <ID> <briefing + SPAWN_CAP>" { print "/start-ticket 7 " ENVIRON["BRIEFING"]; next }
+	{ print }')
+for sh in "${shells[@]}"; do
+	rm -f "$tmp/pwned"
+	out=$(cd "$tmp" && PATH="$tmp/bin:$PATH" "$sh" -c "$snippet" 2>/dev/null)
+	[ -e "$tmp/pwned" ] && got=ran || got='did not run'
+	record 'did not run' "nothing in a hostile title or briefing runs at launch ($sh)" "$got"
+	printf '%s\n' "$out" | grep -qxF "<$hostile_title>" && got=yes || got=no
+	record yes "the name reaches claude as written ($sh)" "$got"
+	printf '%s\n' "$out" | grep -qxF "</start-ticket 7 $hostile_briefing" && got=yes || got=no
+	record yes "the prompt reaches claude as written ($sh)" "$got"
+done
+
+# Other free text a command takes: a title and a thread reply go through
+# quoted heredocs too, never double quotes on the command line.
+bad=$(grep -rnE -- '--title "<|title="<|body="Fixed in' "$skill" --include='*.md' || true)
+record '' 'no doc passes a title or a reply in double quotes' "$bad"
+n=$(grep -rlF "<<'TITLE_EOF'" "$skill/SKILL.md" "$skill/trackers/github.md" "$skill/github-rest.md" | wc -l | tr -d ' ')
+record 3 'the PR and issue titles come from a TITLE_EOF heredoc' "$n"
+n=$(grep -rlF -- "-F body=@-" "$skill/profiles/default.md" "$skill/github-rest.md" | wc -l | tr -d ' ')
+record 2 'thread replies go on stdin' "$n"
+
+# The other sites the sweep found read a field or check the value first.
+grep -F 'DEPENDENCY_PR(<dependency-id>)' "$skill/SKILL.md" | grep -qF 'once the ID passes *Values from text*' && got=yes || got=no
+record yes 'START checks a declared dependency before DEPENDENCY_PR runs it' "$got"
+for file in "$skill/trackers/github.md" "$skill/trackers/jira.md"; do
+	grep -qF "START Step 2's *Values from text* check passes it as a" "$file" && got=yes || got=no
+	record yes "$(basename "$file")'s DEPS checks each ID it parses" "$got"
+done
+grep -qF 'is a child only once START Step 2'"'"'s *Values from text* check passes it as a `number`' "$skill/trackers/github.md" && got=yes || got=no
+record yes "an epic's task-list refs are checked" "$got"
+grep -qF 'pass each one through START Step 2'"'"'s *Values from text*' "$skill/phases/spawn.md" && got=yes || got=no
+record yes 'SPAWN Step 1 checks every ID before it runs' "$got"
+grep -qF "never the wake line's \`head=\`" "$skill/notifier.md" && got=yes || got=no
+record yes "a wake's head= never reaches pr-wait.sh" "$got"
+grep -qF "never from the wake's text" "$skill/notifier.md" && got=yes || got=no
+record yes "a wake's comment URL never reaches owner-comment.sh" "$got"
+grep -qF 'the id that goes into the command is the listing'"'"'s' "$skill/phases/finish.md" && got=yes || got=no
+record yes "a session: marker's id never reaches pr-subscription.sh" "$got"
+grep -qF '*Values from text* as a `login` first' "$skill/SKILL.md" && got=yes || got=no
+record yes 'an Owner review: login is checked before owner-review.sh' "$got"
+grep -qF '**A line'"'"'s numbers are text.**' "$skill/messaging.md" && got=yes || got=no
+record yes "a relayed line's PR number never reaches a command unchecked" "$got"
+
+finish

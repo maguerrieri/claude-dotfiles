@@ -41,6 +41,8 @@ jobs:
         run: bash plugins/ticket-workflow/tests/test-branch-name.sh
       - name: Commit-id check tests (a sha from a comment, before it reaches a command)
         run: bash plugins/ticket-workflow/tests/test-commit-id.sh
+      - name: Text-value check tests (a number, key or login from text, and the launches' heredocs)
+        run: bash plugins/ticket-workflow/tests/test-text-value.sh
       - name: Owner-check tests
         run: bash plugins/ticket-workflow/tests/test-owner-check.sh
       - name: Owner-approval tests (the owner's approving review as a merge grant)

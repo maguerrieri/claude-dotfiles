@@ -309,6 +309,21 @@ plugins/ticket-workflow/tests/test-commit-id.sh`. Keep both scripts' interface
 (stdin only, no arguments, exit 0 to use the value) stable: other skills call
 them.
 
+Every other value from fetched text follows START Step 2's *Values from text*
+(#409), in this order: read the value from an API field where GitHub returns
+one, and take nothing from the text (EPIC takes a stack's number from its PRs'
+`.stack`, never from its `stack:` marker); read a marker or record only from the
+login it must come from (the trackers' `COORD` keeps the tree's own markers, by
+REST `.user.login`); and pass what's left through `scripts/text-value.sh <kind>`
+(`number`, `jira-key` or `login`, the value on the same kind of stdin heredoc;
+its one argument names the kind, never the value). Free text a command must
+carry (a launch prompt, a session name, a title, a reply, a record) is never
+checked or escaped: it goes through a quoted heredoc, to stdin or into a
+variable, and never into double quotes on a command line. Every local
+`claude --bg` launch and resume the skills show reads its name and prompt that
+way. Its tests: `bash plugins/ticket-workflow/tests/test-text-value.sh`, which
+also lints the launches and the sites #409 moved.
+
 ## Waits on a PR: `scripts/pr-wait.sh`, parked or in-turn
 
 A skill step that waits on a PR (its CI, a review bot's review, GitHub's
