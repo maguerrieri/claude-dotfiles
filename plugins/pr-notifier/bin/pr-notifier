@@ -404,10 +404,18 @@ key_harness() { case $1 in *:*) printf '%s' "${1%%:*}" ;; *) printf claude ;; es
 # --- subscribe / unsubscribe / status --------------------------------------
 
 session_of() { # session_of <harness> <handle or "">: the session's key, from --session or, for Claude, CLAUDE_CODE_SESSION_ID; dies otherwise
-	local h=$1 s=$2
+	local h=$1 s=$2 key
 	[ -n "$s" ] || [ "$h" != claude ] || s=${CLAUDE_CODE_SESSION_ID:-}
 	[ -n "$s" ] || die "no session: pass --session <handle> (a Claude Code session's own id is read from CLAUDE_CODE_SESSION_ID)"
-	session_key "$h" "$s" || exit 1
+	key=$(session_key "$h" "$s") || exit 1
+	# Inside an Antigravity turn (its runner sets PR_NOTIFIER_AGY_TURN, #392),
+	# the agent's calls subscribe, wait and unsubscribe its own session only:
+	# its allow list lets these run unreviewed, so they mustn't reach another
+	# session's records (its spawner's, say).
+	if [ -n "${PR_NOTIFIER_AGY_TURN:-}" ] && [ "$key" != "antigravity:$PR_NOTIFIER_AGY_TURN" ]; then
+		die "inside an Antigravity turn, only its own session (--harness antigravity --session $PR_NOTIFIER_AGY_TURN) may be named"
+	fi
+	printf '%s' "$key"
 }
 
 claude_cfg() { # claude_cfg: CLAUDE_CONFIG_DIR as a record keeps it
