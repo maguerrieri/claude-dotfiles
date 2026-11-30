@@ -96,8 +96,6 @@ else
           | select((.name // "") as $n | any($ARGS.positional[]; . as $p | $n | startswith($p)))
           | .class = (if .running == true then "running"
                       elif (.conversation_id | type) == "string" then "resumable"
-                      elif (.turns // 0) == 0
-                           and now - (.launched_at | fromdateiso8601? // 0) < 60 then "starting"
                       else "unstarted" end)]
      | sort_by(.launched_at)' "$records" --args "<prefix>"
 fi
@@ -105,15 +103,16 @@ rm -f "$records"
 ```
 
 `running`: a runner holds the conversation's lock, so a turn is under way.
-`resumable`: no turn running, and the conversation exists (its first turn
-showed its id). `starting`: a launch under way, its record written and its
-first turn not yet begun, in the moment before the runner takes the
-conversation's lock; it counts as `running` below. Only for a minute, the
-runner's own start wait: a launch whose turn hadn't begun by then was stopped
-and reported failed, so its record is `unstarted` from then on, and a retry
-launches fresh. `unstarted`: no turn running and no conversation id, so its
-first turn ended before `agy` showed one, or never began, and there is
-nothing to resume.
+The runner takes the lock first thing, before its turn does anything else, so
+a launch that is waiting on a slow start reads as `running` too. `resumable`:
+no turn running, and the conversation exists (its first turn showed its id).
+`unstarted`: no turn running and no conversation id, so its first turn ended
+before `agy` showed one, or its launch failed before the turn began, and
+there is nothing to resume. A record with no lock is also what a launch looks
+like in the few milliseconds between writing its record and its runner
+taking the lock. No listing can see into that moment, so two sessions that
+launch the same unit at the same instant each start a conversation: fan a unit
+out from one session at a time.
 
 Resolve `launch_dir` in the same Bash call as the lookup, as
 `backends/local.md` says: an empty one prints `lookup failed:`, since under
@@ -131,7 +130,7 @@ runner's own listing fails (exit 1) when any launch record can't be read, and
 the line names each such record: it may be the unit's own session, so it stops
 the whole run, and the owner looks at that record.
 
-- **A `running` or `starting` match**: the unit is live. Launch nothing and
+- **A `running` match**: the unit is live. Launch nothing and
   wake nothing, but adopt it (the resume's first line, below), so the running
   turn's end wakes this session, the one now asking for the unit: its old
   spawner may be the session this request replaces (a restart, a fresh
@@ -204,10 +203,16 @@ shell argument. The runner keeps it off every command line from there on,
 `agy`'s included (it hands `agy` the prompt on stdin), so no `ps` shows it:
 
 ```bash
+if [ -z "${launch_dir:-}" ]; then echo "launch failed: no launch dir"; else
 "$HOME/.local/bin/pr-notifier" antigravity launch --dir "$launch_dir" --name "<context> <desc>" <<'PROMPT'
 …prompt text, verbatim…
 PROMPT
+fi
 ```
+
+Resolve `launch_dir` in the same Bash call, as for the lookup: shell state
+doesn't carry from one call to the next, and an empty one would reach the
+runner, which then prints its usage and exits 2.
 
 A prompt line that is exactly `PROMPT` would end the heredoc early, so for such
 a prompt use another delimiter, the same word in both places. Under zsh, don't
@@ -238,8 +243,10 @@ expand them.
 - **What it may run.** Each turn's allow list is `command(git)` and
   `command(gh)`, which a headless `agy` needs to commit, push and open a PR at
   all, a rule for each ticket-workflow script by its path in a copy outside the
-  launch dir (the global install above, never a copy the agent can write), and
-  one for the pr-notifier's stable path covering only `wait`, `unwait`,
+  launch dir: the global install above, and the spawning session's own copy
+  (its `CLAUDE_TICKET_WORKFLOW_ROOT`) when that sits outside the launch dir,
+  never a copy the agent can write; and one for the pr-notifier's stable path,
+  covering only `wait`, `unwait`,
   `subscribe`, `unsubscribe` and `status` (the pr-notifier README,
   *Antigravity*, has the list). A unit can't launch or adopt another unit:
   `antigravity launch` and `adopt` refuse to run inside a turn, and neither
@@ -342,7 +349,8 @@ machine's name and the conversation id, when the serve isn't running or the
 instance can't be read. `-` when the record shows no conversation yet. `?` when
 the runner has no record for the handle (a mistyped one, say), can't read the
 one it has, or holds a conversation id of the wrong shape: a record for the
-owner to look at, which the report says rather than show the unit as starting.
+owner to look at, which the report says rather than show the unit as waiting
+for its conversation id.
 Every value in a link is checked against its shape first, so an instance of any
 other shape leaves the `local` form, and a conversation id the `?`, never a
 guessed link. The serve's port is probed at the loopback address `lsof`
