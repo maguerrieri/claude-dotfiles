@@ -99,7 +99,14 @@
 # Claude Code keeps beside the plugin cache this script runs from (at its
 # checked-out commit, the one this script came from). Any version that
 # history holds will do, the one it was installed from, so a release doesn't
-# stale the install. That version must also bring agy nothing but its
+# stale the install. What that establishes is narrower than it sounds: the
+# copy is a version the clone's origin/HEAD reaches, and origin/HEAD is the
+# clone's own setting (`git remote set-head` moves it), over branches anyone
+# who can push to the repository can push. It rules out a hand-edited,
+# third-party or imported copy, and one only the change holds. It doesn't
+# rule out a bad commit pushed to the default branch, or a clone told to
+# treat another branch as its default: those are the calling environment
+# and the repository's own trust (authenticating commits is #370). That version must also bring agy nothing but its
 # manifests, its skills and its role hooks, which do nothing in a conversation
 # with no role marker, as a reviewer's is (the comment above agy_plugin_check
 # says what is allowed and why). And no PATH entry the reviewer's terminal
