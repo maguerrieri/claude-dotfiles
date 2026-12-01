@@ -17,6 +17,14 @@
 #   the record line, a failed, silent or wrongly sandboxed reviewer (exit 1),
 #   and a timeout that stops the reviewer's whole process group (exit 4);
 # - usage and setup errors (exit 2);
+# - Antigravity beside a plugin (#400): no plugin, or ticket-workflow alone at
+#   its install path and byte for byte a version origin/HEAD (or Claude Code's
+#   marketplace clone) holds, never one only the change holds; a changed,
+#   linked, misplaced or imported copy, another plugin beside it (the 14 bot's
+#   config held, made generic), an MCP server, and a shipped version that
+#   brings rules, another hook or a manifest field are unavailable (exit 6),
+#   naming what was found; and no PATH entry its terminal could write reaches
+#   agy;
 # - that no shipped text spells a review bot's trigger phrase.
 #
 #   bash plugins/ticket-workflow/tests/test-local-review.sh
@@ -110,11 +118,13 @@ STUB_EOF
 cat >"$stub/agy" <<'STUB_EOF'
 #!/usr/bin/env bash
 d=$STUB_DIR
-case "${1:-} ${2:-}" in
-"mcp list") pwd -P >"$d/agy.probe.cwd"; echo "${STUB_MCP-No MCP servers configured.}"; exit 0 ;;
-"plugin list") pwd -P >"$d/agy.probe.cwd"; echo "${STUB_PLUGINS-No plugins installed.}"; exit 0 ;;
+case "${1:-} ${2:-} ${3:-}" in
+"mcp list ") pwd -P >"$d/agy.probe.cwd"; echo "${STUB_MCP-No MCP servers configured.}"; exit 0 ;;
+"plugin list --json") pwd -P >"$d/agy.probe.cwd"; printf '%s\n' "${STUB_PLUGINS_JSON-[]}"; exit "${STUB_PLUGINS_EXIT:-0}" ;;
+"plugin list "*) echo 'the script asks for --json' >&2; exit 2 ;;
 esac
 : >"$d/agy.argv"
+env >"$d/agy.env"
 prev=''
 for a in "$@"; do
 	if [ "$prev" = -p ]; then
@@ -133,10 +143,10 @@ STUB_EOF
 chmod +x "$stub/codex" "$stub/agy"
 export LOCAL_REVIEW_CODEX="$stub/codex" LOCAL_REVIEW_AGY="$stub/agy" LOCAL_REVIEW_GRACE=1
 # The script runs the reviewer under env -i, so the stubs' own settings pass by name.
-export LOCAL_REVIEW_KEEP_ENV="STUB_DIR STUB_ANSWER STUB_EXIT STUB_SLEEP STUB_CHILD STUB_MODEL STUB_SANDBOX STUB_LOG STUB_MCP STUB_PLUGINS STUB_PLANT STUB_BINARY STUB_TAMPER STUB_LOGIN_EXIT STUB_EARLY_LOG"
+export LOCAL_REVIEW_KEEP_ENV="STUB_DIR STUB_ANSWER STUB_EXIT STUB_SLEEP STUB_CHILD STUB_MODEL STUB_SANDBOX STUB_LOG STUB_MCP STUB_PLUGINS_JSON STUB_PLUGINS_EXIT STUB_PLANT STUB_BINARY STUB_TAMPER STUB_LOGIN_EXIT STUB_EARLY_LOG"
 
 run() { # run <args...>: runs the script from the repo; prints its exit code
-	rm -f "$stub"/*.argv "$stub"/*.cwd "$stub"/*.stdin "$stub"/*.prompt
+	rm -f "$stub"/*.argv "$stub"/*.cwd "$stub"/*.stdin "$stub"/*.prompt "$stub"/*.env
 	(cd "$repo" && bash "$script" "$@" >"$tmp/stdout" 2>"$tmp/stderr")
 	echo $?
 }
@@ -503,13 +513,18 @@ rm -f "$repo/.gitattributes"
 record 2 "a usage error" "$(run codex --base "$base" --max x)"
 record "local-review: usage error" "a usage error's last line" "$(last)"
 
-# agy runs only with no MCP servers and no plugins, whose tools would run
+# agy runs only with no MCP servers, and no plugin but ticket-workflow as this
+# repository shipped it (its own section below), since what they bring runs
 # outside its sandbox.
 record 6 "agy: an MCP server configured is refused" "$(STUB_MCP='github  enabled' run agy --base "$base")"
 record no "agy: refused before any review" "$([ -e "$stub/agy.argv" ] && echo yes || echo no)"
-record 6 "agy: a plugin installed is refused" "$(STUB_PLUGINS='some-plugin 1.0' run agy --base "$base")"
+record 6 "agy: another plugin installed is refused" \
+	"$(STUB_PLUGINS_JSON='[{"name":"some-plugin","enabled":true,"version":"1.0","source":"local","path":"/x","skills":null,"hooks":null}]' run agy --base "$base")"
+record 1 "agy: the refusal names the plugin, its version and source" \
+	"$(last | grep -c '^local-review: unavailable: agy has plugins installed.*found 1 (some-plugin 1.0 from local)$')"
 record 6 "agy: an MCP listing is refused without being shown" "$(STUB_MCP='github  env GITHUB_TOKEN=listed-value' run agy --base "$base")"
 record 0 "agy: the listing's text isn't printed" "$(grep -c 'listed-value' "$tmp/stderr")"
+record none "agy: no plugin reads none" "$(run agy --base "$base" >/dev/null; field plugins)"
 
 # agy's sandboxed terminal can write /tmp, so its output stays out of the
 # shared temporary directories: a private default in the user's cache, and an
@@ -756,6 +771,203 @@ record no "agy: --effort default passes none" "$(has_arg agy --effort)"
 record "Local review: agy (gemini-stub-high) on $head range $base..$head: <n> findings" "agy: the record names the model" "$(field record)"
 record 1 "agy: a non-zero exit fails" "$(STUB_EXIT=1 run agy --base "$base")"
 record 4 "agy: a timeout" "$(STUB_SLEEP=60 run agy --base "$base" --timeout 2s)"
+
+# --- Antigravity beside ticket-workflow ---------------------------------------------------
+
+# agy reviews beside one plugin only: this repository's ticket-workflow, byte
+# for byte as a commit on the default branch holds it. The repository under
+# review stands in for this one: its origin/HEAD gets a history of the real
+# plugin folder, each version a commit, built with plumbing so main and the
+# worktree stay as they are. The install is a fake home's agy config, in a
+# private directory, never the real one.
+ship=$tmp/ship
+mkdir -p "$ship/plugins"
+cp -R "$plugin" "$ship/plugins/ticket-workflow"
+ship_commit() { # ship_commit <version> [<parent>]: commits $ship's plugin at <version>, printing the commit
+	local mf="$ship/plugins/ticket-workflow/.claude-plugin/plugin.json" t
+	jq --arg v "$1" '.version = $v' "$mf" >"$mf.new" && mv "$mf.new" "$mf"
+	rm -f "$tmp/ship.index"
+	t=$(cd "$ship" && GIT_DIR="$repo/.git" GIT_WORK_TREE="$ship" GIT_INDEX_FILE="$tmp/ship.index" git add -A &&
+		GIT_DIR="$repo/.git" GIT_INDEX_FILE="$tmp/ship.index" git write-tree)
+	if [ -n "${2:-}" ]; then g commit-tree "$t" -p "$2" -m "ticket-workflow $1"; else g commit-tree "$t" -m "ticket-workflow $1"; fi
+}
+p1=$(ship_commit 9.0.0)
+printf '\nA later change.\n' >>"$ship/plugins/ticket-workflow/skills/ticket-workflow/roles/reviewer.md"
+p2=$(ship_commit 9.1.0 "$p1")
+# Shipped versions that bring agy what the script doesn't allow: rules, another
+# hook command, a manifest field agy may load from.
+mkdir -p "$ship/plugins/ticket-workflow/rules" && printf '# Rules\n' >"$ship/plugins/ticket-workflow/rules/AGENTS.md"
+p3=$(ship_commit 9.2.0 "$p2")
+rm -rf "$ship/plugins/ticket-workflow/rules"
+hj="$ship/plugins/ticket-workflow/hooks.json"
+cp "$hj" "$tmp/hooks.json.orig"
+jq '.["ticket-workflow"].Stop = [{type: "command", command: "bash ./hooks/other.sh"}]' "$tmp/hooks.json.orig" >"$hj"
+p4=$(ship_commit 9.3.0 "$p3")
+cp "$tmp/hooks.json.orig" "$hj"
+amf="$ship/plugins/ticket-workflow/.antigravity-plugin/plugin.json"
+cp "$amf" "$tmp/amf.orig"
+jq '.mcpServers = {x: {command: "x"}}' "$tmp/amf.orig" >"$amf"
+p5=$(ship_commit 9.4.0 "$p4")
+cp "$tmp/amf.orig" "$amf"
+g update-ref refs/remotes/origin/main "$p5"
+g symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+# A version the change under review holds, never on origin/HEAD.
+printf '\nA change under review.\n' >>"$ship/plugins/ticket-workflow/skills/ticket-workflow/roles/reviewer.md"
+pr=$(ship_commit 9.9.9 "$p5")
+
+ahome=$priv/ahome
+inst=$ahome/.gemini/config/plugins/ticket-workflow
+install_at() { # install_at <commit> [<dir>]: the fake install becomes plugins/ticket-workflow at <commit>
+	local d=${2:-$inst}
+	rm -rf "$d" && mkdir -p "$d" && g archive "$1:plugins/ticket-workflow" | tar -x -C "$d"
+}
+tw_json() { # tw_json [<version>] [<source>] [<path>]: agy's listing with ticket-workflow alone; an empty version is left out
+	jq -nc --arg v "${1-9.0.0}" --arg s "${2-local}" --arg p "${3-$inst}" \
+		'[{name: "ticket-workflow", enabled: true, version: $v, source: $s, path: $p, skills: ["ticket-workflow", "start-ticket"], hooks: ["ticket-workflow"]}
+		  | if $v == "" then del(.version) else . end]'
+}
+arun() { HOME="$ahome" run "$@"; } # arun <args...>: run, with the fake home
+
+install_at "$p1"
+record 0 "beside ticket-workflow: a version origin/HEAD holds runs the review" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
+record "local-review: done" "beside ticket-workflow: its last line" "$(last)"
+record yes "beside ticket-workflow: the review ran" "$([ -e "$stub/agy.argv" ] && echo yes || echo no)"
+record "ticket-workflow 9.0.0 (as shipped at $p1)" "beside ticket-workflow: the plugins line names the version and its commit" "$(field plugins)"
+record 0 "an older version than origin/HEAD's tip still runs: a release doesn't stale the install" \
+	"$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base" >/dev/null; last | grep -c 'unavailable')"
+install_at "$p2"
+record 0 "the tip's version runs" "$(STUB_PLUGINS_JSON="$(tw_json 9.1.0)" arun agy --base "$base")"
+record 0 "a listing with no version runs" "$(STUB_PLUGINS_JSON="$(tw_json '')" arun agy --base "$base")"
+record 6 "a listed version other than its files' is refused" "$(STUB_PLUGINS_JSON="$(tw_json 1.2.3)" arun agy --base "$base")"
+record 1 "the version refusal says where it stands" \
+	"$(last | grep -c "agy lists ticket-workflow 1.2.3 from local, but its files are version 9.1.0 as shipped at $p2")"
+
+# The real plugin folder is the version this checks, so the shipped plugin
+# itself must pass: no rules, MCP config, subagents or tools, plain manifests,
+# and hooks.json running the role-hook adapter alone.
+record 0 "the real ticket-workflow folder passes the content check" "$(STUB_PLUGINS_JSON="$(tw_json 9.1.0)" arun agy --base "$base" >/dev/null; last | grep -c unavailable)"
+
+install_at "$p1"
+printf 'x' >>"$inst/skills/ticket-workflow/SKILL.md"
+record 6 "a copy with one byte changed is refused" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
+record 1 "the refusal names what was found and where it looked" \
+	"$(last | grep -c "^local-review: unavailable: agy's ticket-workflow (ticket-workflow 9.0.0 from local) isn't, byte for byte, a version of plugins/ticket-workflow this repository's default branch holds (searched: the repository under review's origin/HEAD at $p5)")"
+record no "a refused plugin: no review ran" "$([ -e "$stub/agy.argv" ] && echo yes || echo no)"
+install_at "$p1"
+printf '{}\n' >"$inst/mcp_config.json"
+record 6 "a copy with a file added (an MCP config) is refused" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
+install_at "$p1"
+rm "$inst/tests/lib.sh"
+record 6 "a copy with a file missing is refused" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
+install_at "$p1"
+ln -s /etc/hosts "$inst/skills/link"
+record 6 "a copy holding a link is refused" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
+record 1 "the link's refusal says so" "$(last | grep -c 'holds a link or a special file')"
+install_at "$p1"
+mkdir "$inst/bin"
+record 6 "an empty bin/ at the copy's top is refused" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
+record 1 "the bin/ refusal names it" "$(last | grep -c "has 'bin' at its top")"
+
+# Shipped versions that would bring agy more than the role hooks are refused
+# even though origin/HEAD holds them, until this script allows what they add.
+install_at "$p3"
+record 6 "a shipped version with rules/ is refused" "$(STUB_PLUGINS_JSON="$(tw_json 9.2.0)" arun agy --base "$base")"
+record 1 "the rules/ refusal names it" "$(last | grep -c "(its files as shipped at $p3) has 'rules' at its top")"
+install_at "$p4"
+record 6 "a shipped version with another hook command is refused" "$(STUB_PLUGINS_JSON="$(tw_json 9.3.0)" arun agy --base "$base")"
+record 1 "the hook refusal says what it allows" "$(last | grep -c "runs more than 'bash ./hooks/antigravity-hook.sh'")"
+install_at "$p5"
+record 6 "a shipped version declaring MCP servers in its manifest is refused" "$(STUB_PLUGINS_JSON="$(tw_json 9.4.0)" arun agy --base "$base")"
+record 1 "the manifest refusal names the field" "$(last | grep -c "declares 'mcpServers' in .antigravity-plugin/plugin.json")"
+
+# A version only the change under review holds is never trusted, even when
+# the review is of that very commit.
+install_at "$pr"
+record 6 "a version only the change holds is refused" \
+	"$(STUB_PLUGINS_JSON="$(tw_json 9.9.9)" arun agy --head "$pr" --file plugins/ticket-workflow/.claude-plugin/plugin.json)"
+
+# Where agy loads it from: only the one place `agy plugin install` copies it,
+# never through a link, and never in a shared temporary directory.
+install_at "$p1" "$priv/elsewhere/ticket-workflow"
+record 6 "a copy listed somewhere else is refused" "$(STUB_PLUGINS_JSON="$(tw_json 9.0.0 local "$priv/elsewhere/ticket-workflow")" arun agy --base "$base")"
+record 1 "the place's refusal names where it must be" "$(last | grep -c "isn't installed at $ahome/.gemini/config/plugins/ticket-workflow")"
+rm -rf "$inst" && ln -s "$priv/elsewhere/ticket-workflow" "$inst"
+record 6 "an install that is a link is refused" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
+rm -f "$inst"
+thome=$tmp/thome
+install_at "$p1" "$thome/.gemini/config/plugins/ticket-workflow"
+record 6 "an install in a shared temporary directory is refused" \
+	"$(HOME="$thome" STUB_PLUGINS_JSON="$(tw_json 9.0.0 local "$thome/.gemini/config/plugins/ticket-workflow")" run agy --base "$base")"
+record 1 "the shared directory's refusal says why" "$(last | grep -c 'in a shared temporary directory')"
+
+# Any other plugin, alone or beside it, and every MCP server, is refused.
+install_at "$p1"
+two=$(jq -nc --argjson tw "$(tw_json)" '[{name: "other", enabled: false, version: "1.0", source: "local", path: "/x", skills: null, hooks: null}] + $tw')
+record 6 "ticket-workflow beside another plugin, even a disabled one, is refused" "$(STUB_PLUGINS_JSON="$two" arun agy --base "$base")"
+record 1 "the refusal names both" "$(last | grep -c 'found 2 (other 1.0 from local, ticket-workflow 9.0.0 from local)$')"
+record 6 "ticket-workflow beside an MCP server is refused" "$(STUB_MCP='x  enabled' STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
+record 6 "a failing plugin listing is refused" "$(STUB_PLUGINS_EXIT=1 arun agy --base "$base")"
+record 6 "a plugin listing that isn't JSON is refused" "$(STUB_PLUGINS_JSON='No plugins installed.' arun agy --base "$base")"
+record 1 "the refusal says no list was printed" "$(last | grep -c 'printed no list of plugins$')"
+
+# What bot's agy config held on 2026-12-01: 14 plugins imported from Claude
+# Code, ticket-workflow 0.53.0 among them (names outside this repository made
+# generic). Refused, naming every one, and never printing the rest of the listing.
+plugins14=$(jq -nc --arg h "$ahome/.gemini/config/plugins" '
+	def p($n; $v; $s; $k): {name: $n, enabled: true, source: "claude-code", path: ($h + "/" + $n), skills: $s, hooks: $k}
+		| if $v == null then . else . + {version: $v} end;
+	[p("plugin-a"; null; ["skill-1", "skill-2", "skill-3"]; ["plugin-a"]), p("plugin-b"; null; null; null),
+	 p("conventions"; "0.6.0"; ["commit-conventions", "pr-conventions", "repo-instructions"]; null),
+	 p("defaults"; "0.4.0"; null; null), p("generate"; "0.1.0"; ["generate", "generate-cmd"]; null),
+	 p("plugin-c"; null; null; null), p("ledger"; "0.3.0"; ["ledger", "record"]; ["ledger"]),
+	 p("pr-notifier"; "0.5.0"; ["pr-notifier"]; null), p("plugin-d"; "2.0.21"; null; ["plugin-d"]),
+	 p("spawn"; "0.8.1"; ["spawn", "spawn-cmd-spawn"]; null), p("superpowers"; "7.0.2"; ["brainstorming"]; ["superpowers"]),
+	 p("ticket-workflow"; "0.53.0"; ["ticket-workflow", "ticket-workflow-cmd-start-ticket"]; ["ticket-workflow"]),
+	 p("plugin-e"; "1.1.0"; ["skill-4"]; null), p("yaml"; "0.1.0"; ["yaml"]; null)]')
+record 6 "the 14 plugins imported from Claude Code are refused" "$(STUB_PLUGINS_JSON="$plugins14" arun agy --base "$base")"
+record 1 "the refusal names all 14, ticket-workflow's version and source among them" \
+	"$(last | grep -c '^local-review: unavailable: agy has plugins installed.*found 14 (plugin-a from claude-code, plugin-b from claude-code, conventions 0.6.0 from claude-code, .*, ticket-workflow 0.53.0 from claude-code, plugin-e 1.1.0 from claude-code, yaml 0.1.0 from claude-code)$')"
+record 0 "the listing's paths aren't printed" "$(cat "$tmp/stdout" "$tmp/stderr" | grep -c '/.gemini/config/plugins/plugin-a')"
+# ticket-workflow alone, as agy imports it from Claude Code: converted (a root
+# plugin.json added), so no version this repository shipped.
+install_at "$p1"
+printf '{"name": "ticket-workflow", "version": "0.53.0"}\n' >"$inst/plugin.json"
+record 6 "ticket-workflow alone, imported from Claude Code, is refused" "$(STUB_PLUGINS_JSON="$(tw_json 0.53.0 claude-code)" arun agy --base "$base")"
+record 1 "the import's refusal names its version and source" "$(last | grep -c "agy's ticket-workflow (ticket-workflow 0.53.0 from claude-code) isn't, byte for byte")"
+
+# With no clone of this repository to read (the repository under review is
+# another), nothing is trusted.
+install_at "$p1"
+record 6 "with no clone of this repository, it is refused" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy -C "$tmp/other" --file o.txt)"
+record 1 "the refusal says no clone was found" "$(last | grep -c '(searched: no clone of this repository here)')"
+# Claude Code's clone of its marketplace, beside the plugin cache the script
+# runs from, holds its tip (a shallow clone): a copy of that version runs.
+mk=$priv/claude/plugins
+mkdir -p "$mk/cache/mkt/ticket-workflow/9.1.0" "$mk/marketplaces"
+cp -R "$plugin/." "$mk/cache/mkt/ticket-workflow/9.1.0/"
+g branch -q plugin-tip "$p2"
+git clone -q --depth 1 --branch plugin-tip "file://$repo" "$mk/marketplaces/mkt"
+crun() { # crun <args...>: run the plugin cache's copy of the script, with the fake home
+	rm -f "$stub"/*.argv "$stub"/*.cwd "$stub"/*.prompt "$stub"/*.env
+	(cd "$tmp/other" && HOME="$ahome" bash "$mk/cache/mkt/ticket-workflow/9.1.0/scripts/local-review.sh" "$@" >"$tmp/stdout" 2>"$tmp/stderr")
+	echo $?
+}
+install_at "$p2"
+record 0 "the marketplace clone's version runs, from the plugin cache" "$(STUB_PLUGINS_JSON="$(tw_json 9.1.0)" crun agy --file o.txt)"
+record "ticket-workflow 9.1.0 (as shipped at $p2)" "the marketplace clone's match is named" "$(field plugins)"
+install_at "$p1"
+record 6 "a version the shallow clone doesn't hold is refused" "$(STUB_PLUGINS_JSON="$(tw_json)" crun agy --file o.txt)"
+record 1 "that refusal names the clone it searched" "$(last | grep -c "searched: Claude Code's clone of its marketplace ($mk/marketplaces/mkt) at $p2")"
+
+# agy runs a plugin's hook command, and its own gate's shell, through PATH,
+# outside its sandbox, so no PATH entry its terminal could write reaches it.
+install_at "$p1"
+mkdir -p "$tmp/tbin" "$priv/pbin"
+PATH="$tmp/tbin:$priv/pbin:$PATH" STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base" >/dev/null
+apath=$(sed -n 's/^PATH=//p' "$stub/agy.env")
+record no "agy's PATH has no entry in a shared temporary directory" "$(has_entry "$apath" "$tmp/tbin")"
+record yes "agy's PATH keeps an entry outside them" "$(has_entry "$apath" "$priv/pbin")"
+rm -rf "$inst"
 
 # --- the default --out ------------------------------------------------------------------
 
