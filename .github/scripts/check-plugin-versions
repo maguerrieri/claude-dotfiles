@@ -9,15 +9,18 @@ missing bump, a bump that now merely equals the base branch's (the silent
 collision from #58), a bump rebased below the base branch, and an unparseable
 version. New plugins only need a valid version. Stdlib only, no dependencies.
 
-The PR's change is its own, judged against the base as it is now (#436): a file
-counts when HEAD changed it since it forked from BASE (their merge base) and it
-still differs from BASE, which is what merging HEAD into BASE would change. A
-plugin the base branch moved on since the fork, and HEAD left alone, isn't the
-PR's to bump, even on a stacked PR whose parent branch gained commits in
-another plugin. Versions are read at BASE and HEAD themselves, so a stacked PR
-must go above its parent's version as it is now, not as it was at the fork.
-On GitHub's merge commit (--merge, below) the fork is BASE itself, and the
-change is the plain BASE..HEAD diff of what the merge would land.
+The PR's change is its own, judged against the base as it is now (#436): what
+merging it into BASE would change. CI reads that from GitHub's merge commit
+(--merge, below); run on a branch, the check merges the branch into BASE in
+memory (`git merge-tree`) and reads the result the same way, so the two forms
+agree wherever CI can run. A plugin the base branch moved on since the branch
+forked, and the branch left alone, isn't the PR's to bump, even on a stacked PR
+whose parent branch gained commits in another plugin. Versions are read at
+BASE and at the merge, so a stacked PR must go above its parent's version as
+it is now, not as it was when it forked. A branch that doesn't merge cleanly
+can't land as it is, and CI doesn't run on it; for it the check counts a file
+when the branch changed it since it forked from BASE (their merge base) and it
+still differs from BASE, and reads the branch's own versions.
 
 Marketplace entries get the same rule. An entry whose `source` is an object
 (provenance: a `github` source pinned to a release by `ref` and `sha`) has no
@@ -54,7 +57,9 @@ isn't such a merge of <pr-head>, so a checkout of anything else fails loudly
 instead of checking the wrong range. (The event payload's base sha is no
 substitute: on a stacked PR it can be an older merge base than the merge
 ref's, and the parent's own newer commits then read as the PR's, #436.)
-Exit 0 if every touched plugin bumped; 1 (with FAIL lines) otherwise.
+Exit 0 if every touched plugin bumped; 1 otherwise, with FAIL lines (a ref that
+names no commit, or a --merge commit it refuses, is one too), or with this text
+when the arguments don't fit either form.
 """
 import json
 import os
@@ -158,15 +163,27 @@ def merge_parents(merge, pr_head):
     return parents[0], merge_sha
 
 
+def merged_tree(base, head):
+    """The tree merging <head> into <base> makes, as GitHub's merge ref holds it;
+    None when they conflict, share no history, or this git can't merge in memory
+    (`merge-tree --write-tree` needs git 2.38)."""
+    result = subprocess.run(["git", "merge-tree", "--write-tree", base, head],
+                            capture_output=True, text=True)
+    return result.stdout.split("\n")[0].strip() if result.returncode == 0 else None
+
+
 def merge_base(base, head):
-    """The commit <head> forked from <base> at; None if they share no history."""
+    """The commit <head> forked from <base> at; None if they share no history.
+    With criss-cross history git picks one of several, so the fallback that uses
+    it is an approximation, for a branch that can't merge as it is anyway."""
     result = subprocess.run(["git", "merge-base", base, head], capture_output=True, text=True)
     return result.stdout.strip() if result.returncode == 0 else None
 
 
 def changed_files(base, head, fork):
     """Files under plugins/ the PR changes: those <head> changed since <fork> that
-    still differ from <base>, which is what merging <head> into <base> changes.
+    still differ from <base>. With <fork> at <base> (a merge commit or a merged
+    tree), that is the plain diff of what the merge changes.
     --no-renames lists both sides of a move, so a file moved from one plugin into
     another counts against both; rename detection would name only its new path."""
     def diff(old):
@@ -314,22 +331,33 @@ def main(argv):
         if pair is None:
             print(f"FAIL {argv[2]} isn't GitHub's merge of PR head {argv[3]}: run the check on"
                   " the pull_request event's merge ref, refs/pull/<n>/merge, which"
-                  " actions/checkout checks out by default")
+                  " actions/checkout checks out by default. If it did, the merge ref is"
+                  " of an older head: re-running this run checks the same commit, so push"
+                  " again (or close and reopen the PR) for a fresh one")
             return 1
         base, head = pair
+        fork = base
         print(f"base {base[:12]}: the tip GitHub merged PR head {argv[3][:12]} into")
     elif len(argv) == 3 and not argv[1].startswith("-"):
-        base, head = commit_of(argv[1]), commit_of(argv[2])
-        if base is None or head is None:
-            sys.exit(f"not a commit here: {argv[1] if base is None else argv[2]}")
+        base, branch = commit_of(argv[1]), commit_of(argv[2])
+        if base is None or branch is None:
+            print(f"FAIL not a commit here: {argv[1] if base is None else argv[2]}")
+            return 1
+        # Judge what merging the branch into its base would land, as CI judges
+        # GitHub's merge of it, so the two forms agree wherever CI can run.
+        head, fork = merged_tree(base, branch), base
+        if head is None:
+            head, fork = branch, merge_base(base, branch)
+            if fork is None:
+                print(f"note: {base[:12]} and {branch[:12]} share no history;"
+                      " comparing them directly")
+                fork = base
+            else:
+                print(f"note: {branch[:12]} doesn't merge cleanly into {base[:12]}: judging"
+                      f" what it changed since they forked at {fork[:12]}")
     else:
         sys.exit(__doc__)
-    fork = merge_base(base, head)
-    if fork is None:
-        print(f"note: {base[:12]} and {head[:12]} share no history; comparing them directly")
-        fork = base
-    # The PR's own change, against the base as it is now (#436). On GitHub's
-    # merge commit, and on a branch up to date with its base, fork is base.
+    # The PR's own change, against the base as it is now (#436).
     changed = changed_files(base, head, fork)
     # Base problems are the base branch's to fix, not this PR's: read what parses.
     (old_sources, _), (new_sources, problems) = marketplace_sources(base), marketplace_sources(head)
