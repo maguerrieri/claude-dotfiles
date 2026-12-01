@@ -166,9 +166,11 @@ def merge_base(base, head):
 
 def changed_files(base, head, fork):
     """Files under plugins/ the PR changes: those <head> changed since <fork> that
-    still differ from <base>, which is what merging <head> into <base> changes."""
+    still differ from <base>, which is what merging <head> into <base> changes.
+    --no-renames lists both sides of a move, so a file moved from one plugin into
+    another counts against both; rename detection would name only its new path."""
     def diff(old):
-        return set(git("diff", "--name-only", old, head, "--", "plugins/").split())
+        return set(git("diff", "--no-renames", "--name-only", old, head, "--", "plugins/").split())
     own = diff(fork)
     return own if fork == base else own & diff(base)
 
