@@ -365,11 +365,11 @@ digits, `.`, `_`, `/` and `-`, starting with a letter or digit, that `git
 check-ref-format --branch` also accepts. The script's header and START Step 2's
 *Branch names* are the only places that write the pattern out; every other
 phase points to Step 2, so don't restate it, here included. The
-foreign-implementer skill that PR #402 adds states the same pattern in its own
-Step 2; once both have landed, that step should call the script too. Its
-tests: `bash
+foreign-implementer skill runs Step 2's checks as written and states no
+pattern of its own. Its tests: `bash
 plugins/ticket-workflow/tests/test-branch-name.sh`, which also checks that the
-skill writes the pattern only once.
+skill writes the pattern only once and the foreign-implementer skill not at
+all.
 
 A commit id taken from fetched text (a `fixed in <sha>` line, a review or issue
 body) passes its sibling, `scripts/commit-id.sh` (7 to 40 hex digits, the same

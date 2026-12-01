@@ -347,10 +347,10 @@ done
 # either uses that suffix form or is one of the one-line values, whose fixed
 # word nothing can follow on one line.
 one_line='BRANCH_NAME_EOF|COMMIT_ID_EOF|TEXT_VALUE_EOF|TRUSTED_AUTHOR_EOF|NOTIFY_NAME_EOF|TITLE_EOF|LAUNCH_NAME_EOF|MARKER_EOF'
-bad=$(grep -rnoE "<<-?'[^']+'" --include='*.md' "$skill" "$plugin/skills/spawn-epic" "$spawn_skill" |
+bad=$(grep -rnoE "<<-?'[^']+'" --include='*.md' "$skill" "$plugin/skills/spawn-epic" "$plugin/skills/foreign-implementer" "$spawn_skill" |
 	grep -vE "<<-?'(${one_line})'\$" | grep -vE "_<suffix>'\$" || true)
 record '' 'every multi-line heredoc in the skills takes a picked suffix' "$bad"
-bad=$(grep -rnE --include='*.md' -e '"\$\(cat <<' "$skill" "$plugin/skills/spawn-epic" "$spawn_skill" || true)
+bad=$(grep -rnE --include='*.md' -e '"\$\(cat <<' "$skill" "$plugin/skills/spawn-epic" "$plugin/skills/foreign-implementer" "$spawn_skill" || true)
 record '' 'no doc feeds a heredoc through a command substitution' "$bad"
 grep -qF '**Any heredoc that can carry more than one line of text this session didn'"'"'t write itself**' "$skill/SKILL.md" && got=yes || got=no
 record yes 'SKILL.md states the delimiter rule once' "$got"

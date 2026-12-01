@@ -105,8 +105,8 @@ run the rest:
   worktree), then passed by path: `gh pr comment <pr> -R <owner>/<repo>
   --body-file <path>`, `gh pr create … --body-file <path>`, `gh pr edit <pr>
   -R <owner>/<repo> --body-file <path>`, `git -C <worktree> commit -F <path>`.
-  That replaces every `--body "$(cat <<…)"`, `--body-file -` heredoc and `-m`
-  the files show.
+  That replaces every body the files pass inline, in a heredoc (on stdin or
+  in a command substitution) or with `-m`.
 - **A command that can't name a directory** (the project's tests, a build)
   runs with your worktree as its working directory: by your harness's own
   working-directory option for the call, where it has one, or because you
