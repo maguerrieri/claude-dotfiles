@@ -81,6 +81,21 @@ look for the install, since a unit that isn't ticket work doesn't need it, so a
 caller launching ticket work checks it, and `pr-notifier antigravity status
 <handle>`'s `.plugin.state` shows what the runner found.
 
+**Only an install at the current version counts** (`.plugin.state` `match`):
+the runner compares it with the spawning session's own copy. One at any other
+version, older or newer, reads `mismatch`, as does an install `agy` imported
+from Claude Code's own plugins once either side moves on, since an import keeps
+the version it was imported at. A launch that finds anything but `match` goes
+ahead and says so on stderr: `agy` still loads that install's skills and hooks
+into every turn, so the child follows that install's skill text, while the
+runner gives its scripts no allow rule, so the calls that text makes go to
+`agy`'s reviewers (the spawner's own copy keeps its rules). Report it with the
+unit.
+**Never run `agy plugin install` or `uninstall` over an install that is
+already there**, imported or not: bringing it to the current version is the
+owner's call, and a reinstall over an import replaces what the import put
+there.
+
 ## Find and resume before you spawn
 
 As on the local backend, a unit that may already have a session (a retried
@@ -97,6 +112,9 @@ runner records the launch dir's physical path (`cd -P`), so resolve yours the
 same way before comparing, or a path through a symlink matches nothing:
 
 ```bash
+read -r -d '' prefix <<'LAUNCH_NAME_EOF'
+<prefix>
+LAUNCH_NAME_EOF
 launch_dir='<launch dir>'
 records=$(mktemp)
 if [ -z "${launch_dir:-}" ]; then echo "lookup failed: no launch dir"
@@ -113,7 +131,7 @@ else
           | .class = (if .running == true then "running"
                       elif (.conversation_id | type) == "string" then "resumable"
                       else "unstarted" end)]
-     | sort_by(.launched_at)' "$records" --args "<prefix>"
+     | sort_by(.launched_at)' "$records" --args "$prefix"
 fi
 rm -f "$records"
 ```
@@ -131,14 +149,17 @@ launch the same unit at the same instant each start a conversation: fan a unit
 out from one session at a time.
 
 `<launch dir>` is the path the launch-dir pipeline printed (above), written in
-literally. An empty one prints `lookup failed:`, since under zsh `cd ""` would
-otherwise land in the current directory. The `cd` prints
-nothing even where a `chpwd` hook or `CDPATH` would, so `dir` holds the path
-alone. Each name prefix is one double-quoted argument after `--args` (add one
-per spelling, as the local backend's alternate prefix); a name follows the
-launch's rule below, with no `$`, backtick, `"` or `\`, so double quotes keep
-it whole, an apostrophe included. End a prefix at a delimiter, as on the local
-backend. A `lookup failed:` line, or any output that isn't a JSON array, in
+literally, inside the single quotes. An empty one prints `lookup failed:`,
+since under zsh `cd ""` would otherwise land in the current directory. The `cd`
+prints nothing even where a `chpwd` hook or `CDPATH` would, so `dir` holds the
+path alone. `<prefix>` is the unit's name prefix, on its own line: a name can
+carry an issue's title, so like the name at launch it reaches the command only
+through a single-quoted heredoc into a variable, never inside quotes on a
+command line, where a `$(…)` or a backtick in it would run. For an alternate
+spelling, add a second read into `prefix2` and pass `"$prefix2"` after
+`"$prefix"`. The read trims the space around a prefix, so end each one at a
+delimiter that isn't a space, as the `:` of `<context> <ID>: …` is, so that
+`#26:` can't also match `#263:`. A `lookup failed:` line, or any output that isn't a JSON array, in
 place of the array means **you don't know**, never "no match": report it and
 launch nothing, as the local backend does for a listing that fails, since a
 launch over a session you couldn't see starts a second conversation. The
@@ -213,32 +234,37 @@ model and no name, and the session keeps its launch's.
 ## Launch
 
 One Bash call per unit, **all in a single message**, since each waits up to a
-minute for its first turn to start. The prompt goes on stdin, through a quoted
-heredoc, so no `$`, backtick or quote in it is expanded, and it never becomes a
-shell argument. The runner keeps it off every command line from there on,
-`agy`'s included (it hands `agy` the prompt on stdin), so no `ps` shows it:
+minute for its first turn to start:
 
 ```bash
-"$HOME/.local/bin/pr-notifier" antigravity launch --dir "<launch dir>" --name "<context> <desc>" <<'PROMPT'
-…prompt text, verbatim…
-PROMPT
+read -r -d '' name <<'LAUNCH_NAME_EOF'
+<context> <desc>
+LAUNCH_NAME_EOF
+"$HOME/.local/bin/pr-notifier" antigravity launch --dir '<launch dir>' --name "$name" <<'LAUNCH_PROMPT_EOF_<suffix>'
+<prompt>
+LAUNCH_PROMPT_EOF_<suffix>
 ```
 
-`<launch dir>` is the launch-dir pipeline's path, written in literally. Keep
-the launch this one plain command, with nothing before or around it: a
-worktree-isolated spawner's guard refused the heredoc once it sat inside a
-compound command (an `if … fi`, a `launch_dir=$(git …)` before it) and its text
-named GitHub, as a spawn cap's does, while it passed the same heredoc alone
-(tested, and hit in #397's live run). An empty `--dir` makes the runner print
-its usage and exit 2: launch nothing, and resolve the path again.
-
-A prompt line that is exactly `PROMPT` would end the heredoc early, so for such
-a prompt use another delimiter, the same word in both places. Under zsh, don't
-also pipe into the command: a pipe and a heredoc on one command both feed stdin.
-The name goes in double quotes, so write it with no `$`, backtick, `"` or `\`,
-dropping any from a `<desc>` taken from an issue title, since the shell would
-expand them.
-
+- **The name and the prompt go through single-quoted heredocs, always**, as on
+  the local backend: inside one the shell expands nothing, so a `$`, a backtick
+  or a quote in either, from an issue's title or body, reaches the runner as
+  written and never runs. The name, one line, goes into a variable the command
+  passes; the prompt goes on the runner's stdin, so it is never a shell
+  argument, and the runner keeps it off every command line from there on,
+  `agy`'s included (it hands `agy` the prompt on stdin), so no `ps` shows it.
+- **`<suffix>`** is a few random letters you pick as you write the command
+  (`LAUNCH_PROMPT_EOF_q7z`), the same in both places, so no line of a prompt
+  built from someone else's text can close the heredoc early. Under zsh, don't
+  also pipe into the command: a pipe and a heredoc on one command both feed
+  stdin.
+- **`<launch dir>`** is the launch-dir pipeline's path, written in literally,
+  inside the single quotes. An empty `--dir` makes the runner print its usage
+  and exit 2: launch nothing, and resolve the path again.
+- **Plain statements only.** The name's read and the launch are two plain
+  statements, with nothing around them: no `if`, no `$(git …)`, no `;` joining
+  them. A worktree-isolated spawner's guard refused a heredoc inside a compound
+  command once its text named GitHub, as a spawn cap's does, and passed this
+  shape with the same text (both tested; the first hit in #397's live run).
 - **What the runner does.** It issues the session's handle, `agy-` and 8 hex
   digits, before the first turn (`agy` shows its conversation id only once a
   turn is under way), writes the launch record, and starts the first turn in
@@ -261,14 +287,15 @@ expand them.
 - **What it may run.** Each turn's allow list is `command(git)` and
   `command(gh)`, which a headless `agy` needs to commit, push and open a PR at
   all, a rule for each ticket-workflow script by its path in a copy outside the
-  launch dir: the global install above, and the spawning session's own copy
-  (its `CLAUDE_TICKET_WORKFLOW_ROOT`) when that sits outside the launch dir,
-  never a copy the agent can write; and one for the pr-notifier's stable path,
-  covering only `wait`, `unwait`,
-  `subscribe`, `unsubscribe` and `status` (the pr-notifier README,
-  *Antigravity*, has the list). A unit can't launch or adopt another unit:
-  `antigravity launch` and `adopt` refuse to run inside a turn, and neither
-  they nor `wake` are on its list. Every other command runs sandboxed
+  launch dir: the global install above while it is at the current version, and
+  the spawning session's own copy (its `CLAUDE_TICKET_WORKFLOW_ROOT`) when that
+  sits outside the launch dir, never a copy the agent can write; and one for
+  the pr-notifier's stable path, covering only `wait`, `unwait`, `subscribe`
+  and `unsubscribe`, each for the unit's own session only (the pr-notifier
+  README, *Antigravity*, has the list). A unit can't launch or adopt another
+  unit, or read other sessions' records: `antigravity launch` and `adopt`
+  refuse to run inside a turn, and neither they nor `status` nor `wake` are on
+  its list. Every other command runs sandboxed
   first and goes to `agy`'s own reviewers, and so does any compound command
   (`cd … &&`, a pipe, `; echo $?`), which matches no rule. A call the reviewers
   refuse ends the turn as `cutoff` (below). There is no deny list, as there is
