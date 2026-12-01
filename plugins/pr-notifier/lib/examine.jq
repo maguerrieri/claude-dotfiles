@@ -1,7 +1,7 @@
 # examine.jq: one PR's issue timeline and state, turned into wake events.
 #
-# bin/pr-notifier runs it up to five times per examined PR, with --arg phase
-# (texts and texts_need only when owner_text is on):
+# bin/pr-notifier runs it up to six times per examined PR, with --arg phase
+# (texts, texts_need and texts_fresh only when owner_text is on):
 #   edits   prints the node ids (one per line) of comments edited after the
 #           baseline, whose editor the notifier then reads through GraphQL
 #           (the REST timeline names an item's author, never its editor)
@@ -15,6 +15,9 @@
 #           editor the notifier reads through GraphQL in one query, for the
 #           text the wake quotes
 #   texts_need  every editor that read named, to check in turn
+#   texts_fresh the author and editor of each item whose text was read,
+#           whose owner check is made again without owner_ttl's cache, since
+#           only that result lets a quote ride ($fresh, read via $ARGS)
 #   result  prints {ps, events, log}: the PR's new cursor, the events to
 #           queue (each with its details), and one record per filtered item
 #           for the log
@@ -161,6 +164,9 @@ def unquoted:
   def needs_owner($i): class($i) == "check";
 # The owner check accepted this login (exit 0) on this read.
   def owner_ok($i): needs_owner($i) and $owners[$i.actor | lc] == 0;
+# The owner check accepted this login with no cache behind it ($fresh, from
+# the texts_fresh phase's logins), which a quote needs.
+  def fresh_ok($l): (($ARGS.named.fresh // {})[($l // "") | lc]) == 0;
 # Items whose text may ride the wake: new ones by an author the owner check
 # accepted, the line comments the wake lists of such a review, and the
 # owner's comments edited since they were last seen, by an editor the check
@@ -182,6 +188,10 @@ def unquoted:
     else ($texts[$i.node_id // ""] // null) as $ed
       | if $ed == null or ($ed.body | type) != "string" then {text_unverified: true}
         elif $ed.edited_at != null and (($ed.login // "") == "" or (owner_ok({actor: $ed.login, type: ($ed.type // "")}) | not))
+        then {text_unverified: true}
+        # The author, and an edit's editor, must pass an owner check made on
+        # this read, never owner_ttl's cached yes (texts_fresh).
+        elif (fresh_ok($i.actor) | not) or ($ed.edited_at != null and (fresh_ok($ed.login) | not))
         then {text_unverified: true}
         else ($ed.body | unquoted) as $u
           | {text: $u.text[0:$text_store], text_cut: ($u.dropped or ($u.text | length) > $text_store)} end
@@ -254,6 +264,12 @@ def unquoted:
     # Run once the owner checks are in, so only the owner's items are read:
     # new ones, and edited comments of the owner's.
     [ text_candidates | .node_id | select(type == "string" and . != "") ] | unique | .[]
+  elif $phase == "texts_fresh" then
+    # Whose owner check a quote needs made afresh: the author of each item
+    # whose text was read, and the editor the texts read named for it.
+    [ text_candidates | .node_id as $n | ($texts[$n // ""] // null) as $ed | select($ed != null)
+      | .actor, (if $ed.edited_at != null then ($ed.login // empty) else empty end) ]
+    | map(select(. != "")) | unique_by(lc) | .[]
   elif $phase == "texts_need" then
     # Every editor the texts read named that needs a check, whoever the
     # edits read named: the quote is decided by this read alone.
