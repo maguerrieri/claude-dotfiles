@@ -95,9 +95,16 @@ market() { # market <ref> <sha>: the marketplace, with provenance pinned to <ref
 EOF
 	g add -A
 }
-commit() { g commit -q -m "$1"; }
-branch() { g switch -q -c "$1" "${2:-HEAD}"; } # branch <name> [<from>]
-on() { g switch -q "$1"; }
+# A fixture step that fails stops the run, so no case passes on a setup that
+# didn't happen (a commit with nothing staged, say).
+die() {
+	echo "fixture error: $*" >&2
+	exit 1
+}
+commit() { g commit -q -m "$1" || die "commit: $1"; }
+branch() { g switch -q -c "$1" "${2:-HEAD}" || die "branch $1"; } # branch <name> [<from>]
+on() { g switch -q "$1" || die "switch to $1"; }
+pick() { g cherry-pick "$1" >/dev/null || die "cherry-pick $1"; }
 
 ghmerge() { # ghmerge <base> <pr>: GitHub's refs/pull/<n>/merge, parents [base tip, PR head]
 	local tree
@@ -230,7 +237,7 @@ branch rw-parent2 rw-main
 echo moved >>"$r/README.md"
 g add -A
 commit "main moves on"
-g cherry-pick rw-parent >/dev/null
+pick rw-parent
 printf 'one\nTWO\nthree\nfour\nFIVE\nsix\n' >"$r/plugins/a/doc.txt"
 g add -A
 commit "parent, rebased: change a's doc again, no bump"
@@ -310,7 +317,7 @@ g add -A
 setver a 0.1.1
 commit "add a skill to a"
 branch move-out
-g mv plugins/a/skill.md plugins/b/skill.md
+g mv plugins/a/skill.md plugins/b/skill.md || die "move a's skill"
 setver b 0.2.0
 commit "move a's skill into b, bump b only"
 both move move-out "file moved out of a plugin with no bump" 1 \
@@ -371,6 +378,50 @@ commit "break the marketplace"
 both main badmarket "unreadable head marketplace.json" 1 \
 	"^FAIL marketplace\\.json isn't a JSON object"
 
+# The merge carries a base's unreadable file to every PR on it, so a PR that
+# leaves the file alone fails too, until the base fixes it (AGENTS.md).
+branch on-badmarket badmarket
+echo docs >>"$r/README.md"
+g add -A
+commit "docs only, on a base with a broken marketplace"
+both badmarket on-badmarket "PR on a base whose marketplace.json is unreadable" 1 \
+	"^FAIL marketplace\\.json isn't a JSON object"
+
+# --- A plugin directory whose name has a space --------------------------------
+# Split on whitespace, its paths named no plugin, so it escaped the check. Now
+# it's gated, and no entry may point at such a directory.
+branch spaced-base main
+setver "my plugin" 0.1.0
+commit "a plugin directory with a space in its name"
+branch spaced
+echo change >>"$r/plugins/my plugin/notes.txt"
+g add -A
+commit "touch it, no bump"
+both spaced-base spaced "a changed plugin whose directory name has a space" 1 \
+	"^FAIL my plugin: './plugins/my plugin' isn't a \\./plugins/<name> directory\$"
+
+# --- A git too old to merge in memory (before 2.38) ---------------------------
+# The local form falls back to judging what the branch changed since its fork,
+# and says why, rather than calling the branch conflicted.
+mkdir -p "$tmp/oldgit"
+real_git=$(command -v git)
+cat >"$tmp/oldgit/git" <<EOF
+#!/bin/sh
+for arg in "\$@"; do
+	if [ "\$arg" = "--write-tree" ]; then
+		echo "error: unknown option \\\`write-tree'" >&2
+		exit 129
+	fi
+done
+exec "$real_git" "\$@"
+EOF
+chmod +x "$tmp/oldgit/git"
+out=$(cd "$r" && PATH="$tmp/oldgit:$PATH" python3 "$script" parent child 2>&1)
+code=$?
+expect "git without merge-tree --write-tree (local)" 0 \
+	"can't merge .* in memory \\(error: unknown option .write-tree'; .*needs git 2\\.38" \
+	'^ok   b: 0\.1\.0 -> 0\.2\.0$' ! "doesn't merge cleanly"
+
 # --- --merge accepts only GitHub's merge of the PR head -----------------------
 merge=$(ghmerge parent child)
 out=$(cd "$r" && python3 "$script" --merge "$(g rev-parse child)" "$(g rev-parse child)" 2>&1)
@@ -387,8 +438,8 @@ local_run main no-such-branch
 expect "a ref that names no commit" 1 '^FAIL not a commit here: no-such-branch$'
 
 # --- No shared history: the two refs are compared directly --------------------
-g switch -q --orphan orphan
-g checkout -q main -- .
+g switch -q --orphan orphan || die "orphan branch"
+g checkout -q main -- . || die "orphan's files"
 edit a orphan
 commit "unrelated root, a touched with no bump"
 local_run main orphan

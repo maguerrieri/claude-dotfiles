@@ -430,7 +430,11 @@ has to go above its parent's current version. A file moved from one plugin into 
 counts against both. Before pushing, run it as `python3 .github/scripts/check-plugin-versions
 origin/<base branch> HEAD`, which merges the branch into its base in memory and judges the
 result as CI judges GitHub's merge, so the two agree wherever CI can run. Its tests:
-`bash .github/scripts/test-check-plugin-versions.sh`.
+`bash .github/scripts/test-check-plugin-versions.sh`. The check runs only when a PR's head
+moves (opened, pushed, reopened), so a green result can go stale when the base moves under
+it. That can't reach `main` only because `main`'s ruleset requires the check with the strict
+up-to-date policy, and bringing a branch up to date is a push that re-runs it. Turn that
+policy off and a stale green could land a plugin change with no bump.
 
 **External plugins.** A marketplace entry can source its plugin from another repo instead
 of `./plugins/`. Today that's `provenance`: a `github` source for `maguerrieri/provenance`
@@ -454,4 +458,7 @@ the `ref`), and applies the same rule. A head pin whose tag `ref` doesn't point 
 without a bump; a base pin it can't fetch is noted and head is checked alone; other source
 types get a `skip` line. A head `marketplace.json` the check can't read, or an entry
 without a name and source, fails too, since CI doesn't run `claude plugin validate`.
+The head is the merge, which carries the base's file when the PR leaves it alone, so a
+base with such a problem (a stacked parent mid-work, say) fails every PR on it until it's
+fixed.
 `provenance` isn't a `defaults` dependency (neither are `gm` and `pr-notifier`).
