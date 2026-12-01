@@ -93,8 +93,9 @@
 # ~/.gemini/config/plugins/ticket-workflow, with no link or special file in
 # it, and byte for byte plugins/ticket-workflow as a commit on this
 # repository's default branch holds it, found through git in the repository
-# under review (its origin/HEAD) or in the clone of this repository Claude Code
-# keeps beside the plugin cache this script runs from. Any version that
+# under review (its origin/HEAD, else origin/main) or in the clone of this
+# repository Claude Code keeps beside the plugin cache this script runs from
+# (at its checked-out commit, the one this script came from). Any version that
 # history holds will do, the one it was installed from, so a release doesn't
 # stale the install. That version must also bring agy nothing but its
 # manifests, its skills and its role hooks, which do nothing in a conversation
@@ -318,12 +319,33 @@ in_repo() { # in_repo <path>: succeeds when <path> is the repository under revie
 }
 # Antigravity's sandboxed terminal can write /tmp (tested), and so whatever
 # sits in a shared temporary directory.
-shared_tmp() { # shared_tmp <dir>: succeeds when <dir> is in a shared temporary directory
-	local t
-	for t in /tmp /private/tmp /var/tmp /private/var/tmp /var/folders /private/var/folders "${TMPDIR:-/tmp}"; do
-		t=$(cd "$t" 2>/dev/null && pwd -P) || continue
-		case $1/ in "$t"/*) return 0 ;; esac
+canon() { # canon <absolute path>: the path with its longest existing ancestor's links resolved
+	# A directory that doesn't exist yet is one the reviewer could still make.
+	local p=$1 rest='' d
+	while [ ! -d "$p" ] && [ "$p" != / ] && [ "$p" != . ]; do
+		rest="/$(basename "$p")$rest"
+		p=$(dirname "$p")
 	done
+	d=$(cd "$p" 2>/dev/null && pwd -P) || d=$p
+	printf '%s%s\n' "${d%/}" "$rest"
+}
+tmp_roots='' # each shared temporary directory as spelled and as resolved, one per line
+for t in /tmp /private/tmp /var/tmp /private/var/tmp /var/folders /private/var/folders "${TMPDIR:-/tmp}"; do
+	for r in "$t" "$(cd "$t" 2>/dev/null && pwd -P)"; do
+		r=${r%/}
+		[ -z "$r" ] || tmp_roots="$tmp_roots$r$nl"
+	done
+done
+shared_tmp() { # shared_tmp <path>: succeeds when <path> is in a shared temporary directory, as spelled or resolved
+	local r p
+	p=$(canon "$1")
+	while IFS= read -r r; do
+		[ -n "$r" ] || continue
+		case $1/ in "$r"/*) return 0 ;; esac
+		case $p/ in "$r"/*) return 0 ;; esac
+	done <<EOF
+$tmp_roots
+EOF
 	return 1
 }
 # The PATH the reviewer, its probes and the lookup below use: this one less
@@ -548,11 +570,13 @@ match_in() { # match_in <repo dir> <ref> <label>: sets hit, hit_repo when <ref>'
 	local r=$1 ref=$2 label=$3 tip commits pairs cands c t l seen=''
 	tip=$(gr "$r" rev-parse --verify --quiet "$ref^{commit}" 2>/dev/null) || return 1
 	searched="${searched:+$searched; }$label at $tip"
-	commits=$(gr "$r" rev-list "$tip" -- plugins/ticket-workflow) || refuse "can't read the history of $label"
+	# A clone whose history can't be read is this machine's setup, as the
+	# install is: unavailable, naming it.
+	commits=$(gr "$r" rev-list "$tip" -- plugins/ticket-workflow) || unavailable "can't read the history of $label, to compare agy's ticket-workflow with"
 	[ -n "$commits" ] || return 1
 	pairs=$(printf '%s\n' "$commits" |
 		awk '{ print $0 ":plugins/ticket-workflow/.claude-plugin/plugin.json"; print $0 ":plugins/ticket-workflow" }' |
-		gr "$r" cat-file --batch-check='%(objectname) %(objecttype)') || refuse "can't read the history of $label"
+		gr "$r" cat-file --batch-check='%(objectname) %(objecttype)') || unavailable "can't read the history of $label, to compare agy's ticket-workflow with"
 	cands=$(printf '%s\n' "$pairs" | LR_COMMITS="$commits" LR_V="$vblob" awk '
 		BEGIN { split(ENVIRON["LR_COMMITS"], c, "\n") }
 		NR % 2 == 1 { v = $1; vt = $2; next }
@@ -561,7 +585,7 @@ match_in() { # match_in <repo dir> <ref> <label>: sets hit, hit_repo when <ref>'
 		[ -n "$c" ] || continue
 		case " $seen " in *" $t "*) continue ;; esac
 		seen="$seen $t"
-		l=$(tree_listing "$r" "$t") || refuse "can't read plugins/ticket-workflow at $c in $label"
+		l=$(tree_listing "$r" "$t") || unavailable "can't read plugins/ticket-workflow at $c in $label, to compare agy's ticket-workflow with"
 		if [ "$l" = "$inst" ]; then
 			hit=$c hit_repo=$r
 			return 0
@@ -621,10 +645,13 @@ agy_plugin_check() { # unavailable unless agy has no plugin, or ticket-workflow 
 	# default branch has held it, read through git, never from a working tree or
 	# a commit the change under review could add. Two clones can hold that
 	# history: the repository under review, when it is this one (its
-	# origin/HEAD), and the clone of this repository Claude Code keeps for the
-	# plugin this script was installed from, beside its plugin cache
-	# (<plugins>/cache/<marketplace>/ticket-workflow/<version>/scripts here,
-	# <plugins>/marketplaces/<marketplace> there), which holds its tip at least.
+	# origin/HEAD, or origin/main where origin/HEAD isn't set), and the clone of
+	# this repository Claude Code keeps for the plugin this script was installed
+	# from, beside its plugin cache (<plugins>/cache/<marketplace>/ticket-workflow/<version>/scripts
+	# here, <plugins>/marketplaces/<marketplace> there), at the commit it has
+	# checked out, which holds its tip at least. That commit is the one this
+	# script was installed from, the default branch unless the marketplace was
+	# added at another ref, so trusting it trusts nothing this script doesn't.
 	vblob=$(printf '%s\n' "$inst" | awk '{ p = $0; sub(/^[^ ]* /, "", p) } p == ".claude-plugin/plugin.json" { print $1 }')
 	hit='' hit_repo='' searched=''
 	if [ -n "$vblob" ]; then
@@ -637,6 +664,8 @@ agy_plugin_check() { # unavailable unless agy has no plugin, or ticket-workflow 
 			match_in "$clone" HEAD "Claude Code's clone of its marketplace ($clone)" || true
 		fi
 	fi
+	[ -n "$vblob" ] ||
+		unavailable "agy's ticket-workflow ($named) has no .claude-plugin/plugin.json, so it isn't a version this repository shipped; agy reviews beside it only when it is one"
 	[ -n "$hit" ] ||
 		unavailable "agy's ticket-workflow ($named) isn't, byte for byte, a version of plugins/ticket-workflow this repository's default branch holds (searched: ${searched:-no clone of this repository here}); agy reviews beside it only when it is one"
 	# What that version brings into agy, read from git: the shipped bytes,
@@ -665,17 +694,26 @@ EOF
 $keys
 EOF
 	done
-	# Its hooks: every command hooks.json registers is the role-hook adapter's,
-	# on the two events it handles. A version with no hooks.json registers none.
-	if printf '%s\n' "$inst" | grep -q ' hooks\.json$'; then
+	# Its hooks: hooks.json registers, under each group, only PreInvocation and
+	# PreToolUse, each the role-hook adapter's command for that event, with no
+	# field beyond the type, the command, a timeout and a PreToolUse matcher
+	# (no environment, no working directory). A version with no hooks.json
+	# registers none.
+	case $nl$inst$nl in
+	*" hooks.json$nl"*)
 		cmds=$(gr "$hit_repo" cat-file blob "$hit:plugins/ticket-workflow/hooks.json" 2>/dev/null | jq -r '
-			if all(.. | objects | select(has("type") or has("command"));
-					.type == "command" and (.command | type) == "string"
-					and (.command | test("^bash \\./hooks/antigravity-hook\\.sh (PreInvocation|PreToolUse)$")))
+			def cmd($ev): type == "object" and (keys - ["type", "command", "timeout"] | length) == 0
+				and .type == "command" and .command == "bash ./hooks/antigravity-hook.sh " + $ev;
+			if type == "object" and all(.[]; type == "object" and all(to_entries[];
+					.key as $ev | ($ev == "PreInvocation" or $ev == "PreToolUse") and (.value | type) == "array"
+					and all(.value[]; cmd($ev)
+						or ($ev == "PreToolUse" and type == "object" and (keys - ["matcher", "hooks"] | length) == 0
+							and (.hooks | type) == "array" and all(.hooks[]; cmd($ev))))))
 			then "ok" else "other" end' 2>/dev/null)
 		[ "$cmds" = ok ] ||
-			unavailable "agy's ticket-workflow, as shipped at $hit, has a hooks.json that runs more than 'bash ./hooks/antigravity-hook.sh' on PreInvocation and PreToolUse, which this script doesn't allow"
-	fi
+			unavailable "agy's ticket-workflow, as shipped at $hit, has a hooks.json that registers more than 'bash ./hooks/antigravity-hook.sh <event>' on PreInvocation and PreToolUse, which this script doesn't allow"
+		;;
+	esac
 	# agy lists a version though its own manifest carries none: the only one in
 	# the folder is .claude-plugin/plugin.json's. One that differs came from
 	# somewhere this check didn't compare.

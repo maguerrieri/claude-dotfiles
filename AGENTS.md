@@ -220,7 +220,8 @@ runs beside it there, and beside nothing else (#400): before the review,
 unavailable (exit 6), naming what it found, unless the list is empty or holds
 this plugin alone, installed at `~/.gemini/config/plugins/ticket-workflow`
 and byte for byte the folder as a commit on `main` holds it. It reads that
-history through git, from the repository under review's `origin/HEAD` or
+history through git, from the repository under review's `origin/HEAD` (else
+`origin/main`) or
 Claude Code's marketplace clone (shallow, so it holds `main`'s tip only), and
 takes any version there, the one the install came from, so a release doesn't
 stale the install while this repository is the one under review. Reviewing
