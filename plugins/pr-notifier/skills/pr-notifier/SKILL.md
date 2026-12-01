@@ -117,8 +117,14 @@ Antigravity child is launched through the notifier too, which issues its handle 
 each of its turns detached:
 
 ```bash
-printf '%s' "$briefing" | "$HOME/.local/bin/pr-notifier" antigravity launch --dir <dir> --spawner <your session id> [--name <name>] [--allow <rule>]...
+"$HOME/.local/bin/pr-notifier" antigravity launch --dir <dir> --spawner <your session id> [--name "$name"] [--allow <rule>]... <<'LAUNCH_PROMPT_EOF_<suffix>'
+<the briefing>
+LAUNCH_PROMPT_EOF_<suffix>
 ```
+
+The briefing goes on stdin through that quoted heredoc, with a suffix you pick as you write
+the command, never on the command line; a name that can carry an issue's title goes in
+through a variable set the same way.
 
 It prints the handle (`agy-<8 hex>`), and appends `Harness: antigravity` and `Session
 handle: <handle>` to the briefing, so don't write those lines yourself. `pr-notifier

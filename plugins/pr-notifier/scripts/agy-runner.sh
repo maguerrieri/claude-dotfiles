@@ -208,9 +208,13 @@ script_rules() { # script_rules <handle>: an allow rule per ticket-workflow scri
 	# The rules name only a root's real path, never a name a symlink could
 	# later point elsewhere, and a root whose name sits under the launch
 	# directory is skipped as well as one whose real path does.
-	local h=$1 root real f seen= dir
+	# The global install counts only while the plugin check reads it as the
+	# current version (match): a stale or unversioned install isn't the copy
+	# to run, so its scripts go to agy's reviewers like any other command.
+	local h=$1 root real f seen= dir install=
 	dir=$(cd -P "$(jq -r '.dir' "$(record "$h")")" 2>/dev/null && pwd -P) || return 0
-	for root in "$agy_config/plugins/ticket-workflow" "$(jq -r '.plugin_root // empty' "$(record "$h")")"; do
+	[ "$(jq -r '.plugin.state // empty' "$(record "$h")")" != match ] || install=$agy_config/plugins/ticket-workflow
+	for root in "$install" "$(jq -r '.plugin_root // empty' "$(record "$h")")"; do
 		[ -n "$root" ] && [ -d "$root/scripts" ] || continue
 		real=$(cd -P "$root" 2>/dev/null && pwd -P) || continue
 		case $real/ in "$dir"/*) continue ;; esac
@@ -311,7 +315,7 @@ dur() { # dur <value>: seconds, from a whole number of seconds or a number with 
 }
 
 cmd_launch() {
-	local dir= name= spawner=${CLAUDE_CODE_SESSION_ID:-} pt=3600 plugin_root=${CLAUDE_TICKET_WORKFLOW_ROOT:-} cfg h pid rc rule why
+	local dir= name= spawner=${CLAUDE_CODE_SESSION_ID:-} pt=3600 plugin_root=${CLAUDE_TICKET_WORKFLOW_ROOT:-} cfg h pid rc rule why st
 	local rules
 	rules=()
 	while [ $# -gt 0 ]; do
@@ -364,6 +368,21 @@ cmd_launch() {
 		         launched_at: $at, turns: 0, turn: null, last: null, plugin: null}' \
 		${rules[@]+"${rules[@]}"} >"$(record "$h")" || fail "can't write its launch record"
 	log "$h" "launch dir=$dir spawner=${spawner:-none}"
+	# The plugin check runs each turn; here too, so the spawner hears of an
+	# install that isn't the current version now, not from a cut-off turn.
+	# The launch goes ahead: agy still loads that install's skills and hooks
+	# into every turn, and only its scripts lose their allow rules.
+	check_plugin "$h"
+	st=$(jq -r '.plugin.state // "unknown"' "$(record "$h")")
+	case $st in
+	match) ;;
+	not-installed)
+		echo "pr-notifier: $h: agy has no ticket-workflow installed, so its turns load the workflow only from a workspace copy, whose scripts get no allow rule: a call to one goes to agy's reviewers" >&2
+		;;
+	*)
+		echo "pr-notifier: $h: agy's installed ticket-workflow is $(jq -r '.plugin.installed' "$(record "$h")"), the current one $(jq -r '.plugin.current // "unknown"' "$(record "$h")") ($st), so its turns run that install's skills and hooks, and its scripts get no allow rule: a call to one goes to agy's reviewers" >&2
+		;;
+	esac
 	pid=$(detach_turn "$h") || fail "can't start its runner"
 	why=$(wait_start "$h" 0 "$pid")
 	rc=$?

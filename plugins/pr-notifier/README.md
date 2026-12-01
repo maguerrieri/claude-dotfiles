@@ -705,11 +705,18 @@ turn detached instead (#374 decided: no Antigravity daemon), and `lib/harness-an
 is the harness that calls it.
 
 ```bash
-printf '%s' "$briefing" | "$HOME/.local/bin/pr-notifier" antigravity launch --dir <dir> \
-    [--name <name>] [--spawner <session id>] [--allow <rule>]... [--print-timeout <dur>] [--plugin-root <dir>]
+"$HOME/.local/bin/pr-notifier" antigravity launch --dir <dir> [--name "$name"] [--spawner <session id>] \
+    [--allow <rule>]... [--print-timeout <dur>] [--plugin-root <dir>] <<'LAUNCH_PROMPT_EOF_<suffix>'
+<the briefing>
+LAUNCH_PROMPT_EOF_<suffix>
 "$HOME/.local/bin/pr-notifier" antigravity status [<handle>]
 "$HOME/.local/bin/pr-notifier" antigravity adopt <handle> [--spawner <session id>]
 ```
+
+The briefing is text a session didn't wholly write, so it goes on stdin through a quoted
+heredoc whose delimiter carries a suffix the caller picks, never on a command line or in a
+command substitution, and a name that can carry an issue's title goes in through a variable
+read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*, #415).
 
 - **Launch** issues the session's handle, `agy-<8 hex>`, before the first turn, since
   `agy` reveals its conversation id only once that turn is under way, writes its launch
@@ -737,7 +744,8 @@ printf '%s' "$briefing" | "$HOME/.local/bin/pr-notifier" antigravity launch --di
   minutes past it covers an `agy` that hangs. The allow list is `command(git)` and
   `command(gh)`, plus each `--allow`, plus, built each turn, a rule per ticket-workflow
   script (`command(bash <root>/scripts/<name>.sh)`) in each copy the child may run outside
-  its workspace (`agy`'s global install and the spawner's own, never a copy under the
+  its workspace (`agy`'s global install while it's at the current version, and the
+  spawner's own, never a copy under the
   launch directory, such as `.agents/plugins/` or its own checkout, which the agent can
   write without review) and the notifier's stable path for `wait`, `unwait`, `subscribe`,
   and `unsubscribe` only, never `status` (every session's records), `antigravity` or `wake`, through which a child
@@ -834,8 +842,14 @@ printf '%s' "$briefing" | "$HOME/.local/bin/pr-notifier" antigravity launch --di
   `match`, `mismatch`, `not-installed` or `unknown`, since a stale install runs old skill
   text. The installed version is read from its `plugin.json`, else a converted install's
   `.claude-plugin/plugin.json`; `agy`'s own manifest documents no version, so a converted
-  install that keeps none reads `unknown` (not tested against a real install: a scratch
-  install was refused by the testing session's permission classifier).
+  install that keeps none reads `unknown`. A real install imported from Claude Code keeps
+  its version in `plugin.json` (read on the testing machine, whose `agy` holds ticket-workflow
+  0.53.0 that way). Only `match` makes the install the copy to run: on anything else its
+  scripts get no allow rule, so a call to one goes to `agy`'s reviewers, while the
+  spawner's own copy keeps its rules. The check runs at launch too, and a launch that finds
+  anything but `match` goes ahead and says so on stderr: `agy` still loads that install's
+  skills and hooks into every turn, which the runner can't choose, so the child follows the
+  install's skill text, and that text's script calls get reviewed rather than run.
 
 ## The usage-limit reset wake (#367)
 
