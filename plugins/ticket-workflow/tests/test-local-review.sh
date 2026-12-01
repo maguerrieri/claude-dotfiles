@@ -18,13 +18,15 @@
 #   and a timeout that stops the reviewer's whole process group (exit 4);
 # - usage and setup errors (exit 2);
 # - Antigravity beside a plugin (#400): no plugin, or ticket-workflow alone at
-#   its install path and byte for byte a version origin/HEAD (or Claude Code's
-#   marketplace clone) holds, never one only the change holds; a changed,
-#   linked, misplaced or imported copy, another plugin beside it (the 14 an
-#   agy config once held, made generic), an unlisted plugin folder or a
-#   plugins.json, an MCP server, and a shipped version that brings rules,
-#   another hook or a manifest field are unavailable (exit 6), naming what
-#   was found; and no PATH entry its terminal could write reaches agy;
+#   its install path and byte for byte a version origin/HEAD (of this
+#   repository, by its origin, not a fork's) or Claude Code's marketplace
+#   clone holds, never one only the change holds; a changed, linked,
+#   hard-linked, misplaced or imported copy, another plugin beside it (the 14
+#   an agy config once held, made generic), an unlisted plugin folder or a
+#   plugins.json, hooks, rules or skills in agy's global config, an MCP
+#   server, and a shipped version that brings rules, another hook or a
+#   manifest field are unavailable (exit 6), naming what was found; and no
+#   PATH entry its terminal could write, or reach through a link, reaches agy;
 # - that no shipped text spells a review bot's trigger phrase.
 #
 #   bash plugins/ticket-workflow/tests/test-local-review.sh
@@ -833,7 +835,17 @@ tw_json() { # tw_json [<version>] [<source>] [<path>]: agy's listing with ticket
 		'[{name: "ticket-workflow", enabled: true, version: $v, source: $s, path: $p, skills: ["ticket-workflow", "start-ticket"], hooks: ["ticket-workflow"]}
 		  | if $v == "" then del(.version) else . end]'
 }
-arun() { HOME="$ahome" run "$@"; } # arun <args...>: run, with the fake home
+# The script runs from a checkout of its own whose origin names the
+# repository, and the repository under review has the same origin, spelled
+# another way: only then does its history count.
+mkself() { # mkself <dir> [<origin url>]: a checkout holding a copy of the plugin, the script among it
+	mkdir -p "$1/plugins" && cp -R "$plugin" "$1/plugins/ticket-workflow" && git init -q "$1" &&
+		{ [ -z "${2:-}" ] || git -C "$1" remote add origin "$2"; }
+}
+mkself "$priv/self" https://example.invalid/Owner/toolbox.git
+selfscript=$priv/self/plugins/ticket-workflow/scripts/local-review.sh
+g remote add origin git@example.invalid:owner/toolbox.git
+arun() { HOME="$ahome" script="$selfscript" run "$@"; } # arun <args...>: run, with the fake home, from that checkout
 
 install_at "$p1"
 record 0 "beside ticket-workflow: a version origin/HEAD holds runs the review" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
@@ -874,6 +886,11 @@ install_at "$p1"
 ln -s /etc/hosts "$inst/skills/link"
 record 6 "a copy holding a link is refused" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
 record 1 "the link's refusal says so" "$(last | grep -c 'holds a link or a special file')"
+install_at "$p1"
+ln "$inst/hooks/antigravity-hook.sh" "$priv/hardlink"
+record 6 "a copy holding a file with another hard link is refused" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
+record 1 "the hard link's refusal says so" "$(last | grep -c 'holds a file with another hard link')"
+rm -f "$priv/hardlink"
 install_at "$p1"
 mkdir "$inst/bin"
 record 6 "an empty bin/ at the copy's top is refused" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
@@ -926,6 +943,10 @@ record 6 "a folder in agy's plugins directory the list doesn't name is refused" 
 record 1 "the refusal names the folder" "$(last | grep -c "holds folders its plugin list doesn't name (stray)")"
 record 6 "the same with an empty list" "$(arun agy --base "$base")"
 rmdir "$ahome/.gemini/config/plugins/stray"
+mkdir -p "$ahome/.gemini/config/plugins/@@@"
+record 6 "an unlisted folder whose name is all unprintable characters is still refused" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
+record 1 "the refusal stands in for its name" "$(last | grep -c "doesn't name ((a folder whose name is not shown))")"
+rmdir "$ahome/.gemini/config/plugins/@@@"
 : >"$ahome/.gemini/config/plugins/.DS_Store"
 record 0 "a stray file there is no plugin" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
 rm -f "$ahome/.gemini/config/plugins/.DS_Store"
@@ -933,6 +954,24 @@ printf '{"entries": []}\n' >"$ahome/.gemini/config/plugins.json"
 record 6 "a plugins.json in agy's config is refused" "$(arun agy --base "$base")"
 record 1 "the refusal names it" "$(last | grep -c "has a plugins.json ($ahome/.gemini/config/plugins.json)")"
 rm -f "$ahome/.gemini/config/plugins.json"
+# agy's global config loads its own hooks, rules and skills into every run,
+# with no switch to leave them out, so each is refused and named, with or
+# without a plugin.
+for e in hooks.json GEMINI.md AGENTS.md skills.json; do
+	printf '{}\n' >"$ahome/.gemini/config/$e"
+	record 6 "agy's global $e is refused" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
+	record 1 "the refusal names $e and what to do" \
+		"$(last | grep -c "agy's global config ($ahome/.gemini/config) holds $e, .*(remove them, or accept that the agy pass is skipped on this machine)$")"
+	rm -f "$ahome/.gemini/config/$e"
+done
+for e in rules skills; do
+	mkdir -p "$ahome/.gemini/config/$e"
+	record 6 "agy's global $e directory is refused, even empty" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
+	rmdir "$ahome/.gemini/config/$e"
+done
+: >"$ahome/.gemini/config/config.json"
+record 0 "nothing else in that root is judged" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
+rm -f "$ahome/.gemini/config/config.json"
 record 6 "a failing plugin listing is refused" "$(STUB_PLUGINS_EXIT=1 arun agy --base "$base")"
 record 6 "a plugin listing that isn't JSON is refused" "$(STUB_PLUGINS_JSON='No plugins installed.' arun agy --base "$base")"
 record 1 "the refusal says no list was printed" "$(last | grep -c 'printed no list of plugins$')"
@@ -962,11 +1001,21 @@ printf '{"name": "ticket-workflow", "version": "0.53.0"}\n' >"$inst/plugin.json"
 record 6 "ticket-workflow alone, imported from Claude Code, is refused" "$(STUB_PLUGINS_JSON="$(tw_json 0.53.0 claude-code)" arun agy --base "$base")"
 record 1 "the import's refusal names its version and source" "$(last | grep -c "agy's ticket-workflow (ticket-workflow 0.53.0 from claude-code) isn't, byte for byte")"
 
-# With no clone of this repository to read (the repository under review is
-# another), nothing is trusted.
+# The repository under review vouches only when its origin is the repository
+# the script came from; every other case is refused, saying why.
 install_at "$p1"
-record 6 "with no clone of this repository, it is refused" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy -C "$tmp/other" --file o.txt)"
-record 1 "the refusal says no clone was found" "$(last | grep -c '(searched: no clone of this repository here)')"
+record 6 "a repository under review with no origin isn't searched" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy -C "$tmp/other" --file o.txt)"
+record 1 "the refusal says it has no origin" "$(last | grep -c '(searched: not the repository under review, which has no origin)')"
+g remote set-url origin https://example.invalid/fork/toolbox.git
+record 6 "a fork under review, whose history holds the version, isn't searched" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
+record 1 "the refusal names both origins" \
+	"$(last | grep -c "not the repository under review, whose origin (example.invalid/fork/toolbox) isn't the one this script came from (example.invalid/owner/toolbox)")"
+g remote set-url origin git@example.invalid:owner/toolbox.git
+mkself "$priv/self-noorigin"
+record 6 "a script whose own checkout has no origin searches no repository under review" \
+	"$(HOME="$ahome" script="$priv/self-noorigin/plugins/ticket-workflow/scripts/local-review.sh" STUB_PLUGINS_JSON="$(tw_json)" run agy --base "$base")"
+record 1 "that refusal says so" "$(last | grep -c 'since the repository this script came from has no origin to compare it with')"
+record 0 "the same origin, spelled another way, is searched" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
 # Claude Code's clone of its marketplace, beside the plugin cache the script
 # runs from, holds its tip (a shallow clone): a copy of that version runs.
 mk=$priv/claude/plugins
@@ -984,25 +1033,33 @@ record 0 "the marketplace clone's version runs, from the plugin cache" "$(STUB_P
 record "ticket-workflow 9.1.0 (as shipped at $p2)" "the marketplace clone's match is named" "$(field plugins)"
 install_at "$p1"
 record 6 "a version the shallow clone doesn't hold is refused" "$(STUB_PLUGINS_JSON="$(tw_json)" crun agy --file o.txt)"
-record 1 "that refusal names the clone it searched" "$(last | grep -c "searched: Claude Code's clone of its marketplace ($mk/marketplaces/mkt) at $p2")"
+record 1 "that refusal names the clone it searched" "$(last | grep -c "; Claude Code's clone of its marketplace ($mk/marketplaces/mkt) at $p2)")"
 
 # agy runs a plugin's hook command, and its own gate's shell, through PATH,
 # outside its sandbox, so no PATH entry its terminal could write reaches it.
 install_at "$p1"
-mkdir -p "$tmp/tbin" "$priv/pbin"
+mkdir -p "$tmp/tbin" "$priv/pbin" "$priv/outside"
 ln -s "$tmp/tbin" "$priv/tlink"
+# A link to a /tmp path not made yet, which the terminal could make, and a
+# chain whose hop in a temporary directory points back out, which it could
+# re-point.
+ln -s "/tmp/local-review-test-dangling-$$" "$priv/dlink"
+ln -s "$priv/outside" "$tmp/hop"
+ln -s "$tmp/hop" "$priv/clink"
 # Spelled as given, through a link, unresolved (/tmp is a link on macOS), and
 # not made yet (the reviewer's terminal could make it).
 nox=/tmp/local-review-test-nonexistent-$$/bin
-PATH="$tmp/tbin:$priv/tlink:/tmp:$nox:/var/tmp:$priv/pbin:$PATH" STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base" >/dev/null
+PATH="$tmp/tbin:$priv/tlink:/tmp:$nox:/var/tmp:$priv/dlink:$priv/clink:$priv/pbin:$PATH" STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base" >/dev/null
 apath=$(sed -n 's/^PATH=//p' "$stub/agy.env")
 record no "agy's PATH has no entry in a shared temporary directory" "$(has_entry "$apath" "$tmp/tbin")"
 record no "nor one linking into one" "$(has_entry "$apath" "$priv/tlink")"
 record no "nor /tmp, as spelled" "$(has_entry "$apath" /tmp)"
 record no "nor one under /tmp that doesn't exist yet" "$(has_entry "$apath" "$nox")"
 record no "nor /var/tmp" "$(has_entry "$apath" /var/tmp)"
+record no "nor a link to a /tmp path not made yet" "$(has_entry "$apath" "$priv/dlink")"
+record no "nor a chain through a link in a temporary directory" "$(has_entry "$apath" "$priv/clink")"
 record yes "agy's PATH keeps an entry outside them" "$(has_entry "$apath" "$priv/pbin")"
-rm -f "$priv/tlink"
+rm -f "$priv/tlink" "$priv/dlink" "$priv/clink" "$tmp/hop"
 rm -rf "$inst"
 
 # --- the default --out ------------------------------------------------------------------

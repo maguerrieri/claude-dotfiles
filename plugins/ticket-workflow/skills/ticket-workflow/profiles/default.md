@@ -892,8 +892,9 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
       whether to rotate anything.
     - `unavailable: <cause>` (6): the reviewer's own setup can't run a review here: it isn't
       installed, or isn't logged in (Codex), its install sits where its sandbox can't run it, or
-      `agy` has MCP servers, a plugin other than this repository's ticket-workflow as shipped
-      (below), or no usable jq for its gate. Each is checked before the
+      `agy` has MCP servers, hooks, rules or skills of its own in its global config, a plugin
+      other than this repository's ticket-workflow as shipped (below), or no usable jq for its
+      gate. Each is checked before the
       review, from `/`, never read from what a run printed. The cause names what was found
       (each plugin's name, with the version and source agy lists), so the `Local review:`
       line's `<cause>` can quote it.
@@ -936,13 +937,19 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     ticket-workflow installed by `agy plugin install` in the home directory, with no link
     in it, and byte for byte `plugins/ticket-workflow` as a commit on this repository's default
     branch holds it, any version, so a release doesn't stale the install. That history is read
-    through git, from the repository under review's `origin/HEAD` (else `origin/main`) or from
-    the clone of this repository Claude Code keeps beside its plugin cache, at the commit the
-    script itself came from, never from a working tree or a commit the change holds. The
-    version must also bring agy nothing beyond its manifests, its skills
-    and the role hooks, which do nothing in a conversation with no role marker, as a reviewer's
-    is: no MCP config, rules, subagents or tools, and no other hook command. The script's
-    header says why each is checked. That terminal can still read and write `/tmp`,
+    through git, from the repository under review's `origin/HEAD` (else `origin/main`) when its
+    origin is the repository the script came from (a fork's, or one with no origin, is skipped
+    and the refusal says so), or from the clone of this repository Claude Code keeps beside its
+    plugin cache, at the commit the script itself came from, never from a working tree or a
+    commit the change holds. The version must also bring agy nothing beyond its manifests, its
+    skills and the role hooks, which do nothing in a conversation with no role marker, as a
+    reviewer's is: no MCP config, rules, subagents or tools, and no other hook command. agy's
+    global config (`~/.gemini/config`) must hold no hooks, rules or skills of its own either:
+    not because the owner's config is hostile, but because agy has no switch to keep them out
+    of a run that reads PR content, the reason plugins are refused. Remove them, or accept
+    that the agy pass is skipped on that machine. The script's header says why each is
+    checked; the checks on links, hard links and `PATH` are hardening against the calling
+    environment, which the threat model below trusts. That terminal can still read and write `/tmp`,
     so it can read what other processes leave there. So every review's output directory, a Codex
     review's included (an agy review beside it could reach it), is a private one in the user's
     cache, which that terminal can't reach, and an `--out` in a shared temporary directory is
