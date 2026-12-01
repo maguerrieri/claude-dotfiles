@@ -66,6 +66,15 @@ reset
 printf 'Session harness (implementer): antigravity\n' >"$tmp/outside.md"
 printf -- '- [Up](../outside.md) — a path out of the directory\n- [Abs](%s) — an absolute one\n' "$tmp/outside.md" >"$mem/MEMORY.md"
 record claude 'the index links only files in the memory directory' "$(resolve implementer)"
+record 1 'and names a link it skips' "$(err_has 'skipped a link in project memory (MEMORY.md): ../outside.md')"
+
+for link in './a.md' 'a.md#section' 'a.md "A title"' './a.md#x "T"'; do
+	reset
+	printf 'Session harness (implementer): codex\n' >"$mem/a.md"
+	printf 'Session harness: antigravity\n' >"$repo/AGENTS.md"
+	printf -- '- [a](%s) — a link\n' "$link" >"$mem/MEMORY.md"
+	record codex "a memory file linked as $link is read" "$(resolve implementer)"
+done
 
 reset
 printf '# Repo\n\nTracker: github\nSession harness: antigravity\n' >"$repo/AGENTS.md"
@@ -209,6 +218,13 @@ record 1 'its own line is named as applying to nothing' "$(err_has 'applies to n
 record 0 "the plain line isn't named: it applies to the coordinator's children" "$(err_has 'AGENTS.md: Session harness: antigravity')"
 
 reset
+printf 'Session harness: Antigravity\n' >"$repo/AGENTS.md"
+resolve epic-coordinator >/dev/null
+record 0 "nor an invalid plain line: the implementer's resolution names it" "$(err_has 'Session harness: Antigravity')"
+resolve implementer >/dev/null
+record 1 "which it does" "$(err_has 'skipped AGENTS.md: Session harness: Antigravity')"
+
+reset
 printf 'Session harness (): antigravity\n' >"$repo/AGENTS.md"
 record claude 'empty parentheses are no plain line' "$(resolve implementer)"
 record 1 'and are named as applying to nothing' "$(err_has 'applies to nothing: AGENTS.md: Session harness (): antigravity')"
@@ -314,39 +330,49 @@ lookup() { # lookup <shell> [VAR=value...]: the block's output, its matches as <
 }
 for sh in "${shells[@]}"; do
 	out=$(lookup "$sh")
-	record 'antigravity status: exit 0; unreadable records: 0; runner state on disk: 0; stderr: ' "$sh: the lookup prints status's exit" "$(printf '%s\n' "$out" | head -n 1)"
+	record 'antigravity status: exit 0; unreadable records: 0; on disk here: 0, unreadable: 0; stderr: ' "$sh: the lookup prints status's exit" "$(printf '%s\n' "$out" | head -n 1)"
 	record 'agy-00000001=resumable,agy-00000003=running,agy-00000006=resumable,agy-00000007=unplaced' \
 		"$sh: the runner-record lookup matches #42 by ID and launch dir, and classes each (a stale pending flag stays resumable)" \
 		"$(printf '%s\n' "$out" | sed 1d | jq -r 'map("\(.handle)=\(.class)") | join(",")')"
-	record 'antigravity status: exit 2; unreadable records: 0; runner state on disk: 0; stderr: usage: pr-notifier subscribe <owner>/<repo>#<n> ...' \
+	record 'antigravity status: exit 2; unreadable records: 0; on disk here: 0, unreadable: 0; stderr: usage: pr-notifier subscribe <owner>/<repo>#<n> ...' \
 		"$sh: a notifier without the runner exits 2 with its usage text" "$(lookup "$sh" STATUS_RC=2 | head -n 1)"
-	record 'antigravity status: exit 2; unreadable records: 0; runner state on disk: 0; stderr: agy-runner: jq not found on PATH' \
+	record 'antigravity status: exit 2; unreadable records: 0; on disk here: 0, unreadable: 0; stderr: agy-runner: jq not found on PATH' \
 		"$sh: the runner's own exit 2 shows its complaint, not the usage text" "$(lookup "$sh" STATUS_RC=nojq | head -n 1)"
 	out=$(lookup "$sh" STATUS_RC=1)
-	record 'antigravity status: exit 1; unreadable records: 1; runner state on disk: 0; stderr: ' "$sh: an unreadable record is counted, so the run stops on it" \
+	record 'antigravity status: exit 1; unreadable records: 1; on disk here: 0, unreadable: 0; stderr: ' "$sh: an unreadable record is counted, so the run stops on it" \
 		"$(printf '%s\n' "$out" | head -n 1)"
 	record 'agy-00000001=resumable,agy-00000003=running,agy-00000006=resumable,agy-00000007=unplaced' \
 		"$sh: an unreadable record matches no issue, so its count is what stops the run" \
 		"$(printf '%s\n' "$out" | sed 1d | jq -r 'map("\(.handle)=\(.class)") | join(",")')"
-	record "antigravity status: exit 3; unreadable records: ?; runner state on disk: 0; stderr: " "$sh: a runner that can't run counts no records" \
+	record "antigravity status: exit 3; unreadable records: ?; on disk here: 0, unreadable: 0; stderr: " "$sh: a runner that can't run counts no records" \
 		"$(lookup "$sh" STATUS_RC=3 | head -n 1)"
-	# A runner that can't answer, with state on disk: the line says so, and
-	# the docs stop the run on it.
-	mkdir -p "$tmp/home/.local/state/pr-notifier/antigravity/agy-0000000a"
-	record "antigravity status: exit 3; unreadable records: ?; runner state on disk: 1; stderr: " "$sh: a runner that can't answer counts its state on disk" \
+	# A runner that can't answer: the line counts the launch records on disk
+	# that this launch directory owns, apart from another repo's and an
+	# unreadable one, and the docs stop the run only on this directory's.
+	st="$tmp/home/.local/state/pr-notifier/antigravity"
+	mkdir -p "$st/agy-0000000a" "$st/agy-0000000e" "$st/agy-0000000f"
+	printf '{"handle": "agy-0000000a", "dir": "/w/toolbox"}\n' >"$st/agy-0000000a/record.json"
+	printf '{"handle": "agy-0000000e", "dir": "/w/elsewhere"}\n' >"$st/agy-0000000e/record.json"
+	printf '{not json\n' >"$st/agy-0000000f/record.json"
+	record "antigravity status: exit 3; unreadable records: ?; on disk here: 1, unreadable: 1; stderr: " "$sh: a runner that can't answer counts this directory's state on disk" \
 		"$(lookup "$sh" STATUS_RC=3 | head -n 1)"
-	mkdir -p "$tmp/agyhome/agy-0000000b" "$tmp/agyhome/agy-0000000c"
-	record "antigravity status: exit 3; unreadable records: ?; runner state on disk: 2; stderr: " "$sh: PR_NOTIFIER_AGY_HOME moves that state" \
+	rm -rf "$st/agy-0000000a"
+	record "antigravity status: exit 3; unreadable records: ?; on disk here: 0, unreadable: 1; stderr: " "$sh: another repo's state and an unreadable record don't count as here" \
+		"$(lookup "$sh" STATUS_RC=3 | head -n 1)"
+	mkdir -p "$tmp/agyhome/agy-0000000b"
+	printf '{"handle": "agy-0000000b", "dir": "/w/toolbox"}\n' >"$tmp/agyhome/agy-0000000b/record.json"
+	record "antigravity status: exit 3; unreadable records: ?; on disk here: 1, unreadable: 0; stderr: " "$sh: PR_NOTIFIER_AGY_HOME moves that state" \
 		"$(lookup "$sh" STATUS_RC=3 PR_NOTIFIER_AGY_HOME="$tmp/agyhome" | head -n 1)"
 	rm -rf "$tmp/home/.local/state" "$tmp/agyhome"
 	rm -rf "$tmp/nohome" && mkdir -p "$tmp/nohome"
 	out=$(lookup "$sh" HOME="$tmp/nohome")
-	record 'antigravity status: exit 127; unreadable records: 0; runner state on disk: 0; stderr: |' "$sh: no pr-notifier at all reads as one that can't answer, with an empty list" \
+	record 'antigravity status: exit 127; unreadable records: 0; on disk here: 0, unreadable: 0; stderr: |' "$sh: no pr-notifier at all reads as one that can't answer, with an empty list" \
 		"$(printf '%s\n' "$out" | head -n 1)|$(printf '%s\n' "$out" | sed 1d | jq -r 'map(.handle) | join(",")')"
 	# With no notifier but runner state left on disk, the line shows it, so
 	# the docs' state rule stops the run rather than reading it as listed.
 	mkdir -p "$tmp/nohome/.local/state/pr-notifier/antigravity/agy-0000000d"
-	record 'antigravity status: exit 127; unreadable records: 0; runner state on disk: 1; stderr: ' "$sh: no pr-notifier, but runner state on disk" \
+	printf '{"handle": "agy-0000000d", "dir": "/w/toolbox"}\n' >"$tmp/nohome/.local/state/pr-notifier/antigravity/agy-0000000d/record.json"
+	record 'antigravity status: exit 127; unreadable records: 0; on disk here: 1, unreadable: 0; stderr: ' "$sh: no pr-notifier, but this directory's runner state on disk" \
 		"$(lookup "$sh" HOME="$tmp/nohome" | head -n 1)"
 	leftover=$(find "$tmp" -mindepth 1 -maxdepth 1 -name 'tmp.*' | wc -l | tr -d ' ')
 	record 0 "$sh: the lookup removes its temp files" "$leftover"

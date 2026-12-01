@@ -114,7 +114,16 @@ if [ -r "$memory/MEMORY.md" ] && [ -f "$memory/MEMORY.md" ]; then
 		while [[ $rest =~ $link_re ]]; do
 			target=${BASH_REMATCH[1]}
 			rest=${rest#*"${BASH_REMATCH[0]}"}
-			[[ $target =~ $name_re ]] || continue
+			# Markdown's other forms of a link to a file here: a title after a
+			# space, an #anchor, a leading ./ (`[a](./a.md#x "A")` is a.md).
+			target=${target%%[[:space:]]*}
+			target=${target%%#*}
+			target=${target#./}
+			case $target in *://* | '') continue ;; esac
+			if ! [[ $target =~ $name_re ]]; then
+				note "skipped a link in project memory (MEMORY.md): $(strip "$target") (not a file in the memory directory)"
+				continue
+			fi
 			[ "$target" != MEMORY.md ] || continue
 			case $linked in *$'\n'"$target"$'\n'*) continue ;; esac
 			linked="$linked$target"$'\n'
@@ -176,6 +185,9 @@ while IFS=$us read -r label r v shown; do
 	if [ -n "$r" ] && [ "$r" != implementer ]; then
 		note "applies to nothing: $label: $shown (only an implementer may run on another harness)"
 	elif ! valid "$v"; then
+		# A plain line covers implementers only, so a coordinator's
+		# resolution leaves naming it to the implementer's.
+		[ "$role" = epic-coordinator ] && [ -z "$r" ] && continue
 		note "skipped $label: $shown (not one of claude, antigravity, codex, default)"
 	fi
 done <<EOF
