@@ -492,6 +492,9 @@ cmd_subscribe() {
 		# A pattern, not grep, which reads by line and so never sees a newline.
 		case $dir in *[[:cntrl:]]*) die "--dir must be one line, with no control characters" ;; esac
 		[ "${#dir}" -le 1024 ] || die "--dir must be at most 1024 characters"
+		# One that isn't there would be dropped at the first event, and the
+		# session told it was subscribed.
+		[ -d "$dir" ] || die "--dir '$dir' isn't a directory"
 		dir=${dir%/}
 		[ -n "$dir" ] || dir=/
 	fi
@@ -1760,6 +1763,7 @@ session_vars=(CLAUDE_SESSION_ID CLAUDE_CODE_SESSION_ID CLAUDE_CODE_MESSAGING_SOC
 	CLAUDE_CODE_SESSION_ATTENDED CLAUDE_PID CLAUDECODE CLAUDE_JOB_DIR
 	PR_NOTIFIER_AGY_TURN) # an Antigravity turn's mark (agy-runner.sh): never passed on to a session this starts
 claude_timeout=120 # no claude call holds the lock longer than this
+dir_grace=60       # how long another harness's --dir stays gone before its subscription goes (deliver_harness, #398)
 
 # Every claude call runs from /, which must stay untrusted. A --resume that
 # reaches a session Claude Code's daemon still counts as running (as one does
@@ -2447,23 +2451,44 @@ deliver_harness() { # deliver_harness <key>: another harness's session, through 
 		return
 	fi
 	# Its worktree gone (#398): a subscription made with --dir records the
-	# directory the session works on that PR in. Once it is gone (the
-	# session's own cleanup, or anyone's, removed it), the session is done
-	# with the PR, so the subscription goes, with its waits and its held
-	# events on that PR, as a stopped Claude session whose cwd is gone is
-	# dropped: a wake would only start a turn with nowhere to work. Only that
-	# PR's: the harness answers for the session itself (its 69).
-	local ref dir
+	# directory the session works on that PR in. Once it has been gone for
+	# dir_grace (the session's own cleanup, or anyone's, removed it), the
+	# session is done with the PR, so the subscription goes, with its waits
+	# and its held events on that PR, as a stopped Claude session whose cwd
+	# is gone is dropped: a wake would only start a turn with nowhere to
+	# work. Only that PR's: the harness answers for the session itself (its
+	# 69). Within the grace, a directory a turn removed and is making again
+	# (Claude's drop re-reads a fresh row for the same reason) holds the
+	# wake; one that is back clears it.
+	local ref dir since missing=
 	jq -r --arg s "$key" '.subscriptions[] | select(.session_id == $s and (.dir | type) == "string") | "\(.pr)\t\(.dir)"' \
 		"$work_registry" >"$run_tmp/dirs"
 	while IFS=$'\t' read -r ref dir; do
-		[ -n "$ref" ] && [ -n "$dir" ] && [ ! -d "$dir" ] || continue
+		[ -n "$ref" ] && [ -n "$dir" ] || continue
+		if [ -d "$dir" ]; then
+			! jq -e --arg s "$key" --arg r "$ref" '.pending[$s].dir_gone[$r] != null' "$work_state" >/dev/null ||
+				edit "$work_state" --arg s "$key" --arg r "$ref" '.pending[$s].dir_gone |= del(.[$r])'
+			continue
+		fi
+		since=$(jq -r --arg s "$key" --arg r "$ref" '.pending[$s].dir_gone[$r] // empty' "$work_state")
+		if [ -z "$since" ]; then
+			edit "$work_state" --arg s "$key" --arg r "$ref" --argjson now "$now" '.pending[$s].dir_gone[$r] = $now'
+			since=$now
+		fi
+		if [ $((now - since)) -lt "$dir_grace" ]; then
+			missing=$ref
+			continue
+		fi
 		log "dir-gone pr=$ref session=$(short "$key") dir=$(jq -rn --arg d "$dir" '$d | @json')"
 		unsubscribe "$ref" "$key" dir-gone
 		drop_waits "$key" "$ref" "" dir-gone || :
 		drop_wait_events "$key" "$ref" || :
 	done <"$run_tmp/dirs"
 	jq -e --arg s "$key" '(.pending[$s].events // []) | length > 0' "$work_state" >/dev/null || return 0
+	if [ -n "$missing" ]; then
+		hold "$key" "dir-missing pr=$missing; dropped once gone for ${dir_grace}s"
+		return
+	fi
 	! over_budget "$key" || return
 	next=$(jq -r --arg s "$key" '.pending[$s].next_wake_at // 0 | floor' "$work_state")
 	if [ "$now" -lt "$next" ]; then

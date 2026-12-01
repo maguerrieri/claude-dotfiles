@@ -4282,6 +4282,8 @@ record 1 '--dir that is not absolute: refused' \
 record 1 '--dir with a line break: refused' \
 	"$(nt "$T0" subscribe o/r#7 --harness fake --session child-1 --dir "$tmp/a
 b" >/dev/null 2>&1; echo $?)"
+record 1 "--dir that isn't a directory: refused" \
+	"$(nt "$T0" subscribe o/r#7 --harness fake --session child-1 --dir "$tmp/no-such-wt" >/dev/null 2>&1; echo $?)"
 record "$tmp/child-wt" 'and a refused one changes nothing' "$(fsub .dir)"
 record "subscription o/r#7 session=fake:child-1 name=\"\" harness=fake root=default since=$(iso $((T0 - 120))) path=none dir=\"$tmp/child-wt\"" \
 	'status names its harness and directory' "$(nt "$T0" status | grep '^subscription o/r#7 session=fake:')"
@@ -4305,13 +4307,27 @@ record 1 "a wait's end and an owner comment held together: one delivery" "$(cat 
 record "yes|1|yes|yes" 'under the GitHub header, one PR block, the comment and the wait line' \
 	"$(sed 's/^fake:child-1|//' "$STUB/fake.1" | head -n 1 | grep -q '^pr-notifier wake v1: GitHub activity on PRs' && echo yes || echo no)|$(grep -c '^PR https://github.com/o/r/pull/7 ' "$STUB/fake.1")|$(grep -q '^- comment https://github.com/o/r/pull/7#issuecomment-103 ' "$STUB/fake.1" && echo yes || echo no)|$(grep -q '^- wait for=ci outcome=green ' "$STUB/fake.1" && echo yes || echo no)"
 
-# Its worktree gone: at the next delivery its subscription to that PR goes,
-# with its waits and held events there, and nothing is woken.
-nt $((T + 60)) wait o/r#7 --for ci --head "$HB" --harness fake --session child-1 >/dev/null
+# Its worktree missing: the wake is held for a minute, in case a turn is
+# making it again; back within that, the wake goes.
 timeline 7 "$(comment 7 103 mari User "$(iso $((T + 5)))")" "$(comment 7 104 mari User "$(iso $((T + 70)))")"
 rmdir "$tmp/child-wt"
 nt $((T + 400)) check
-record "1|||null" 'its directory gone: no delivery, no subscription, no wait, nothing held' \
+record "1|o/r#7|yes" 'its directory missing: held, not delivered, and still subscribed' \
+	"$(cat "$STUB/fakes")|$(fsub .pr)|$(logged 'hold session=fake:child-1 reason=dir-missing pr=o/r#7; dropped once gone for 60s')"
+mkdir "$tmp/child-wt"
+nt $((T + 430)) check
+record "2|null" 'back within the minute: delivered, and nothing left held' "$(cat "$STUB/fakes")|$(jq -c '.pending["fake:child-1"]' "$PR_NOTIFIER_HOME/state.json")"
+# Gone for a minute: its subscription to that PR goes, with its open waits and
+# held events there, and nothing is woken.
+answer '8 ci #7 bbbbbbbbbbbb: pending 1 of 1 running: test'
+nt $((T + 440)) wait o/r#7 --for ci --head "$HB" --harness fake --session child-1 >/dev/null
+timeline 7 "$(comment 7 103 mari User "$(iso $((T + 5)))")" "$(comment 7 104 mari User "$(iso $((T + 70)))")" \
+	"$(comment 7 105 mari User "$(iso $((T + 700)))")"
+rmdir "$tmp/child-wt"
+nt $((T + 740)) check
+record "2|o/r#7|o/r#7@ci@fake:child-1" 'missing at first: held' "$(cat "$STUB/fakes")|$(fsub .pr)|$(waits)"
+nt $((T + 810)) check
+record "2|||null" 'gone for a minute: no delivery, no subscription, no wait, nothing held' \
 	"$(cat "$STUB/fakes")|$(fsub .pr)|$(waits)|$(jq -c '.pending["fake:child-1"]' "$PR_NOTIFIER_HOME/state.json")"
 record "yes|yes" 'logged' "$(logged "dir-gone pr=o/r#7 session=fake:child-1 dir=\"$tmp/child-wt\"")|$(logged 'unsubscribe pr=o/r#7 session=fake:child-1 reason=dir-gone')"
 

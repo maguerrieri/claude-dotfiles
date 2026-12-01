@@ -388,11 +388,15 @@ does):
 <home>/.local/bin/pr-notifier subscribe '<owner>/<repo>#<n>' --session <handle> --harness <harness> --dir '<worktree>'
 ```
 
-- `<worktree>` is your worktree's absolute path. The notifier drops the
-  subscription once that directory is gone, so a wake never starts a turn
-  with nowhere to work.
+- `<worktree>` is your worktree's absolute path, which must exist. The
+  notifier drops the subscription once that directory has been gone for a
+  minute, so a wake never starts a turn with nowhere to work.
 - **Exit 0, and only 0, means subscribed.** Any other exit, or no handle,
-  means not: your hand-back says so, with the notifier's line.
+  means not: your hand-back says so, with the notifier's line. Your spawner
+  reads it from the notifier's records, not from your report.
+- The notifier can wait up to five minutes for its lock while a check holds
+  it, so where your harness lets you set a command's timeout, give this call
+  longer than that.
 - Subscribing again is harmless: the notifier keeps the first subscription's
   start, and reports only what came after it (less two minutes), which is why
   the hand-back sweeps the PR before it subscribes.

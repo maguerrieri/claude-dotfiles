@@ -1450,11 +1450,14 @@ record "null|$ws/wt" 'its events go, and its subscription stays' \
 	"$(jq -c --arg k "antigravity:$h" '.pending[$k]' "$PR_NOTIFIER_HOME/state.json")|$(jq -r '.subscriptions[0].dir' "$PR_NOTIFIER_HOME/registry.json")"
 release 2
 settled "$h" 2
-# Its worktree removed: the next event drops the subscription, and starts no turn.
+# Its worktree removed: held a minute, then the subscription goes, and no
+# turn ever starts.
 rmdir "$ws/wt"
 held_comment "$h" 102
 bash "$cli" check 2>/dev/null
-record "2|0|null" 'its worktree gone: no turn, no subscription, nothing held' \
+record "2|1" 'its worktree missing: held, no turn' "$(turns)|$(jq '.subscriptions | length' "$PR_NOTIFIER_HOME/registry.json")"
+PR_NOTIFIER_NOW=$(($(date -u +%s) + 120)) bash "$cli" check 2>/dev/null
+record "2|0|null" 'gone for a minute: no turn, no subscription, nothing held' \
 	"$(turns)|$(jq '.subscriptions | length' "$PR_NOTIFIER_HOME/registry.json")|$(jq -c --arg k "antigravity:$h" '.pending[$k]' "$PR_NOTIFIER_HOME/state.json")"
 
 printf '%d passed, %d failed\n' "$pass" "$fail"
