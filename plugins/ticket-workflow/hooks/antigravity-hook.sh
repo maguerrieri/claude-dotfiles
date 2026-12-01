@@ -90,8 +90,11 @@ harness_note="On Antigravity: this was written for Claude Code, so its Claude Co
 if [ "$(marker_role "$marker")" = implementer ]; then
 	harness_note="On Antigravity: this was written for Claude Code. The plugin's foreign-implementer skill ($root/skills/foreign-implementer/SKILL.md) says what replaces the Claude Code mechanics it names (SendMessage and Notify:, helper sessions, /role, clearances): read it whole by that path if it isn't already in this conversation."
 fi
-# /role none, the human's override, has no command here, so say what stands in.
-harness_note="$harness_note Where it names '/role none' as the human's override, here that is this conversation running bash \"$root/scripts/role-marker.sh\" --antigravity unpin, on the explicit word of the human steering it and never on its own."
+# /role none, the human's override, has no command here, so say what stands
+# in. Antigravity lists the plugin's `role` skill too (#322 made it a skill),
+# but its commands are Claude Code's: in this shell they could take the
+# spawner's inherited session id and reach the spawner's marker.
+harness_note="$harness_note Where it names '/role none' as the human's override, here that is this conversation running bash \"$root/scripts/role-marker.sh\" --antigravity unpin, on the explicit word of the human steering it and never on its own. Not the role skill, whose commands are Claude Code's and could reach your spawner's marker from this shell."
 
 case "$event" in
 PreToolUse)
