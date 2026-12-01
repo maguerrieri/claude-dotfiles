@@ -192,9 +192,8 @@ which also fail when that side falls out of step with Claude Code's hooks).
 Only Antigravity reads those two files, and Claude Code reads only
 `hooks/hooks.json`. So `agy plugin install plugins/ticket-workflow`, from a
 checkout of `main`, installs the folder as it is, byte for byte, with no
-conversion. That path and layout are what #400's check, which is to let the
-local review's `agy` reviewer run beside this plugin, will compare an installed
-copy with. The install is a snapshot, not a link, so a change here
+conversion, and that is what lets the local review's `agy` reviewer run
+beside it (#400; below). The install is a snapshot, not a link, so a change here
 reaches Antigravity only once the plugin is installed again (`agy plugin
 uninstall ticket-workflow`, then `agy plugin install
 <checkout>/plugins/ticket-workflow`). Run that only while `agy plugin list`
@@ -215,11 +214,19 @@ since it would write the spawner's marker (a hook sees the same variables the
 shell does, tested on agy 1.5.20). A pinned conversation is denied that write
 too. The plugin goes into the
 Antigravity config of the user the sessions run as, since `agy` has no per-run
-config switch, and while any plugin is installed there the local review's `agy`
-reviewer (*Local reviews*, below) doesn't run: `local-review.sh` checks for one before the review and reports
-itself unavailable (exit 6), so that additional pass is skipped and the PR's
-self-review record and hand-back say so, until its check allows this plugin
-(#400). A test needs no install: copy
+config switch. The local review's `agy` reviewer (*Local reviews*, below)
+runs beside it there, and beside nothing else (#400): before the review,
+`local-review.sh` reads `agy plugin list --json` and reports itself
+unavailable (exit 6), naming what it found, unless the list is empty or holds
+this plugin alone, installed at `~/.gemini/config/plugins/ticket-workflow`
+and byte for byte the folder as a commit on `main` holds it. It reads that
+history through git, from the repository under review's `origin/HEAD` or
+Claude Code's marketplace clone (shallow, so it holds `main`'s tip only), and
+takes any version there, the one the install came from, so a release doesn't
+stale the install while this repository is the one under review. Reviewing
+another repository, the install has to match the tip Claude Code last
+fetched. An import from Claude Code is never a match, since agy converts it.
+A test needs no install: copy
 `plugins/ticket-workflow/` into a scratch folder's
 `.agents/plugins/ticket-workflow/` and run `agy -p` from that folder. Antigravity
 loads a workspace plugin's skills and runs its hooks there with no trust step,
