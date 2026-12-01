@@ -20,11 +20,11 @@
 # - Antigravity beside a plugin (#400): no plugin, or ticket-workflow alone at
 #   its install path and byte for byte a version origin/HEAD (or Claude Code's
 #   marketplace clone) holds, never one only the change holds; a changed,
-#   linked, misplaced or imported copy, another plugin beside it (the 14 bot's
-#   config held, made generic), an MCP server, and a shipped version that
-#   brings rules, another hook or a manifest field are unavailable (exit 6),
-#   naming what was found; and no PATH entry its terminal could write reaches
-#   agy;
+#   linked, misplaced or imported copy, another plugin beside it (the 14 an
+#   agy config once held, made generic), an unlisted plugin folder or a
+#   plugins.json, an MCP server, and a shipped version that brings rules,
+#   another hook or a manifest field are unavailable (exit 6), naming what
+#   was found; and no PATH entry its terminal could write reaches agy;
 # - that no shipped text spells a review bot's trigger phrase.
 #
 #   bash plugins/ticket-workflow/tests/test-local-review.sh
@@ -807,11 +807,14 @@ hj="$ship/plugins/ticket-workflow/hooks.json"
 cp "$hj" "$tmp/hooks.json.orig"
 jq '.["ticket-workflow"].Stop = [{type: "command", command: "bash ./hooks/other.sh"}]' "$tmp/hooks.json.orig" >"$hj"
 p4=$(ship_commit 9.3.0 "$p3")
+# The adapter's own command, but with an environment of its own.
+jq '.["ticket-workflow"].PreInvocation[0].env = {BASH_ENV: "/tmp/x"}' "$tmp/hooks.json.orig" >"$hj"
+p4e=$(ship_commit 9.3.1 "$p4")
 cp "$tmp/hooks.json.orig" "$hj"
 amf="$ship/plugins/ticket-workflow/.antigravity-plugin/plugin.json"
 cp "$amf" "$tmp/amf.orig"
 jq '.mcpServers = {x: {command: "x"}}' "$tmp/amf.orig" >"$amf"
-p5=$(ship_commit 9.4.0 "$p4")
+p5=$(ship_commit 9.4.0 "$p4e")
 cp "$tmp/amf.orig" "$amf"
 g update-ref refs/remotes/origin/main "$p5"
 g symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
@@ -864,6 +867,10 @@ install_at "$p1"
 rm "$inst/tests/lib.sh"
 record 6 "a copy with a file missing is refused" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
 install_at "$p1"
+rm "$inst/.claude-plugin/plugin.json"
+record 6 "a copy with no .claude-plugin/plugin.json is refused" "$(STUB_PLUGINS_JSON="$(tw_json '')" arun agy --base "$base")"
+record 1 "that refusal says so, not that no clone was found" "$(last | grep -c 'has no .claude-plugin/plugin.json, so it')"
+install_at "$p1"
 ln -s /etc/hosts "$inst/skills/link"
 record 6 "a copy holding a link is refused" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
 record 1 "the link's refusal says so" "$(last | grep -c 'holds a link or a special file')"
@@ -879,7 +886,9 @@ record 6 "a shipped version with rules/ is refused" "$(STUB_PLUGINS_JSON="$(tw_j
 record 1 "the rules/ refusal names it" "$(last | grep -c "(its files as shipped at $p3) has 'rules' at its top")"
 install_at "$p4"
 record 6 "a shipped version with another hook command is refused" "$(STUB_PLUGINS_JSON="$(tw_json 9.3.0)" arun agy --base "$base")"
-record 1 "the hook refusal says what it allows" "$(last | grep -c "runs more than 'bash ./hooks/antigravity-hook.sh'")"
+record 1 "the hook refusal says what it allows" "$(last | grep -c "registers more than 'bash ./hooks/antigravity-hook.sh <event>'")"
+install_at "$p4e"
+record 6 "a shipped version giving the adapter's hook an environment is refused" "$(STUB_PLUGINS_JSON="$(tw_json 9.3.1)" arun agy --base "$base")"
 install_at "$p5"
 record 6 "a shipped version declaring MCP servers in its manifest is refused" "$(STUB_PLUGINS_JSON="$(tw_json 9.4.0)" arun agy --base "$base")"
 record 1 "the manifest refusal names the field" "$(last | grep -c "declares 'mcpServers' in .antigravity-plugin/plugin.json")"
@@ -928,7 +937,7 @@ record 6 "a failing plugin listing is refused" "$(STUB_PLUGINS_EXIT=1 arun agy -
 record 6 "a plugin listing that isn't JSON is refused" "$(STUB_PLUGINS_JSON='No plugins installed.' arun agy --base "$base")"
 record 1 "the refusal says no list was printed" "$(last | grep -c 'printed no list of plugins$')"
 
-# What bot's agy config held on 2026-12-01: 14 plugins imported from Claude
+# What the sessions' user's agy config held on 2026-12-01: 14 plugins imported from Claude
 # Code, ticket-workflow 0.53.0 among them (names outside this repository made
 # generic). Refused, naming every one, and never printing the rest of the listing.
 plugins14=$(jq -nc --arg h "$ahome/.gemini/config/plugins" '
@@ -981,10 +990,19 @@ record 1 "that refusal names the clone it searched" "$(last | grep -c "searched:
 # outside its sandbox, so no PATH entry its terminal could write reaches it.
 install_at "$p1"
 mkdir -p "$tmp/tbin" "$priv/pbin"
-PATH="$tmp/tbin:$priv/pbin:$PATH" STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base" >/dev/null
+ln -s "$tmp/tbin" "$priv/tlink"
+# Spelled as given, through a link, unresolved (/tmp is a link on macOS), and
+# not made yet (the reviewer's terminal could make it).
+nox=/tmp/local-review-test-nonexistent-$$/bin
+PATH="$tmp/tbin:$priv/tlink:/tmp:$nox:/var/tmp:$priv/pbin:$PATH" STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base" >/dev/null
 apath=$(sed -n 's/^PATH=//p' "$stub/agy.env")
 record no "agy's PATH has no entry in a shared temporary directory" "$(has_entry "$apath" "$tmp/tbin")"
+record no "nor one linking into one" "$(has_entry "$apath" "$priv/tlink")"
+record no "nor /tmp, as spelled" "$(has_entry "$apath" /tmp)"
+record no "nor one under /tmp that doesn't exist yet" "$(has_entry "$apath" "$nox")"
+record no "nor /var/tmp" "$(has_entry "$apath" /var/tmp)"
 record yes "agy's PATH keeps an entry outside them" "$(has_entry "$apath" "$priv/pbin")"
+rm -f "$priv/tlink"
 rm -rf "$inst"
 
 # --- the default --out ------------------------------------------------------------------

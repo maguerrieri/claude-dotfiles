@@ -936,9 +936,10 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     ticket-workflow installed by `agy plugin install` in the home directory, with no link
     in it, and byte for byte `plugins/ticket-workflow` as a commit on this repository's default
     branch holds it, any version, so a release doesn't stale the install. That history is read
-    through git, from the repository under review's `origin/HEAD` or from the clone of this
-    repository Claude Code keeps beside its plugin cache, never from a working tree or a commit
-    the change holds. The version must also bring agy nothing beyond its manifests, its skills
+    through git, from the repository under review's `origin/HEAD` (else `origin/main`) or from
+    the clone of this repository Claude Code keeps beside its plugin cache, at the commit the
+    script itself came from, never from a working tree or a commit the change holds. The
+    version must also bring agy nothing beyond its manifests, its skills
     and the role hooks, which do nothing in a conversation with no role marker, as a reviewer's
     is: no MCP config, rules, subagents or tools, and no other hook command. The script's
     header says why each is checked. That terminal can still read and write `/tmp`,
