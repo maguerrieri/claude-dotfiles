@@ -315,12 +315,26 @@ says what was tested and what wasn't.
 
 **bot's Antigravity config** (`~/.gemini/config`, as bot):
 
-4. **Install ticket-workflow after #400 lands, where you can.** Until it does, PR #388's
-   local reviewer refuses to run `agy` while any plugin is installed, so a global install
-   turns the Antigravity local reviewer off on that machine (Codex's keeps running). #400
-   lets it run when the installed copy is byte for byte the form this repo ships.
-5. Install it from a checkout of `main` that has #395, which made the plugin folder a native
-   Antigravity plugin:
+4. **Look at what's there first**, read-only: `agy plugin list --json`. When it lists a
+   `ticket-workflow` that step 6 didn't put there, such as one `agy` imported from Claude
+   Code's own plugins (`"source": "claude-code"`), **don't run steps 6 or 7 over it**: an
+   install or uninstall over an import replaces what the import put there, and what to do
+   with that config instead is the owner's call. That is the state of bot's config on the
+   owner's machine now: since about 04:02Z on 2026-12-01 it holds 14 plugins imported from
+   Claude Code, ticket-workflow 0.53.0 among them, which nobody on epic #374 installed. An
+   imported ticket-workflow reads `mismatch` once its version differs from the spawner's
+   copy (step 7), so a launch goes ahead with a warning and its script calls go to `agy`'s
+   reviewers; and its hooks are Claude Code's, wired in unconverted, so they guard nothing
+   (the repo's `AGENTS.md`, on the plugin's native form).
+5. **Install after #400 lands, where you can.** PR #388's local review is an additional
+   pass, not a gate. While any plugin is installed in bot's `agy` config, its Antigravity
+   reviewer doesn't run: `local-review.sh` reports itself unavailable (exit 6), so that
+   pass is skipped and the PR's self-review record and hand-back say so (Codex's reviewer
+   still runs). #400 lets it run with exactly the form this repo ships installed. With the
+   imports in step 4 in place, that is already the case on the owner's machine. A foreign
+   child runs no local reviewer itself, and its hand-back says so.
+6. Install it from a checkout of `main` that has #395, which made the plugin folder a native
+   Antigravity plugin, only when step 4 found no `ticket-workflow`:
 
    ```zsh
    agy plugin install ~/Developer/claude-toolbox/plugins/ticket-workflow
@@ -331,22 +345,29 @@ says what was tested and what wasn't.
    launch without the install points the child at a file that isn't there. The hooks do
    nothing in a conversation with no role marker, so other `agy` runs as bot can't tell
    they are installed.
-6. **Again after every ticket-workflow update on `main`:** the install is a copy, not a
-   link. Run `agy plugin uninstall ticket-workflow`, then step 5. Each turn the runner
-   compares the installed copy's version with the current one's: `pr-notifier antigravity
-   status <handle>` shows `plugin.state`, `match`, `mismatch` (a stale install, running
-   old skill text), `not-installed` or `unknown`. It compares versions only, so an install
-   from a branch whose plugin changed without a version bump still reads `match`.
 
    `agy plugin list --json` (agy 1.5.20) then prints an array with one object per plugin:
    `name`, `enabled`, `version` (from its `.claude-plugin/plugin.json`), `source`
-   (`"antigravity"`), `path` (the install directory above), `skills` (the nine skill names)
-   and `hooks` (`["ticket-workflow"]`). With nothing installed it prints `[]`, and `agy
-   plugin list` prints `No plugins installed.` (#397's run 2).
-7. **The alternative, for a test only:** a copy of `plugins/ticket-workflow/` in the launch
+   (`"antigravity"` for this install, `"claude-code"` for an import), `path` (the install
+   directory above), `skills` (the nine skill names) and `hooks` (`["ticket-workflow"]`).
+   With nothing installed it prints `[]`, and `agy plugin list` prints `No plugins
+   installed.` (#397's run 2).
+7. **Again after every ticket-workflow update on `main`**, for an install step 6 made: the
+   install is a copy, not a link. Run `agy plugin uninstall ticket-workflow`, then step 6.
+   **Only an install at the current version counts.** At launch and each turn the runner
+   compares the installed copy's version with the spawning session's own copy's, and
+   `pr-notifier antigravity status <handle>` shows the result as `plugin.state`: `match`,
+   `mismatch` (any other version, older or newer, or an import once either side has moved
+   on), `not-installed` or `unknown`. Only `match` gets the install's scripts allow rules.
+   On anything else the launch goes ahead and says so on stderr: `agy` still loads that
+   install's skills and hooks into every turn, so the child follows its skill text, while
+   the calls that text makes to its scripts go to `agy`'s reviewers (the spawner's own
+   copy keeps its rules). The check compares versions only, so an install from a branch
+   whose plugin changed without a version bump still reads `match`.
+8. **The alternative, for a test only:** a copy of `plugins/ticket-workflow/` in the launch
    directory's `.agents/plugins/ticket-workflow/`, which #397's run 1 used. `agy` loads a
    workspace's plugins (skills and hooks) with no install, and `agy plugin list` there still
-   says `No plugins installed`, so the reviewer stays on. But SPAWN and EPIC write a prompt
+   says `No plugins installed`, so #388's check sees nothing installed. But SPAWN and EPIC write a prompt
    that names the global install's `SKILL.md`, so this works only for a launch written by
    hand whose prompt names the copy's. And the runner gives no script rule to a copy under
    the launch directory, which the agent could edit without review, so every one of the
@@ -358,7 +379,7 @@ says what was tested and what wasn't.
 
 **maguerrieri/config:**
 
-8. A system job that runs `agy remote-control serve` as bot, modeled on this plugin's
+9. A system job that runs `agy remote-control serve` as bot, modeled on this plugin's
    LaunchDaemon. It is needed only for the owner to look in on a child: without it the
    children still run and wake their spawner, and each hand-back names the machine, the
    conversation ID and `agy --conversation <id>` in place of a link. `agy remote-control
@@ -370,7 +391,7 @@ says what was tested and what wasn't.
 
 **maguerrieri/claude-config:**
 
-9. Nothing. The auto-mode classifier refused nothing a spawner needed in #397's run (the
+10. Nothing. The auto-mode classifier refused nothing a spawner needed in #397's run (the
    launch, the wakes, a wait, a raise on the child's PR), nor in #383's spike. One refusal
    comes from Claude Code itself, not from the config: a spawner in a worktree-isolated
    background session runs under its isolation guard, which refuses any multi-statement

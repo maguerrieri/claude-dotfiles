@@ -9,8 +9,18 @@ the sessions' own GitHub account (`<bot-login>`)
 turns short (#417) and another that recorded such a turn as `result=ok` (#418). Run 2, on the
 fixes for both and with the global install, showed them fixed, SPAWN routing a unit from a
 harness line, and the child registering its own wait and handing back. It also found a
-spawner's turn-end wake held for two hours (#429). *What is left*, at the end, lists what
-neither run exercised.
+spawner's turn-end wake held for two hours (#429, since fixed by PR #434). *What is left*,
+at the end, lists what neither run exercised.
+
+**Since the runs** (2026-12-01): the code under these docs moved on, and dated notes below
+mark where. In short: PR #388's local review is an additional, non-gating pass, which
+reports itself unavailable while any plugin is installed in `agy`'s config and which a
+foreign child doesn't run; PR #434 fixed #429; the runner reads an installed plugin at any
+other version as `mismatch`, launches with a warning, and leaves that install's scripts to
+`agy`'s reviewers; PR #326 made ticket-workflow's typed entry points skills, which
+Antigravity lists under their own names rather than as `ticket-workflow-cmd-<name>`; and
+bot's `agy` config now holds 14 plugins imported from Claude Code (the pr-notifier's
+INSTALL.md, *Antigravity children*, step 4).
 
 Each run is a section of its own, and *What is left* is kept current across them. Values
 specific to the machine or the owner are replaced by placeholders: `<handle>` is the runner's
@@ -47,7 +57,10 @@ Run 1's throwaway issue and PR are public: #412 and PR #413.
 Each was agreed with the coordinator before the run.
 
 1. **No global plugin install.** A global `agy plugin install` of ticket-workflow turns PR
-   #388's local Antigravity reviewer off on the machine until #400 lands. So the run put a
+   #388's local Antigravity reviewer off on the machine until #400 lands. (Note,
+   2026-12-01: in #388's final shape that reviewer is an additional, non-gating pass, which
+   reports itself unavailable while any plugin is installed, so the pass is skipped and
+   said so.) So the run put a
    copy of `plugins/ticket-workflow/` (#395's native form) in the launch directory's
    `.agents/plugins/ticket-workflow/`. A probe first showed that `agy -p` run there lists
    `foreign-implementer` and the plugin's other skills from that path, passes an environment
@@ -257,7 +270,8 @@ other two turns, in which the child registered its own wait, was woken by it and
   `~/.gemini/config/plugins/ticket-workflow` (the path SPAWN's prompt names), byte for byte
   (`diff -rq` against the source printed nothing). The coordinator and the planner held
   their own `agy` use for both windows, during which PR #388's reviewer would refuse to
-  run. Installed 19:37:00Z to 21:49:33Z, then 22:05:07Z to 22:14:27Z; after each removal
+  run (as of 2026-12-01, it reports itself unavailable instead, a skipped non-gating pass).
+  Installed 19:37:00Z to 21:49:33Z, then 22:05:07Z to 22:14:27Z; after each removal
   `agy plugin list` printed `No plugins installed.` and `--json` printed `[]`. With it
   installed, `--json` printed one object: `name`, `enabled`, `version` (`0.60.0`), `source`
   (`"antigravity"`), `path`, `skills` (the nine names) and `hooks` (`["ticket-workflow"]`).
@@ -376,7 +390,11 @@ stopped, without running the refused call again, as #421 asked.
   to the count of queued work a Claude Code session's job state keeps after it answers a
   `run_in_background` completion notice, which the notifier reads as busy. The 22:04 relay,
   which followed such a notice too, says the count doesn't always stay. The issue has the
-  log and an experiment.
+  log and an experiment. (Note, 2026-12-01: found and fixed. Claude Code 2.1.332 leaves
+  `inFlight.queued` at 1 until the second turn after such a notice, and PR #434 (pr-notifier
+  0.8.1) settles a queued count with nothing else in flight as it settles the stale state,
+  so the wake relays about two minutes after the spawner goes quiet. Its hold line now
+  names the `in-flight` and `tempo` it read.)
 - **A wait argument left unquoted**: the child wrote `pr-notifier wait
   maguerrieri/claude-toolbox#422 …` where the skill quotes the reference, and agy read the
   `#` as a shell operator (*What the child's calls did*). It ran, but probably through the
@@ -420,7 +438,8 @@ stopped, without running the refused call again, as #421 asked.
 - **The hooks are inert** in a conversation with no role marker.
 - **The child reached `done:`**, its owner-review request and hand-back header running
   under their script rules.
-- **#429** is the one new blocker: a spawner's turn-end wake can be held for hours.
+- **#429** was the one new blocker: a spawner's turn-end wake could be held for hours
+  (fixed since by PR #434).
 
 ## What is left
 
@@ -432,7 +451,14 @@ Not yet exercised (as of run 2):
   gives one;
 - **`commit-id.sh`** called with its value on a heredoc (probably misses its rule, as
   `branch-name.sh` did);
-- the spawner's turn-end wake once #429 is fixed.
+- the spawner's turn-end wake after a background notice, with PR #434's fix in place.
+
+A further run on the owner's machine would not start from an empty `agy` config: since about
+04:02Z on 2026-12-01 it holds 14 plugins imported from Claude Code, ticket-workflow 0.53.0
+among them. The runner would read that import as `mismatch` and launch with a warning, its
+scripts going to `agy`'s reviewers, and neither run's install recipe may be run over it
+(the pr-notifier's INSTALL.md, *Antigravity children*, step 4). What to do with it is the
+owner's call.
 
 The owner's install steps are in the pr-notifier's
 [INSTALL.md](../../../plugins/pr-notifier/INSTALL.md), *Antigravity children*.

@@ -255,12 +255,13 @@ from the runs bear on every foreign child:
 - **A busy spawner holds its wakes.** A Claude Code session with a background
   task running (a `run_in_background` Bash, a Monitor) reads `busy` to the
   notifier, which holds each turn-end wake until the task ends.
-- **An idle spawner can be held too** (#429): in run 2 a turn-end wake to a
+- **An idle spawner could be held too** (#429): in run 2 a turn-end wake to a
   spawner reading `status=idle state=working` was held for over two hours,
-  relayed only at 22:04Z through `stale-state`, where in run 1 the same state
-  relayed in about two minutes.
-  Until that is fixed, a spawner watching a run checks the child's launch
-  record itself rather than relying on the wake.
+  because a background task's completion notification had left a queued
+  count in the spawner's job state. PR #434 (pr-notifier 0.8.1) settles such
+  a count, so the wake now relays about two minutes after the spawner goes
+  quiet. A spawner watching a run still reads the child's launch record
+  itself rather than relying on the wake alone.
 
 ## Development workflow
 
