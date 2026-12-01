@@ -129,9 +129,10 @@ through a variable set the same way.
 It prints the handle (`agy-<8 hex>`), and appends `Harness: antigravity` and `Session
 handle: <handle>` to the briefing, so don't write those lines yourself. `pr-notifier
 antigravity status [<handle>]` shows its launch record (exit 1 if any can't be read).
-When `agy`'s installed ticket-workflow isn't the current version, the launch still goes
-ahead but says so on stderr: pass that on in your hand-back, since the child then runs the
-installed skill text and its script calls go to `agy`'s reviewers.
+When `agy`'s installed ticket-workflow isn't provably the current copy (another version, a
+script that differs, or none in its plugins folder), the launch still goes ahead but says
+so on stderr: pass that on in your hand-back, since the child then runs whatever skill
+text `agy` loaded and its script calls go to `agy`'s reviewers.
 When each of the child's turns ends, its runner wakes you with a `turn-ended` wake
 (below). A session taking over a child another session launched runs `pr-notifier
 antigravity adopt <handle>` first, so those wakes come to it. The plugin's README,

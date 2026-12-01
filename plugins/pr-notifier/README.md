@@ -862,12 +862,21 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   `agy`'s config (`~/.gemini/config/plugins/ticket-workflow`, the global install #374
   decided on) with the current one (the spawner's `CLAUDE_TICKET_WORKFLOW_ROOT`, or
   `--plugin-root`, else the launch directory's own checkout of it) and records
-  `match`, `mismatch`, `not-installed` or `unknown`, since a stale install runs old skill
+  `match`, `modified`, `mismatch`, `not-installed` or `unknown`, since a stale install runs old skill
   text. The installed version is read from its `plugin.json`, else a converted install's
   `.claude-plugin/plugin.json`; `agy`'s own manifest documents no version, so a converted
   install that keeps none reads `unknown`. A real install imported from Claude Code keeps
   its version in `plugin.json` (read on the testing machine, whose `agy` holds ticket-workflow
-  0.53.0 that way). Only `match` makes the install the copy to run: on anything else its
+  0.53.0 that way). The check reads that folder itself, never `agy plugin list`, which
+  doesn't account for all `agy` loads: a folder placed there by hand is listed with no
+  source or version (and reads `unknown` here unless its manifest has one), and a copy
+  registered through a `plugins.json` in the plugins directory is loaded but not listed
+  (#400's live run on 1.5.20). This check can't see that copy either: it reads
+  `not-installed`, and the record's `plugins_json` says a `plugins.json` is there. `match`
+  means provably the current copy: the versions agree and every script the install has is
+  byte-identical to the current copy's of that name; the same version with a script that
+  differs or has no counterpart is `modified`, and the record lists those scripts
+  (`differs`). Only `match` makes the install the copy to run: on anything else its
   scripts get no allow rule, so a call to one goes to `agy`'s reviewers, while the
   spawner's own copy keeps its rules. The check runs at launch too, and a launch that finds
   anything but `match` goes ahead and says so on stderr: `agy` still loads that install's
