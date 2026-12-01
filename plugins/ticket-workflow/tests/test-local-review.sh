@@ -45,6 +45,10 @@ mkdir -p "$HOME/.cache"
 priv=$(mktemp -d "$HOME/.cache/test-local-review.XXXXXX")
 priv=$(cd "$priv" && pwd -P)
 export XDG_CACHE_HOME="$priv/cache"
+# A home of the tests' own, so no run reads this user's agy config (its
+# plugins directory) or anything else in the real one.
+export HOME="$priv/home"
+mkdir -p "$HOME"
 cleanup() {
 	[ -f "$tmp/stub/child.pid" ] && kill "$(cat "$tmp/stub/child.pid")" 2>/dev/null
 	rm -rf "$tmp" "$priv"
@@ -906,6 +910,20 @@ two=$(jq -nc --argjson tw "$(tw_json)" '[{name: "other", enabled: false, version
 record 6 "ticket-workflow beside another plugin, even a disabled one, is refused" "$(STUB_PLUGINS_JSON="$two" arun agy --base "$base")"
 record 1 "the refusal names both" "$(last | grep -c 'found 2 (other 1.0 from local, ticket-workflow 9.0.0 from local)$')"
 record 6 "ticket-workflow beside an MCP server is refused" "$(STUB_MCP='x  enabled' STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
+# A plugin agy loads but may not list: a folder in its plugins directory the
+# list doesn't name, or a plugins.json registering one from elsewhere.
+mkdir -p "$ahome/.gemini/config/plugins/stray"
+record 6 "a folder in agy's plugins directory the list doesn't name is refused" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
+record 1 "the refusal names the folder" "$(last | grep -c "holds folders its plugin list doesn't name (stray)")"
+record 6 "the same with an empty list" "$(arun agy --base "$base")"
+rmdir "$ahome/.gemini/config/plugins/stray"
+: >"$ahome/.gemini/config/plugins/.DS_Store"
+record 0 "a stray file there is no plugin" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
+rm -f "$ahome/.gemini/config/plugins/.DS_Store"
+printf '{"entries": []}\n' >"$ahome/.gemini/config/plugins.json"
+record 6 "a plugins.json in agy's config is refused" "$(arun agy --base "$base")"
+record 1 "the refusal names it" "$(last | grep -c "has a plugins.json ($ahome/.gemini/config/plugins.json)")"
+rm -f "$ahome/.gemini/config/plugins.json"
 record 6 "a failing plugin listing is refused" "$(STUB_PLUGINS_EXIT=1 arun agy --base "$base")"
 record 6 "a plugin listing that isn't JSON is refused" "$(STUB_PLUGINS_JSON='No plugins installed.' arun agy --base "$base")"
 record 1 "the refusal says no list was printed" "$(last | grep -c 'printed no list of plugins$')"
