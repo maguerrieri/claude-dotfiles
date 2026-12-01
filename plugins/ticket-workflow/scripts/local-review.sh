@@ -671,10 +671,12 @@ agy_plugin_check() { # unavailable unless agy has no plugin, or ticket-workflow 
 	n=$(printf '%s' "$listing" | jq -r 'if type == "array" and all(.[]; type == "object") then length else "x" end' 2>/dev/null)
 	case $n in '' | *[!0-9]*) unavailable "'agy plugin list --json' printed no list of plugins" ;; esac
 	# agy also loads a plugin a plugins.json in its config registers from
-	# another folder, and any plugin folder it finds in its plugins directory,
-	# and its list may show neither (its docs say only that it lists what was
-	# installed). So there is no plugins.json, and the plugins directory holds
-	# no folder or link the list doesn't name.
+	# another folder, and its list doesn't show it (tested on agy 1.5.20, #400:
+	# a registered probe's skill loaded, and `plugin list --json` named only
+	# ticket-workflow). A folder placed in its plugins directory by hand loads
+	# and is listed there, but a later agy may not list one. So there is no
+	# plugins.json, and the plugins directory holds no folder or link the
+	# list doesn't name.
 	pdir="$home/$(dirname "$tw_install")"
 	[ ! -e "$(dirname "$pdir")/plugins.json" ] && [ ! -L "$(dirname "$pdir")/plugins.json" ] ||
 		unavailable "agy's config has a plugins.json ($(dirname "$pdir")/plugins.json), which can register plugins its plugin list may not show; it reviews only without one"
