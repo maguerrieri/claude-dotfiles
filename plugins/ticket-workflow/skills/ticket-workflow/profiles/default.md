@@ -941,16 +941,19 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     through git, from the repository under review's `origin/HEAD` (else `origin/main`) when its
     origin is the repository the script came from (a fork's, or one with no origin, is skipped
     and the refusal says so), or from the clone of this repository Claude Code keeps beside its
-    plugin cache, at the commit the script itself came from, never from a working tree or a
+    plugin cache, at its marketplace's tip as Claude Code last fetched it, never from a working tree or a
     commit the change holds. That rules out a hand-edited, third-party or imported copy, and one
     only the change holds, but no more: `origin/HEAD` is the clone's own setting (`git remote
     set-head` moves it), over branches anyone who can push to the repository can push, so a bad
     commit pushed to the default branch, or a clone pointed at another branch, is the calling
-    environment's and the repository's trust (authenticating commits is #370). The version must
+    environment's and the repository's trust (authenticating commits is #370), and no shipped
+    version can be revoked yet (#442). The version must
     also bring agy nothing beyond its manifests, its
     skills and the role hooks, which do nothing in a conversation with no role marker, as a
     reviewer's is: no MCP config, rules, subagents or tools, and no other hook command. agy's
-    global config (`~/.gemini/config`) must hold no hooks, rules or skills of its own either:
+    global config (`~/.gemini/config`, and a `GEMINI.md` or `AGENTS.md` in `~/.gemini`, each
+    of which a live test showed loading; other places are #443) must hold no hooks, rules or
+    skills of its own either:
     not because the owner's config is hostile, but because agy has no switch to keep them out
     of a run that reads PR content, the reason plugins are refused. Remove them, or accept
     that the agy pass is skipped on that machine. The script's header says why each is
