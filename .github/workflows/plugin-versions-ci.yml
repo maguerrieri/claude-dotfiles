@@ -1,0 +1,25 @@
+name: plugin versions CI
+
+# Tests for the plugin versions check itself (.github/scripts/check-plugin-versions
+# and the workflow that runs it), not a run of the check on this PR.
+on:
+  push:
+    paths:
+      - ".github/scripts/check-plugin-versions"
+      - ".github/scripts/test-check-plugin-versions.sh"
+      - ".github/workflows/plugin-versions.yml"
+      - ".github/workflows/plugin-versions-ci.yml"
+  pull_request:
+    paths:
+      - ".github/scripts/check-plugin-versions"
+      - ".github/scripts/test-check-plugin-versions.sh"
+      - ".github/workflows/plugin-versions.yml"
+      - ".github/workflows/plugin-versions-ci.yml"
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check tests (stacked PRs, missing bumps, the provenance pin, the --merge guard)
+        run: bash .github/scripts/test-check-plugin-versions.sh
