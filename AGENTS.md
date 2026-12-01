@@ -232,7 +232,11 @@ unavailable too. A test needs no install: copy
 `plugins/ticket-workflow/` into a scratch folder's
 `.agents/plugins/ticket-workflow/` and run `agy -p` from that folder. Antigravity
 loads a workspace plugin's skills and runs its hooks there with no trust step,
-and `agy plugin list` run there reports no plugins. An uninstall leaves
+and `agy plugin list` run there reports no plugins. The same blind spot holds
+globally for a plugin that `~/.gemini/config/plugins.json` registers from
+another folder: agy loads it, and `agy plugin list --json` doesn't show it
+(tested on 1.5.20, #400), while a folder placed in the plugins directory by
+hand is both loaded and listed. An uninstall leaves
 `~/.gemini/config/import_manifest.json` behind, and that manifest is shared
 with every other import, so leave it in place (all tested on agy 1.5.20, #393
 and #395).
