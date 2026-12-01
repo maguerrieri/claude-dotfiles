@@ -19,8 +19,10 @@ these units. Resolve it in a Bash call of its own, with a plain pipeline:
 git worktree list --porcelain | head -n 1 | sed 's/^worktree //'
 ```
 
-and write the path it prints, literally, where the lookup and the launch below
-say `<launch dir>`. Shell state doesn't carry from one Bash call to the next,
+and write the path it prints as the `<launch dir>` line of the lookup's and the
+launch's `LAUNCH_DIR_EOF_<suffix>` heredoc below, as printed. A path can hold
+an apostrophe or a space, which a single-quoted heredoc keeps as written, and
+the read into `launch_dir` drops the line's end. Shell state doesn't carry from one Bash call to the next,
 and a spawner that is worktree-isolated (a background session inside its own
 worktree, as a coordinator or an implementer running a spawn usually is) can't
 run `git` inside a compound command: Claude Code's isolation guard refuses
@@ -67,6 +69,14 @@ report it, and the owner looks at that record. Never fall back to a Claude
 session for the unit: the caller chose the harness, and a session on another
 one does other work under the same name.
 
+The `agy` check covers this session's `PATH` only. A wake the notifier held
+while a turn ran is delivered later by its launchd job, which runs under its
+`wake_path` (the `PATH` a fresh login shell has; the pr-notifier's
+`INSTALL.md`), and the runner calls `agy` by name. So an `agy` this session
+finds but a fresh login shell doesn't runs the first turn, and the turns the
+job starts end `failed`: the fix is the owner's, `agy` on the login shell's `PATH` and `wake_path` captured again
+(`INSTALL.md`).
+
 **A ticket-workflow child also needs the plugin installed in Antigravity
 itself**, with `agy plugin install` into its own plugin directory
 (`~/.gemini/config/plugins/ticket-workflow`, the global install the owner
@@ -112,10 +122,12 @@ runner records the launch dir's physical path (`cd -P`), so resolve yours the
 same way before comparing, or a path through a symlink matches nothing:
 
 ```bash
+read -r -d '' launch_dir <<'LAUNCH_DIR_EOF_<suffix>'
+<launch dir>
+LAUNCH_DIR_EOF_<suffix>
 read -r -d '' prefix <<'LAUNCH_NAME_EOF'
 <prefix>
 LAUNCH_NAME_EOF
-launch_dir='<launch dir>'
 records=$(mktemp)
 if [ -z "${launch_dir:-}" ]; then echo "lookup failed: no launch dir"
 elif ! dir=$(cd -P -- "$launch_dir" >/dev/null && pwd -P); then echo "lookup failed: the launch dir doesn't resolve"
@@ -131,33 +143,37 @@ else
           | .class = (if .running == true then "running"
                       elif (.conversation_id | type) == "string" then "resumable"
                       else "unstarted" end)]
-     | sort_by(.launched_at)' "$records" --args "$prefix"
+     | sort_by(.launched_at)' "$records" --args -- "$prefix"
 fi
 rm -f "$records"
 ```
 
 `running`: a runner holds the conversation's lock, so a turn is under way.
-The runner takes the lock first thing, before its turn does anything else, so
-a launch that is waiting on a slow start reads as `running` too. `resumable`:
-no turn running, and the conversation exists (its first turn showed its id).
-`unstarted`: no turn running and no conversation id, so its first turn ended
-before `agy` showed one, or its launch failed before the turn began, and
-there is nothing to resume. A record with no lock is also what a launch looks
-like in the few milliseconds between writing its record and its runner
-taking the lock. No listing can see into that moment, so two sessions that
-launch the same unit at the same instant each start a conversation: fan a unit
-out from one session at a time.
+A runner takes the lock as soon as it has read its prompt, before it starts
+`agy`, so a launch that is waiting on a slow `agy` start reads as `running` too.
+`resumable`: no turn running, and the conversation exists (its first turn
+showed its id). `unstarted`: no turn running and no conversation id, so its
+first turn ended before `agy` showed one, or its launch failed before the turn
+began, and there is nothing to resume. A record with no lock is also what a
+launch looks like between writing its record and its runner taking the lock,
+a window that spans the launch's plugin check and the runner's start (well
+under a second, longer on a loaded machine). No listing can tell that apart
+from an unstarted unit, so two sessions that launch the same unit at nearly
+the same moment each start a conversation: fan a unit out from one session at
+a time.
 
-`<launch dir>` is the path the launch-dir pipeline printed (above), written in
-literally, inside the single quotes. An empty one prints `lookup failed:`,
-since under zsh `cd ""` would otherwise land in the current directory. The `cd`
-prints nothing even where a `chpwd` hook or `CDPATH` would, so `dir` holds the
-path alone. `<prefix>` is the unit's name prefix, on its own line: a name can
+`<launch dir>` is the path the launch-dir pipeline printed (above), on its own
+line between the delimiters. `<suffix>` is a few random letters you pick as
+you write the command, as for the launch's prompt below. An empty path prints
+`lookup failed:`, since under zsh `cd ""` would otherwise land in the current
+directory. The `cd` prints nothing even where a `chpwd` hook or `CDPATH` would,
+so `dir` holds the path alone. `<prefix>` is the unit's name prefix, on its own line: a name can
 carry an issue's title, so like the name at launch it reaches the command only
 through a single-quoted heredoc into a variable, never inside quotes on a
 command line, where a `$(…)` or a backtick in it would run. For an alternate
 spelling, add a second read into `prefix2` and pass `"$prefix2"` after
-`"$prefix"`. The read trims the space around a prefix, so end each one at a
+`"$prefix"`. The `--` before them keeps one that starts with `-` from being
+read as one of `jq`'s options. The read trims the space around a prefix, so end each one at a
 delimiter that isn't a space, as the `:` of `<context> <ID>: …` is, so that
 `#26:` can't also match `#263:`. A `lookup failed:` line, or any output that isn't a JSON array, in
 place of the array means **you don't know**, never "no match": report it and
@@ -237,34 +253,40 @@ One Bash call per unit, **all in a single message**, since each waits up to a
 minute for its first turn to start:
 
 ```bash
+read -r -d '' launch_dir <<'LAUNCH_DIR_EOF_<suffix>'
+<launch dir>
+LAUNCH_DIR_EOF_<suffix>
 read -r -d '' name <<'LAUNCH_NAME_EOF'
 <context> <desc>
 LAUNCH_NAME_EOF
-"$HOME/.local/bin/pr-notifier" antigravity launch --dir '<launch dir>' --name "$name" <<'LAUNCH_PROMPT_EOF_<suffix>'
+"$HOME/.local/bin/pr-notifier" antigravity launch --dir "$launch_dir" --name "$name" <<'LAUNCH_PROMPT_EOF_<suffix>'
 <prompt>
 LAUNCH_PROMPT_EOF_<suffix>
 ```
 
-- **The name and the prompt go through single-quoted heredocs, always**, as on
-  the local backend: inside one the shell expands nothing, so a `$`, a backtick
-  or a quote in either, from an issue's title or body, reaches the runner as
-  written and never runs. The name, one line, goes into a variable the command
+- **The launch dir, the name and the prompt go through single-quoted heredocs,
+  always**, as on the local backend: inside one the shell expands nothing, so
+  an apostrophe in a path, or a `$`, a backtick or a quote in a name or a
+  prompt from an issue's title or body, reaches the runner as written and never
+  runs. The dir and the name, one line each, go into variables the command
   passes; the prompt goes on the runner's stdin, so it is never a shell
   argument, and the runner keeps it off every command line from there on,
   `agy`'s included (it hands `agy` the prompt on stdin), so no `ps` shows it.
 - **`<suffix>`** is a few random letters you pick as you write the command
-  (`LAUNCH_PROMPT_EOF_q7z`), the same in both places, so no line of a prompt
-  built from someone else's text can close the heredoc early. Under zsh, don't
-  also pipe into the command: a pipe and a heredoc on one command both feed
-  stdin.
-- **`<launch dir>`** is the launch-dir pipeline's path, written in literally,
-  inside the single quotes. An empty `--dir` makes the runner print its usage
-  and exit 2: launch nothing, and resolve the path again.
-- **Plain statements only.** The name's read and the launch are two plain
-  statements, with nothing around them: no `if`, no `$(git …)`, no `;` joining
-  them. A worktree-isolated spawner's guard refused a heredoc inside a compound
-  command once its text named GitHub, as a spawn cap's does, and passed this
-  shape with the same text (both tested; the first hit in #397's live run).
+  (`LAUNCH_PROMPT_EOF_q7z`), the same in each delimiter's two places, so no
+  line of a prompt built from someone else's text can close the heredoc early.
+  Under zsh, don't also pipe into the command: a pipe and a heredoc on one
+  command both feed stdin.
+- **`<launch dir>`** is the launch-dir pipeline's path, as printed, on its own
+  line. An empty `--dir` makes the runner print its usage and exit 2: launch
+  nothing, and resolve the path again.
+- **Plain statements only.** The reads and the launch are plain statements,
+  with nothing around them: no `if`, no `$(git …)`, no `;` joining them, and
+  nothing after the launch's heredoc. A worktree-isolated spawner's guard
+  refused a heredoc inside a compound command once its text named GitHub, as a
+  spawn cap's does, and refused this launch with a statement after it, while it
+  passed this shape with the same text (all tested; the first hit in #397's
+  live run).
 - **What the runner does.** It issues the session's handle, `agy-` and 8 hex
   digits, before the first turn (`agy` shows its conversation id only once a
   turn is under way), writes the launch record, and starts the first turn in
@@ -307,7 +329,14 @@ LAUNCH_PROMPT_EOF_<suffix>
   So the unit runs with this user's full access, as a Claude session allowed
   to run commands does. Launch one only for work you would hand such a
   session, and never with instructions someone else controls (text pasted from
-  a stranger's issue or comment) in its prompt. The list is the runner's
+  a stranger's issue or comment) in its prompt. **The launch dir's own
+  configuration runs too**: `agy` loads the hooks in its `.agents/hooks.json`
+  and the plugins in its `.agents/plugins/`, whose hook commands run as this
+  user, on every turn, the first and each wake's, just as a `claude --bg`
+  session launched there loads the checkout's `.claude/` settings and hooks. So
+  launch only from a checkout whose files you trust: the main checkout on its
+  own branch, never one with someone else's branch checked out, and before a
+  resume's wake, see that it still is. The list is the runner's
   default, set in PR #408, and how wide it should be is a question with the
   owner (#374), so changing it is the runner's change, not this file's.
 - **No model.** A unit's `model` is a Claude model, and the runner takes none,
@@ -324,10 +353,19 @@ LAUNCH_PROMPT_EOF_<suffix>
   - `failed`: `agy` failed (its error line is `.last.error`).
 
   After `timeout` or `cutoff` the conversation is intact, so wake the unit
-  again (the resume's wake, above) and it carries on from the step it was
-  cut off in. Two cut-off turns in a row with nothing new from the unit mean
-  it is stuck: it keeps reaching for a command the allow list doesn't cover
-  and the reviewers refuse, so report it stuck rather than waking it again.
+  again (the resume's wake, above): the next turn runs in the same
+  conversation, which holds everything the cut-off turn did. That wake's text
+  is the mailbox pointer, which asks for nothing, so whether the unit carries
+  on is its own call: one with a PR or issue re-reads them, while one with
+  neither has only its conversation to go on. Post what it should do next in
+  its mailbox first where it has one, and report the unit as woken after a
+  cutoff, not as done, until a later result says so. Two cut-off turns in a
+  row with nothing new from the unit mean it is stuck: it keeps reaching for a
+  command the allow list doesn't cover and the reviewers refuse, so report it
+  stuck rather than waking it again. The record keeps only the last turn's
+  result; the unit's `runner.log` has a `turn-end n=<n> … result=<result>`
+  line for every turn, so a session that adopted the unit, or lost its own
+  context, reads the last two there.
 
 ## Where the owner can look
 

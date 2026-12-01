@@ -77,7 +77,7 @@ The backend is about **where the spawner is**, not what the task is. A local ses
 
 **A unit with a harness** (step 1) still goes by where you are, and its harness decides the rest:
 
-- **local** — for an `antigravity` unit, read `backends/antigravity.md` too, and follow it in place of `backends/local.md`'s lookup, launch, links and report for that unit. Its launch directory is still `backends/local.md`'s. It launches through the pr-notifier's runner and needs the pr-notifier installed, so it refuses the unit, saying why, when that isn't there.
+- **local** — for an `antigravity` unit, read `backends/antigravity.md` too, and follow it in place of `backends/local.md`'s lookup, launch, links and report for that unit. Its launch directory is still `backends/local.md`'s durable one, resolved the way `backends/antigravity.md` shows, in a Bash call of its own. It launches through the pr-notifier's runner and needs the pr-notifier installed, so it refuses the unit, saying why, when that isn't there.
 - **cloud** — launch no foreign unit: the runner and `agy` live on the user's machine, not in a cloud container. Skip it and say so in the report.
 
 ### 4 — Spawn in parallel
