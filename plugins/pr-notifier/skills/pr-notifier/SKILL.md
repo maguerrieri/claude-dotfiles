@@ -124,10 +124,11 @@ PR https://github.com/<owner>/<repo>/pull/<n> <open|merged|closed>[ head=<sha>][
   comes after the place tokens, not before them. A line comment whose
   review isn't on the PR's timeline (a reply in a thread, say) is an event of its own.
 - **The owner's own text.** An item whose author the vendored `owner-check.sh` accepted
-  (exit 0) when the notifier read it, or within `owner_ttl` (an hour) before, since only
-  a yes is cached, and, when GraphQL shows it was edited, whose last editor the check
-  accepted too, has its text quoted under its line, each line prefixed
-  `> ` (indented two spaces under an event, four under a line comment). The text is the
+  (exit 0) in a check made when the notifier read it, and, when GraphQL shows it was
+  edited, whose last editor the check accepted too, has its text quoted under its line.
+  The yes the notifier caches for `owner_ttl` (an hour) can wake a session but never lets
+  a quote ride, so a login that lost admin within the hour is `text=unverified`. Each
+  quoted line is prefixed `> ` (indented two spaces under an event, four under a line comment). The text is the
   body GraphQL returned in the same read as the item's last edit and editor, never REST's,
   so the quote and the editor it was checked against can't come from different moments.
   `text=full` says the quote is the whole text, `truncated` that it was cut (at

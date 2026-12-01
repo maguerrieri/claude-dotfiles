@@ -1045,6 +1045,21 @@ nt $((T + 4000)) check
 record 1 'once that login loses admin, its edit wakes nothing after the cache expires' "$(wakes)"
 record yes 'because the edit got a fresh owner check' "$(has "$STUB/gh.log" 'collaborators/mari/permission')"
 
+# The cached yes (owner_ttl) still decides a wake, but never a quote: the
+# text rides only on an owner check made on this read, so a login whose
+# admin went within the hour isn't quoted as the owner (Codex on #354).
+reset
+timeline 7 "$(comment 7 101 mari User "$T1" "$T1" 'first')"
+nt "$T" check
+record "1|  > first" "an owner's comment wakes and is quoted" "$(wakes)|$(prompt | sed -n 4p)"
+echo read >"$STUB/perm-mari"
+timeline 7 "$(comment 7 101 mari User "$T1" "$T1" 'first')" \
+	"$(comment 7 103 mari User "$(iso $((T + 60)))" "$(iso $((T + 60)))" 'SECRET written after losing admin')"
+nt $((T + 120)) check
+record "2|- comment https://github.com/o/r/pull/7#issuecomment-103 by=mari type=User at=$(iso $((T + 60))) text=unverified|0" \
+	"within owner_ttl a stale yes still wakes, but the text is checked afresh: unverified, with no quote" \
+	"$(wakes)|$(prompt 2 | sed -n 3p)|$(prompt 2 | grep -c SECRET)"
+
 # An edit is its editor's, not its author's.
 reset
 timeline 7 "$(comment 7 101 mari User "$pre")" "$(comment 7 102 eve User "$pre")"
