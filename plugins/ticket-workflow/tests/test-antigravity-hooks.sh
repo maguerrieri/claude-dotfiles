@@ -163,6 +163,19 @@ record allow "implementer with its issue and notify lines: still read by its fir
 	"$(decision "$(run_hook $'implementer\nissue: 395\nnotify: x' PreToolUse "$(command_payload "$helper")")")"
 record deny "implementer with its issue line: a spawn is still denied" \
 	"$(decision "$(run_hook $'implementer\nissue: 395' PreToolUse "$(command_payload "$spawn")")")"
+# Every issue-spawning entry point, bare and namespaced: each is a skill
+# (#322), and the guard reads the launch's prompt, not how the plugin ships
+# it. /role and /finish-ticket start no issue, so they pass.
+for entry in 'start-ticket 7' 'spawn-tickets 3 5' 'start-epic 40' 'spawn-epic 40' 'make-ticket --spawn fix x' 'make-ticket --start fix x'; do
+	for ns in '' 'ticket-workflow:'; do
+		record deny "implementer: a launch of /$ns$entry" \
+			"$(decision "$(run_hook implementer PreToolUse "$(command_payload "claude --bg \"/$ns$entry\"")")")"
+	done
+done
+for entry in 'role none' 'finish-ticket 7' 'make-ticket fix x'; do
+	record allow "implementer: a launch of /$entry starts no issue" \
+		"$(decision "$(run_hook implementer PreToolUse "$(command_payload "claude --bg \"/$entry\"")")")"
+done
 
 # --- A marker that holds no role ---------------------------------------------
 # roles/reviewer.md is a charter beside the three tiers, never one a marker
@@ -194,6 +207,8 @@ record 1 "planner: the reason's harness note" "$(printf '%s' "$out" | jq -r .rea
 record 0 "planner: no pointer to the implementer's skill" "$(printf '%s' "$out" | jq -r .reason | grep -c 'foreign-implementer')"
 record 1 "planner: the note names what stands in for /role none" \
 	"$(printf '%s' "$out" | jq -r .reason | grep -c "here that is this conversation running bash \"$plugin/scripts/role-marker.sh\" --antigravity unpin, on the explicit word of the human")"
+record 1 "planner: the note keeps the session off the role skill there" \
+	"$(printf '%s' "$out" | jq -r .reason | grep -c "Not the role skill, whose commands are Claude Code's")"
 record allow "planner: run_command passes" "$(decision "$(run_hook planner PreToolUse "$(command_payload "$spawn")")")"
 # The conversation's artifact directory (its plan and task files) is scratch,
 # as Claude Code's job directory is. A CLAUDE_JOB_DIR inherited from the

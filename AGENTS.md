@@ -183,15 +183,21 @@ uninstall ticket-workflow`, then `agy plugin install
 <checkout>/plugins/ticket-workflow`). Run that only while `agy plugin list`
 shows no `ticket-workflow` you didn't install that way, such as one imported
 from Claude Code (`Source: claude-code`): the uninstall would remove that
-import. The version lives only in
+import. Such an import guards nothing: agy's converter wires Claude Code's
+`hooks/hooks.json` in as it is, so its scripts get agy's payload, which has no
+`session_id`, and they print nothing and leave the marker alone even for a
+pinned conversation (checked against an import of 0.53.0, with a scratch
+roles directory). What an import of a version carrying this folder's form
+does wasn't checked, since that meant replacing the import. The version lives only in
 `.claude-plugin/plugin.json`, which the install copies too, so a bump still
 touches one file. The hooks do
 nothing in a conversation with no role marker. The plugin goes into the
 Antigravity config of the user the sessions run as, since `agy` has no per-run
 config switch, and while any plugin is installed there PR #388's local Antigravity reviewer
-doesn't review: `local-review.sh` checks for one before the review and reports
-itself unavailable (exit 6, an `unavailable` line that passes the review gate
-for that head), not an error, until its check allows this one. A test needs no install: copy
+doesn't run: `local-review.sh` checks for one before the review and reports
+itself unavailable (exit 6), so that additional pass is skipped and the PR's
+self-review record and hand-back say so, until its check allows this plugin
+(#400). A test needs no install: copy
 `plugins/ticket-workflow/` into a scratch folder's
 `.agents/plugins/ticket-workflow/` and run `agy -p` from that folder. Antigravity
 loads a workspace plugin's skills and runs its hooks there with no trust step,
