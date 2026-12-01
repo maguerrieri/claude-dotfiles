@@ -241,9 +241,10 @@ from the runs bear on every foreign child:
 
 - **A call no rule matches goes to `agy`'s reviewers, and a refusal ends the
   turn.** The rules are `command(git)`, `command(gh)`, each script by path in
-  the global install and in the spawner's own copy (unless that copy sits
-  under the launch directory), and the notifier's `wait`, `unwait`,
-  `subscribe`, `unsubscribe` and `status`, matched by leading tokens. A compound command
+  the global install (only while the runner's plugin check reads `match`) and
+  in the spawner's own copy (unless that copy sits under the launch
+  directory), and the notifier's `wait`, `unwait`, `subscribe` and
+  `unsubscribe` (not `status`, since run 2), matched by leading tokens. A compound command
   (`cd <worktree> && …`, `… ; echo $?`), a script called with its value on a
   heredoc (`branch-name.sh <<'EOF'`, which `agy` flags as a shell operator
   too), an unquoted `#` (`<owner>/<repo>#<n>`), and any other program
@@ -259,9 +260,10 @@ from the runs bear on every foreign child:
   spawner reading `status=idle state=working` was held for over two hours,
   because a background task's completion notification had left a queued
   count in the spawner's job state. PR #434 (pr-notifier 0.8.1) settles such
-  a count, so the wake now relays about two minutes after the spawner goes
-  quiet. A spawner watching a run still reads the child's launch record
-  itself rather than relying on the wake alone.
+  a count, so the wake should relay about two minutes after the spawner goes
+  quiet (shown by #434's tests, not yet in a live run). A spawner watching a
+  run still reads the child's launch record itself rather than relying on the
+  wake alone.
 
 ## Development workflow
 

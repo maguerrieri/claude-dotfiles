@@ -319,20 +319,21 @@ says what was tested and what wasn't.
    `ticket-workflow` that step 6 didn't put there, such as one `agy` imported from Claude
    Code's own plugins (`"source": "claude-code"`), **don't run steps 6 or 7 over it**: an
    install or uninstall over an import replaces what the import put there, and what to do
-   with that config instead is the owner's call. That is the state of bot's config on the
-   owner's machine now: since about 04:02Z on 2026-12-01 it holds 14 plugins imported from
-   Claude Code, ticket-workflow 0.53.0 among them, which nobody on epic #374 installed. An
-   imported ticket-workflow reads `mismatch` once its version differs from the spawner's
-   copy (step 7), so a launch goes ahead with a warning and its script calls go to `agy`'s
-   reviewers; and its hooks are Claude Code's, wired in unconverted, so they guard nothing
-   (the repo's `AGENTS.md`, on the plugin's native form).
+   with that config instead is the owner's call. (Bot's config on the owner's machine held
+   14 such imports, ticket-workflow 0.53.0 among them, for part of 2026-12-01, which nobody
+   on epic #374 installed; #397's record has the dates.) An imported ticket-workflow reads
+   `mismatch` once its version differs from the spawner's copy (step 7), so a launch goes
+   ahead with a warning and its script calls go to `agy`'s reviewers. At the same version it
+   reads `match`, with no warning and with its scripts allowed. Either way its hooks are
+   Claude Code's, wired in unconverted, so they guard nothing: no role hook fires for the
+   child (the repo's `AGENTS.md`, on the plugin's native form).
 5. **Install after #400 lands, where you can.** PR #388's local review is an additional
    pass, not a gate. While any plugin is installed in bot's `agy` config, its Antigravity
    reviewer doesn't run: `local-review.sh` reports itself unavailable (exit 6), so that
    pass is skipped and the PR's self-review record and hand-back say so (Codex's reviewer
-   still runs). #400 lets it run with exactly the form this repo ships installed. With the
-   imports in step 4 in place, that is already the case on the owner's machine. A foreign
-   child runs no local reviewer itself, and its hand-back says so.
+   still runs). #400 lets it run with exactly the form this repo ships installed. Any other
+   plugin installed there, imports included, has the same effect. A foreign child runs no
+   local reviewer itself, and its hand-back says so.
 6. Install it from a checkout of `main` that has #395, which made the plugin folder a native
    Antigravity plugin, only when step 4 found no `ticket-workflow`:
 

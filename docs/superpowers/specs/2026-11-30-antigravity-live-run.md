@@ -17,10 +17,11 @@ mark where. In short: PR #388's local review is an additional, non-gating pass, 
 reports itself unavailable while any plugin is installed in `agy`'s config and which a
 foreign child doesn't run; PR #434 fixed #429; the runner reads an installed plugin at any
 other version as `mismatch`, launches with a warning, and leaves that install's scripts to
-`agy`'s reviewers; PR #326 made ticket-workflow's typed entry points skills, which
-Antigravity lists under their own names rather than as `ticket-workflow-cmd-<name>`; and
-bot's `agy` config now holds 14 plugins imported from Claude Code (the pr-notifier's
-INSTALL.md, *Antigravity children*, step 4).
+`agy`'s reviewers; a turn's notifier rule no longer covers `status`, only `wait`,
+`unwait`, `subscribe` and `unsubscribe`; PR #326 made ticket-workflow's typed entry points
+skills, which Antigravity lists under their own names rather than as
+`ticket-workflow-cmd-<name>`; and bot's `agy` config held 14 plugins imported from Claude
+Code for part of 2026-12-01 (*What is left*, at the end).
 
 Each run is a section of its own, and *What is left* is kept current across them. Values
 specific to the machine or the owner are replaced by placeholders: `<handle>` is the runner's
@@ -393,7 +394,8 @@ stopped, without running the refused call again, as #421 asked.
   log and an experiment. (Note, 2026-12-01: found and fixed. Claude Code 2.1.332 leaves
   `inFlight.queued` at 1 until the second turn after such a notice, and PR #434 (pr-notifier
   0.8.1) settles a queued count with nothing else in flight as it settles the stale state,
-  so the wake relays about two minutes after the spawner goes quiet. Its hold line now
+  so the wake should relay about two minutes after the spawner goes quiet (its tests show it;
+  no live run has yet). Its hold line now
   names the `in-flight` and `tempo` it read.)
 - **A wait argument left unquoted**: the child wrote `pr-notifier wait
   maguerrieri/claude-toolbox#422 …` where the skill quotes the reference, and agy read the
@@ -453,12 +455,14 @@ Not yet exercised (as of run 2):
   `branch-name.sh` did);
 - the spawner's turn-end wake after a background notice, with PR #434's fix in place.
 
-A further run on the owner's machine would not start from an empty `agy` config: since about
-04:02Z on 2026-12-01 it holds 14 plugins imported from Claude Code, ticket-workflow 0.53.0
-among them. The runner would read that import as `mismatch` and launch with a warning, its
-scripts going to `agy`'s reviewers, and neither run's install recipe may be run over it
-(the pr-notifier's INSTALL.md, *Antigravity children*, step 4). What to do with it is the
-owner's call.
+A further run on the owner's machine starts by looking at bot's `agy` config, read-only
+(the pr-notifier's INSTALL.md, *Antigravity children*, step 4). From about 04:02Z on
+2026-12-01 it held 14 plugins imported from Claude Code, ticket-workflow 0.53.0 among them,
+which nobody on epic #374 installed (still there, read-only, at about 16:57Z). By 17:17Z
+`agy plugin list --json` printed `[]` again; who removed them, and why, isn't recorded
+here. An import there would read `mismatch` and launch with a warning, its scripts going to
+`agy`'s reviewers, and neither run's install recipe may be run over one. What to do with
+one is the owner's call.
 
 The owner's install steps are in the pr-notifier's
 [INSTALL.md](../../../plugins/pr-notifier/INSTALL.md), *Antigravity children*.
