@@ -730,7 +730,9 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   and the plugin root (`--plugin-root`, else `CLAUDE_TICKET_WORKFLOW_ROOT`) is stored by
   its real path, since later turns start from the notifier's check, at `/`. One that
   names no directory is refused when given as `--plugin-root`, and counts as none when it
-  comes from the environment (a cache directory a plugin update has pruned). The runner appends two
+  comes from the environment (a cache directory a plugin update has pruned). Every value
+  launch and adopt take must be one line, checked as given with a shell pattern, which
+  sees a newline that `grep` reads past and a `$(…)` would cut from the end (#437). The runner appends two
   lines to the first prompt only, `Harness: antigravity` and `Session handle: <handle>`,
   the directives ticket-workflow's foreign-implementer skill (#393) reads, since nobody
   else knows the handle in time. `status` prints the launch record, or every one, as JSON,

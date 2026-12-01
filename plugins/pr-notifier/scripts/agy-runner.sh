@@ -85,6 +85,11 @@ usage() {
 fail() { echo "failed: $*"; exit 1; }
 now_iso() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 lc() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+# one_line <value>: 0 when it holds no control character. A shell pattern
+# sees every character; grep reads by line and never sees a newline (#437).
+# Checked on the value as given, before a $(…) that drops trailing newlines
+# (lc, basename, pwd) can turn it into another value that passes.
+one_line() { case $1 in *[[:cntrl:]]*) return 1 ;; esac; }
 log() { printf '%s %s\n' "$(now_iso)" "$2" >>"$state/$1/runner.log"; } # log <handle> <line>: never message content
 
 # --- state ---------------------------------------------------------------------
@@ -344,6 +349,7 @@ cmd_launch() {
 		--print-timeout) pt=$(dur "$2") || fail "--print-timeout '$2' isn't a duration (seconds, or a number with s, m or h)" ;;
 		--plugin-root)
 			plugin_root=$2
+			one_line "$2" || fail "--plugin-root must be one line"
 			[ -d "$2" ] || fail "--plugin-root '$2' isn't a directory"
 			;;
 		*) usage ;;
@@ -351,10 +357,14 @@ cmd_launch() {
 		shift 2
 	done
 	[ -n "$dir" ] || usage
+	one_line "$dir" || fail "--dir must be one line"
 	[ -d "$dir" ] || fail "--dir '$dir' isn't a directory"
 	dir=$(cd -P "$dir" && pwd -P) || fail "can't enter '$dir'"
+	# Its real path can still hold one, through a symlink.
+	one_line "$dir" || fail "--dir's real path must be one line"
 	[ -n "$name" ] || name=$(basename "$dir")
-	[ "${#name}" -le 200 ] && ! printf '%s' "$name" | LC_ALL=C grep -q '[[:cntrl:]]' || fail "--name must be one line of at most 200 characters"
+	[ "${#name}" -le 200 ] && one_line "$name" || fail "--name must be one line of at most 200 characters"
+	one_line "$spawner" || fail "--spawner must be one line"
 	spawner=$(lc "$spawner")
 	[ -z "$spawner" ] || [[ $spawner =~ $session_re ]] || fail "--spawner '$spawner' isn't a Claude Code session's full id"
 	[ "$pt" -ge 60 ] && [ "$pt" -le 21600 ] || fail "--print-timeout must be from 1m to 6h"
@@ -364,15 +374,17 @@ cmd_launch() {
 	# the repo's test runner. No deny list: a foreign child is held as a
 	# Claude one is, by its briefing.
 	for rule in ${rules[@]+"${rules[@]}"}; do
-		[[ $rule =~ $rule_re ]] && ! printf '%s' "$rule" | LC_ALL=C grep -q '[[:cntrl:]]' ||
+		one_line "$rule" || fail "an --allow rule must be one line"
+		[[ $rule =~ $rule_re ]] ||
 			fail "--allow '$rule' isn't a permission rule such as command(npm test)"
 	done
 	# Stored by its real path, as --dir is: later turns start from the
 	# notifier's check, which runs from /, so a relative one would name
 	# nothing there. A session's CLAUDE_TICKET_WORKFLOW_ROOT can name a cache
-	# directory a plugin update has since pruned: that counts as none.
+	# directory a plugin update has since pruned: that counts as none, as
+	# does one that isn't one line, as given or by its real path.
 	if [ -n "$plugin_root" ]; then
-		plugin_root=$(cd -P "$plugin_root" 2>/dev/null && pwd -P) || plugin_root=
+		one_line "$plugin_root" && plugin_root=$(cd -P "$plugin_root" 2>/dev/null && pwd -P) && one_line "$plugin_root" || plugin_root=
 	fi
 	if [ -z "$plugin_root" ] && [ -f "$dir/plugins/ticket-workflow/.claude-plugin/plugin.json" ]; then
 		plugin_root=$dir/plugins/ticket-workflow
@@ -674,6 +686,7 @@ cmd_adopt() { # adopt <handle> [--spawner <session id>]: a session takes over as
 	fi
 	known "$h" || fail "no Antigravity session has the handle '$h'"
 	jq -e 'type == "object"' "$(record "$h")" >/dev/null 2>&1 || fail "$h's launch record can't be read"
+	one_line "$spawner" || fail "--spawner must be one line"
 	spawner=$(lc "$spawner")
 	[[ $spawner =~ $session_re ]] || fail "--spawner '$spawner' isn't a Claude Code session's full id (none from CLAUDE_CODE_SESSION_ID either)"
 	cfg=${CLAUDE_CONFIG_DIR:-}
