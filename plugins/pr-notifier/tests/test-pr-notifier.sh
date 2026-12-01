@@ -4264,6 +4264,69 @@ record "4|yes|0" "another harness's wake quotes nothing: the owner's item says t
 	"$(cat "$STUB/fakes")|$(grep -q 'issuecomment-152 by=mari type=User .*text=withheld' "$STUB/fake.4" 2>/dev/null && echo yes || echo no)|$(grep -c SECRET "$STUB/fake.4" 2>/dev/null)"
 rm -f "$PR_NOTIFIER_HOME/config.json"
 
+# A subscribed session of another harness (#398): its PR's activity wakes it
+# as it wakes a Claude session, through its harness's delivery, with the same
+# text. --dir records the directory it works in, its worktree.
+fsub() { jq -r '.subscriptions[] | select(.harness == "fake") | '"$1" "$PR_NOTIFIER_HOME/registry.json"; } # fsub <filter>
+reset
+rm -rf "$tmp/child-wt"
+mkdir -p "$tmp/child-wt"
+nt "$T0" subscribe o/r#7 --harness fake --session child-1 --dir "$tmp/child-wt/" >/dev/null
+record "fake:child-1|$tmp/child-wt|null" 'subscribe --dir: the directory, its trailing slash dropped, and no PATH' \
+	"$(fsub '"\(.session_id)|\(.dir)|\(.path)"')"
+nt "$T0" subscribe o/r#7 --harness fake --session child-1 >/dev/null
+record "$tmp/child-wt" 'subscribing again without --dir keeps it' "$(fsub .dir)"
+record 1 '--dir for a Claude session: refused' "$(nt "$T0" subscribe o/r#7 --session "$SID" --dir "$tmp/child-wt" >/dev/null 2>&1; echo $?)"
+record 1 '--dir that is not absolute: refused' \
+	"$(nt "$T0" subscribe o/r#7 --harness fake --session child-1 --dir child-wt >/dev/null 2>&1; echo $?)"
+record 1 '--dir with a line break: refused' \
+	"$(nt "$T0" subscribe o/r#7 --harness fake --session child-1 --dir "$tmp/a
+b" >/dev/null 2>&1; echo $?)"
+record "$tmp/child-wt" 'and a refused one changes nothing' "$(fsub .dir)"
+record "subscription o/r#7 session=fake:child-1 name=\"\" harness=fake root=default since=$(iso $((T0 - 120))) path=none dir=\"$tmp/child-wt\"" \
+	'status names its harness and directory' "$(nt "$T0" status | grep '^subscription o/r#7 session=fake:')"
+timeline 7 "$(comment 7 101 mari User "$T1" "$T1" 'please rename the file')"
+nt "$T" check
+record "1|1" 'an owner comment wakes both: the Claude session by a resume, the other by its delivery' "$(wakes)|$(cat "$STUB/fakes")"
+record "fake:child-1|$(prompt)" "the same wake text, the owner's words quoted alike" "$(cat "$STUB/fake.1")"
+record "  > please rename the file" 'quoted' "$(grep '^  > ' "$STUB/fake.1")"
+record null 'and its events go' "$(jq -c '.pending["fake:child-1"]' "$PR_NOTIFIER_HOME/state.json")"
+record "$tmp/child-wt" 'and its subscription stays' "$(fsub .dir)"
+
+# One wake for a session holding a wait's end and its PR's activity together.
+wreset
+rm -f "$STUB/fakes"
+nt "$T" subscribe o/r#7 --harness fake --session child-1 --dir "$tmp/child-wt" >/dev/null
+nt "$T" wait o/r#7 --for ci --head "$HA" --harness fake --session child-1 >/dev/null
+answer '0 ci #7 aaaaaaaaaaaa: green 1 passed'
+timeline 7 "$(comment 7 103 mari User "$(iso $((T + 5)))")"
+nt $((T + 60)) check
+record 1 "a wait's end and an owner comment held together: one delivery" "$(cat "$STUB/fakes")"
+record "yes|1|yes|yes" 'under the GitHub header, one PR block, the comment and the wait line' \
+	"$(sed 's/^fake:child-1|//' "$STUB/fake.1" | head -n 1 | grep -q '^pr-notifier wake v1: GitHub activity on PRs' && echo yes || echo no)|$(grep -c '^PR https://github.com/o/r/pull/7 ' "$STUB/fake.1")|$(grep -q '^- comment https://github.com/o/r/pull/7#issuecomment-103 ' "$STUB/fake.1" && echo yes || echo no)|$(grep -q '^- wait for=ci outcome=green ' "$STUB/fake.1" && echo yes || echo no)"
+
+# Its worktree gone: at the next delivery its subscription to that PR goes,
+# with its waits and held events there, and nothing is woken.
+nt $((T + 60)) wait o/r#7 --for ci --head "$HB" --harness fake --session child-1 >/dev/null
+timeline 7 "$(comment 7 103 mari User "$(iso $((T + 5)))")" "$(comment 7 104 mari User "$(iso $((T + 70)))")"
+rmdir "$tmp/child-wt"
+nt $((T + 400)) check
+record "1|||null" 'its directory gone: no delivery, no subscription, no wait, nothing held' \
+	"$(cat "$STUB/fakes")|$(fsub .pr)|$(waits)|$(jq -c '.pending["fake:child-1"]' "$PR_NOTIFIER_HOME/state.json")"
+record "yes|yes" 'logged' "$(logged "dir-gone pr=o/r#7 session=fake:child-1 dir=\"$tmp/child-wt\"")|$(logged 'unsubscribe pr=o/r#7 session=fake:child-1 reason=dir-gone')"
+
+# A merge's final wake ends its subscription, as it ends a Claude session's.
+wreset
+rm -f "$STUB/fakes"
+mkdir -p "$tmp/child-wt"
+nt "$T" subscribe o/r#7 --harness fake --session child-1 --dir "$tmp/child-wt" >/dev/null
+pr 7 merged "$(iso $((T + 5)))"
+nt $((T + 60)) check
+record "1|yes|" 'its PR merged: delivered, and the final wake ends the subscription' \
+	"$(cat "$STUB/fakes")|$(grep -q '^- merged https://github.com/o/r/pull/7' "$STUB/fake.1" && echo yes || echo no)|$(fsub .pr)"
+rmdir "$tmp/child-wt"
+pr 7 open
+
 # --- wake (#392): a direct wake of one session, by local message ---------------------
 
 export PR_NOTIFIER_HARNESS_DIR=$tmp/harness

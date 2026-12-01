@@ -619,6 +619,27 @@ settled "$h" 1
 record 'none|check|<unset>' 'no spawner: no turn-end wake, and a pending wake goes to a check' \
 	"$(rec "$h" '.last.spawner_wake')|$(cut -d'|' -f1 "$STUB/cli.log")|$(sed 's/.*cfg=\([^|]*\)|.*/\1/' "$STUB/cli.log")"
 
+# The PATH it launched with (#398): every turn runs under it, then any of its
+# caller's entries it lacks, so a turn a check starts, with no spawner alive,
+# runs as the first one did, not under the launchd job's PATH.
+dedup() { printf '%s' "$1" | awk -v RS=: '/^\// && !seen[$0]++' | paste -sd: -; } # a PATH's absolute entries, each once
+agy_path() { sed -n 's/^PATH=//p' "$STUB/agy.env.$1"; } # agy_path <n>: the nth turn's PATH
+reset
+h=$(PATH="/launch/bin:$PATH" launch)
+record "/launch/bin:$PATH" 'launch records the launching PATH' "$(rec "$h" '.path')"
+record "$(dedup "/launch/bin:$PATH")" 'and the first turn runs under it' "$(agy_path 1)"
+release 1
+settled "$h" 1
+printf 'a wake' | PATH="/job/bin:/usr/bin:/bin:relative/bin:$PATH" bash "$runner" deliver "$h" >/dev/null
+record "$(dedup "/launch/bin:$PATH:/job/bin")" "a later turn's caller (a check, say): its new absolute entries come after" "$(agy_path 2)"
+release 2
+settled "$h" 2
+jq 'del(.path)' "$state/$h/record.json" >"$tmp/rec" && mv "$tmp/rec" "$state/$h/record.json"
+printf 'a wake' | PATH="/job/bin:$PATH" bash "$runner" deliver "$h" >/dev/null
+record "$(dedup "/job/bin:$PATH")" 'a launch record from before #398, with no PATH: the caller'"'"'s' "$(agy_path 3)"
+release 3
+settled "$h" 3
+
 # --- a turn print mode cut off (#418) -----------------------------------------------
 
 reset
@@ -1395,6 +1416,46 @@ record "1|yes|1" 'a ping to a spawner its root no longer lists: 1, held' \
 	"$?|$([[ $out == 'failed: no claude agents row'* ]] && echo yes || echo no)|$(jq --arg s "$SID" '[.pending[$s].events[] | select(.kind == "ping")] | length' "$PR_NOTIFIER_HOME/state.json")"
 release "$((n0 + 1))"
 settled "$h" "$((n0 + 1))"
+
+# A subscribed session with no spawner alive (#398): its PR's activity, held
+# while a turn runs, is its next turn once that turn ends, through the check
+# its runner runs. (gh fails every read here, so the event is put in the
+# state as a check that read the PR would have queued it.)
+held_comment() { # held_comment <handle> <comment id>
+	[ -f "$PR_NOTIFIER_HOME/state.json" ] || echo '{}' >"$PR_NOTIFIER_HOME/state.json"
+	jq --arg k "antigravity:$1" --argjson id "$2" '.pending[$k] = {first_at: 1, events: [{kind: "comment", key: "comment:\($id)",
+		pr: "o/r#7", at: "2026-11-01T00:00:00Z", url: "https://github.com/o/r/pull/7#issuecomment-\($id)",
+		pr_url: "https://github.com/o/r/pull/7", pr_state: "open", details: {by: "mari", type: "User", at: "2026-11-01T00:00:00Z"}}]}' \
+		"$PR_NOTIFIER_HOME/state.json" >"$tmp/st" && mv "$tmp/st" "$PR_NOTIFIER_HOME/state.json"
+}
+reset
+echo '[]' >"$STUB/agents.json"
+h=$(printf 'first prompt' | bash "$cli" antigravity launch --dir "$ws" 2>"$tmp/launch.err")
+mkdir -p "$ws/wt"
+PR_NOTIFIER_AGY_TURN=$h bash "$cli" subscribe o/r#7 --harness antigravity --session "$h" --dir "$ws/wt" >/dev/null 2>&1
+record "0|null|$ws/wt" 'launched with no spawner; inside its turn it subscribes itself, with its worktree' \
+	"$?|$(rec "$h" '.spawner')|$(jq -r '.subscriptions[0].dir' "$PR_NOTIFIER_HOME/registry.json")"
+held_comment "$h" 101
+bash "$cli" check 2>/dev/null
+record "busy (antigravity)|yes" 'a check while its turn runs: held, and the runner told a wake came' \
+	"$(jq -r --arg k "antigravity:$h" '.pending[$k].last_hold' "$PR_NOTIFIER_HOME/state.json")|$([ -f "$state/$h/pending" ] && echo yes || echo no)"
+release 1
+started 2
+woke "$h" 1
+record "none|yes" "the turn ends: no spawner to wake, and the runner's check delivers the held wake as the next turn" \
+	"$(rec "$h" '.last.spawner_wake')|$(head -n 1 "$STUB/agy.prompt.2" | grep -q '^pr-notifier wake v1: GitHub activity on PRs this session subscribed to\.' && echo yes || echo no)"
+record yes 'the PR block and the owner comment, as a Claude session gets them' \
+	"$(grep -q '^- comment https://github.com/o/r/pull/7#issuecomment-101 by=mari type=User ' "$STUB/agy.prompt.2" && echo yes || echo no)"
+record "null|$ws/wt" 'its events go, and its subscription stays' \
+	"$(jq -c --arg k "antigravity:$h" '.pending[$k]' "$PR_NOTIFIER_HOME/state.json")|$(jq -r '.subscriptions[0].dir' "$PR_NOTIFIER_HOME/registry.json")"
+release 2
+settled "$h" 2
+# Its worktree removed: the next event drops the subscription, and starts no turn.
+rmdir "$ws/wt"
+held_comment "$h" 102
+bash "$cli" check 2>/dev/null
+record "2|0|null" 'its worktree gone: no turn, no subscription, nothing held' \
+	"$(turns)|$(jq '.subscriptions | length' "$PR_NOTIFIER_HOME/registry.json")|$(jq -c --arg k "antigravity:$h" '.pending[$k]' "$PR_NOTIFIER_HOME/state.json")"
 
 printf '%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

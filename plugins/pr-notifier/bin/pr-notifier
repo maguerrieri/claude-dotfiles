@@ -6,7 +6,7 @@
 # The plugin's README has the design; skills/pr-notifier/SKILL.md has the
 # contract sessions rely on (the stable path and the wake prompt).
 #
-#   pr-notifier subscribe <owner>/<repo>#<n> [--session <handle>] [--harness <name>] [--name <name>]
+#   pr-notifier subscribe <owner>/<repo>#<n> [--session <handle>] [--harness <name>] [--name <name>] [--dir <dir>]
 #   pr-notifier unsubscribe <owner>/<repo>#<n> [--session <handle>] [--harness <name>] [--with-usage-watch]
 #   pr-notifier wait <owner>/<repo>#<n> --for ci|review|mergeable --head <sha> [--timeout <dur>]
 #                    [--bot <bot>] [--session <handle>] [--harness <name>] [--name <name>] [--in-place]
@@ -86,7 +86,7 @@ case $now in '' | *[!0-9]*) echo "pr-notifier: PR_NOTIFIER_NOW must be epoch sec
 
 usage() {
 	cat >&2 <<'USAGE_EOF'
-usage: pr-notifier subscribe <owner>/<repo>#<n> [--session <handle>] [--harness <name>] [--name <name>]
+usage: pr-notifier subscribe <owner>/<repo>#<n> [--session <handle>] [--harness <name>] [--name <name>] [--dir <dir>]
        pr-notifier unsubscribe <owner>/<repo>#<n> [--session <handle>] [--harness <name>] [--with-usage-watch]
        pr-notifier wait <owner>/<repo>#<n> --for ci|review|mergeable --head <sha> [--timeout <dur>]
                         [--bot <bot>] [--session <handle>] [--harness <name>] [--name <name>] [--in-place]
@@ -467,18 +467,34 @@ claude_name() { # claude_name <session id>: its name in claude agents, best-effo
 }
 
 cmd_subscribe() {
-	local ref= sid= harness=claude name= have_name= cfg=
+	local ref= sid= harness=claude name= have_name= cfg= dir= have_dir=
 	while [ $# -gt 0 ]; do
 		case $1 in
 		--session) [ $# -ge 2 ] || usage; sid=$2; shift 2 ;;
 		--harness) [ $# -ge 2 ] || usage; harness=$2; shift 2 ;;
 		--name) [ $# -ge 2 ] || usage; name=$2; have_name=1; shift 2 ;;
+		--dir) [ $# -ge 2 ] || usage; dir=$2; have_dir=1; shift 2 ;;
 		-*) usage ;;
 		*) [ -z "$ref" ] || usage; ref=$1; shift ;;
 		esac
 	done
 	[ -n "$ref" ] || usage
 	ref=$(parse_ref "$ref") || die "'$ref' isn't <owner>/<repo>#<n>"
+	# --dir (#398): the directory another harness's session works on the PR
+	# in, its worktree, which nothing else here knows: a Claude session's is
+	# its claude agents row's cwd, and an Antigravity session's launch record
+	# names only the directory it was launched from. Delivery unsubscribes the
+	# session from the PR once that directory is gone (deliver_harness). Only
+	# ever tested with -d, never entered or read.
+	if [ -n "$have_dir" ]; then
+		[ "$harness" != claude ] || die "--dir is for a session of another harness: a Claude Code session's directory is its claude agents row's cwd"
+		case $dir in /*) ;; *) die "--dir must be an absolute path" ;; esac
+		# A pattern, not grep, which reads by line and so never sees a newline.
+		case $dir in *[[:cntrl:]]*) die "--dir must be one line, with no control characters" ;; esac
+		[ "${#dir}" -le 1024 ] || die "--dir must be at most 1024 characters"
+		dir=${dir%/}
+		[ -n "$dir" ] || dir=/
+	fi
 	sid=$(session_of "$harness" "$sid") || exit 1
 	# The config root, name and PATH are Claude Code's; another harness's
 	# session records none of them, since its own delivery knows its session.
@@ -498,8 +514,9 @@ cmd_subscribe() {
 	# session's, so the one already recorded stays.
 	local own_path=
 	[ "$harness" != claude ] || [ "$sid" != "$(lc "${CLAUDE_CODE_SESSION_ID:-}")" ] || own_path=${PATH:-}
+	# A subscribe again without --dir keeps the directory already recorded.
 	edit "$work_registry" --arg pr "$ref" --arg sid "$sid" --arg name "$name" --arg cfg "$cfg" \
-		--arg at "$(iso $((now - 120)))" --arg path "$own_path" --arg h "$harness" '
+		--arg at "$(iso $((now - 120)))" --arg path "$own_path" --arg h "$harness" --arg dir "$dir" '
 		(.subscriptions | map(select(.pr == $pr and .session_id == $sid)) | first) as $old
 		| (if $path == "" then ([(.subscriptions[], (.usage_watches // [])[], (.waits // [])[]) | select(.session_id == $sid) | .path | strings] | last)
 		   else $path end) as $p
@@ -508,13 +525,14 @@ cmd_subscribe() {
 			+ [{pr: $pr, session_id: $sid, harness: $h, name: $name,
 			    config_dir: (if $cfg == "" then null else $cfg end),
 			    path: $p,
-			    subscribed_at: ($old.subscribed_at // $at)}]
+			    subscribed_at: ($old.subscribed_at // $at)}
+			   + (if $dir != "" then {dir: $dir} elif ($old.dir | type) == "string" then {dir: $old.dir} else {} end)]
 		| if $path == "" then .
 		  else (if has("usage_watches") then .usage_watches |= map(if .session_id == $sid then .path = $path else . end) else . end)
 		       | (if has("waits") then .waits |= map(if .session_id == $sid then .path = $path else . end) else . end) end' ||
 		die "can't update the registry"
 	save "$work_registry" "$registry"
-	log "subscribe pr=$ref session=$(short "$sid") name=$(jq -rn --arg n "$name" '$n | @json') root=${cfg:-default} path=$(if [ -n "$own_path" ]; then printf '%s' "$own_path" | awk -F: '{ print NF " entries" }' | tr ' ' _; else echo kept; fi)"
+	log "subscribe pr=$ref session=$(short "$sid") name=$(jq -rn --arg n "$name" '$n | @json') root=${cfg:-default} path=$(if [ -n "$own_path" ]; then printf '%s' "$own_path" | awk -F: '{ print NF " entries" }' | tr ' ' _; else echo kept; fi)${dir:+ dir=$(jq -rn --arg d "$dir" '$d | @json')}"
 	echo "pr-notifier: subscribed $(short "$sid") to $ref"
 }
 
@@ -1250,7 +1268,7 @@ cmd_status() {
 		($st.pending // {}) as $p
 		| "pr-notifier: \($reg.subscriptions | length) subscription(s), \(($reg.waits // []) | length) wait(s), \($p | length) session(s) with held events",
 		  "check last=\(if $st.checked_at then ($st.checked_at | todate) else "never" end)\(if check_stale($st; $now; $live) then " STALE" else "" end)",
-		  ($reg.subscriptions[] | "subscription \(.pr) session=\(.session_id | short_key) name=\(.name | @json) root=\(.config_dir // "default") since=\(.subscribed_at) path=\(if (.path | type) == "string" then "recorded" else "none" end)"),
+		  ($reg.subscriptions[] | "subscription \(.pr) session=\(.session_id | short_key) name=\(.name | @json)\(if (.harness // "claude") != "claude" then " harness=\(.harness)" else "" end) root=\(.config_dir // "default") since=\(.subscribed_at) path=\(if (.path | type) == "string" then "recorded" else "none" end)\(if (.dir | type) == "string" then " dir=\(.dir | @json)" else "" end)"),
 		  (waits_view($reg; $st; $now; $grace; $win; $live)[]
 		    | "wait \(.id) \(.pr) for=\(.for) head=\(.head[0:12]) session=\(.session_id | short_key) name=\(.name | @json)\(if (.harness // "claude") != "claude" then " harness=\(.harness)" else "" end)\(if .in_place then " in-place" else "" end) deadline=\(.deadline | todate) last=\(.last // "unread")"
 		      + (if .outage then " outage tries=\(.outage.tries) next-try=\(.outage.next_try_at | todate)" else "" end)
@@ -2428,6 +2446,24 @@ deliver_harness() { # deliver_harness <key>: another harness's session, through 
 		hold "$key" "no delivery for harness $h"
 		return
 	fi
+	# Its worktree gone (#398): a subscription made with --dir records the
+	# directory the session works on that PR in. Once it is gone (the
+	# session's own cleanup, or anyone's, removed it), the session is done
+	# with the PR, so the subscription goes, with its waits and its held
+	# events on that PR, as a stopped Claude session whose cwd is gone is
+	# dropped: a wake would only start a turn with nowhere to work. Only that
+	# PR's: the harness answers for the session itself (its 69).
+	local ref dir
+	jq -r --arg s "$key" '.subscriptions[] | select(.session_id == $s and (.dir | type) == "string") | "\(.pr)\t\(.dir)"' \
+		"$work_registry" >"$run_tmp/dirs"
+	while IFS=$'\t' read -r ref dir; do
+		[ -n "$ref" ] && [ -n "$dir" ] && [ ! -d "$dir" ] || continue
+		log "dir-gone pr=$ref session=$(short "$key") dir=$(jq -rn --arg d "$dir" '$d | @json')"
+		unsubscribe "$ref" "$key" dir-gone
+		drop_waits "$key" "$ref" "" dir-gone || :
+		drop_wait_events "$key" "$ref" || :
+	done <"$run_tmp/dirs"
+	jq -e --arg s "$key" '(.pending[$s].events // []) | length > 0' "$work_state" >/dev/null || return 0
 	! over_budget "$key" || return
 	next=$(jq -r --arg s "$key" '.pending[$s].next_wake_at // 0 | floor' "$work_state")
 	if [ "$now" -lt "$next" ]; then
