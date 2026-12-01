@@ -207,16 +207,21 @@ mkdir "$agy_home/agy-00000001/lock"
 echo "$runner_pid" >"$agy_home/agy-00000001/lock/pid"
 
 lookup_raw=$(extract_block "$md" 'antigravity status > "$records"')
-record "read -r -d '' prefix <<'LAUNCH_NAME_EOF'|<prefix>|LAUNCH_NAME_EOF|launch_dir='<launch dir>'" \
-	"the lookup reads its prefix from a heredoc, then sets the literal launch dir" \
-	"$(printf '%s\n' "$lookup_raw" | head -n 4 | tr '\n' '|' | sed 's/|$//')"
-record 1 "the lookup passes the prefix only as a variable" "$(printf '%s\n' "$lookup_raw" | grep -c -- '--args "\$prefix"$')"
-lookup_with() { # lookup_with <prefix>: the lookup, its prefix line set, its launch_dir line dropped
-	printf '%s\n' "$lookup_raw" | awk -v p="$1" '$0 == "<prefix>" { print p; next } $0 == "launch_dir='"'"'<launch dir>'"'"'" { next } { print }'
+record "read -r -d '' launch_dir <<'LAUNCH_DIR_EOF_<suffix>'|<launch dir>|LAUNCH_DIR_EOF_<suffix>|read -r -d '' prefix <<'LAUNCH_NAME_EOF'|<prefix>|LAUNCH_NAME_EOF" \
+	"the lookup reads its launch dir and its prefix from heredocs, first" \
+	"$(printf '%s\n' "$lookup_raw" | head -n 6 | tr '\n' '|' | sed 's/|$//')"
+record 1 "the lookup passes the prefix only as a variable, after --" "$(printf '%s\n' "$lookup_raw" | grep -c -- '--args -- "\$prefix"$')"
+lookup_at() { # lookup_at <dir> [<prefix>]: the doc's lookup with its launch dir and prefix lines filled
+	printf '%s\n' "$lookup_raw" | awk -v d="$1" -v p="${2-toolbox #26:}" '
+		$0 == "<launch dir>" { print d; next }
+		$0 == "<prefix>" { print p; next }
+		{ gsub(/_EOF_<suffix>/, "_EOF_q7z"); print }'
 }
-lookup=$(lookup_with 'toolbox #26:')
+lookup=$(lookup_at "$tmp/launch/real")
 record yes "lookup snippet found" "$([ -n "$lookup" ] && echo yes || echo no)"
-record 0 "the lookup's placeholder was filled" "$(printf '%s' "$lookup" | grep -c '<prefix>')"
+record 0 "the lookup's placeholders were filled" "$(printf '%s' "$lookup" | grep -cE '<prefix>|<launch dir>|<suffix>')"
+# A launch dir with an apostrophe and a space in its name, linked to the real one.
+ln -s "$tmp/launch/real" "$tmp/launch/it's \$HOME here"
 printf '#!/usr/bin/env bash\necho "not json"\n' >"$tmp/not-json"
 printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp/empty"
 printf '#!/usr/bin/env bash\necho "{}"\n' >"$tmp/object"
@@ -226,54 +231,50 @@ expected='[{"handle":"agy-00000008","class":"unstarted"},{"handle":"agy-00000003
 real_cli
 for sh in $shells; do
 	for d in "$tmp/launch/real" "$tmp/launch/link"; do
-		got=$(in_env "$sh" "launch_dir='$d'
-$lookup" | jq -c '[.[] | {handle, class}]')
+		got=$(in_env "$sh" "$(lookup_at "$d")" | jq -c '[.[] | {handle, class}]')
 		record "$expected" "$sh: lookup from $(basename "$d"): running, resumable and unstarted (a new record with no turn and no lock included), oldest first" "$got"
 	done
+	got=$(in_env "$sh" "$(lookup_at "$tmp/launch/it's \$HOME here")" | jq -c '[.[] | {handle, class}]')
+	record "$expected" "$sh: lookup from a launch dir with an apostrophe and a space in its path: the same matches" "$got"
 	# A cd that prints (CDPATH, and under zsh a chpwd hook) leaves dir the path alone.
 	hook=
 	[ "$sh" != zsh ] || hook='chpwd() { echo noise; }'
 	got=$(CDPATH="$tmp/launch" in_env "$sh" "$hook
-launch_dir=real
-$lookup" | jq -c '[.[] | {handle, class}]')
+$(lookup_at real)" | jq -c '[.[] | {handle, class}]')
 	record "$expected" "$sh: lookup through CDPATH$([ -z "$hook" ] || echo ' and a chpwd hook'): the same matches" "$got"
-	got=$(in_env "$sh" "launch_dir='$tmp/elsewhere-not-there'
-$lookup" 2>/dev/null)
+	got=$(in_env "$sh" "$(lookup_at "$tmp/elsewhere-not-there")" 2>/dev/null)
 	record "lookup failed: the launch dir doesn't resolve" "$sh: lookup: a launch dir that doesn't resolve is a failure, not no match" "$got"
-	# Empty (zsh's cd "" would land in the current directory) or unset.
-	got=$(in_env "$sh" "cd '$tmp/launch/real'; launch_dir=
-$lookup" 2>/dev/null)
+	# Empty (zsh's cd "" would land in the current directory), or blank.
+	got=$(in_env "$sh" "cd '$tmp/launch/real'
+$(lookup_at '')" 2>/dev/null)
 	record "lookup failed: no launch dir" "$sh: lookup: an empty launch dir is a failure, not the current directory" "$got"
-	got=$(in_env "$sh" "cd '$tmp/launch/real'; unset launch_dir
-$lookup" 2>/dev/null)
-	record "lookup failed: no launch dir" "$sh: lookup: an unset launch dir is a failure" "$got"
+	got=$(in_env "$sh" "cd '$tmp/launch/real'
+$(lookup_at '   ')" 2>/dev/null)
+	record "lookup failed: no launch dir" "$sh: lookup: a launch dir line of spaces is a failure" "$got"
 	# A prefix with an apostrophe stays one argument.
-	got=$(in_env "$sh" "launch_dir='$tmp/launch/real'
-$(lookup_with "toolbox user's")" | jq -c '[.[] | .handle]')
+	got=$(in_env "$sh" "$(lookup_at "$tmp/launch/real" "toolbox user's")" | jq -c '[.[] | .handle]')
 	record '["agy-0000000e"]' "$sh: lookup: a prefix with an apostrophe matches its unit" "$got"
 	# A prefix from an issue's title, with a command substitution and a
 	# backtick in it, matches as text and runs nothing.
 	rm -f "$tmp/pwned"
-	got=$(in_env "$sh" "launch_dir='$tmp/launch/real'
-$(lookup_with 'toolbox $(touch '"$tmp"'/pwned) `touch '"$tmp"'/pwned`')" | jq -c '[.[] | .handle]')
+	got=$(in_env "$sh" "$(lookup_at "$tmp/launch/real" 'toolbox $(touch '"$tmp"'/pwned) `touch '"$tmp"'/pwned`')" | jq -c '[.[] | .handle]')
 	record '[]|no' "$sh: lookup: a hostile prefix runs nothing" "$got|$([ -e "$tmp/pwned" ] && echo ran || echo no)"
-	got=$(PR_NOTIFIER_HOME="$tmp/broken" in_env "$sh" "launch_dir='$tmp/launch/real'
-$lookup" 2>/dev/null)
+	# A prefix that starts with a dash is a prefix, not one of jq's options.
+	got=$(in_env "$sh" "$(lookup_at "$tmp/launch/real" '-x #26:')" 2>&1)
+	record '[]' "$sh: lookup: a prefix starting with a dash matches as text" "$(printf '%s' "$got" | jq -c . 2>/dev/null || printf '%s' "$got")"
+	got=$(PR_NOTIFIER_HOME="$tmp/broken" in_env "$sh" "$lookup" 2>/dev/null)
 	record "lookup failed: the listing failed, with unreadable launch records: agy-0000000b" \
 		"$sh: lookup: an unreadable record is a failure, not no match, and is named" "$got"
-	got=$(PR_NOTIFIER_HOME="$tmp/mixed" in_env "$sh" "launch_dir='$tmp/launch/real'
-$lookup" 2>/dev/null)
+	got=$(PR_NOTIFIER_HOME="$tmp/mixed" in_env "$sh" "$lookup" 2>/dev/null)
 	record "lookup failed: the listing failed, with unreadable launch records: agy-0000000a" \
 		"$sh: lookup: an unreadable record beside a readable one fails the lookup, though the readable one matches no unit" "$got"
 	for listing in not-json empty object; do
 		ln -sf "$tmp/$listing" "$pn_path"
-		got=$(in_env "$sh" "launch_dir='$tmp/launch/real'
-$lookup" 2>/dev/null)
+		got=$(in_env "$sh" "$lookup" 2>/dev/null)
 		record "lookup failed: the listing isn't the runner's JSON array" "$sh: lookup: a listing that is $listing is a failure" "$got"
 	done
 	ln -sf "$tmp/fails-silently" "$pn_path"
-	got=$(in_env "$sh" "launch_dir='$tmp/launch/real'
-$lookup" 2>/dev/null)
+	got=$(in_env "$sh" "$lookup" 2>/dev/null)
 	record "lookup failed: the listing failed" "$sh: lookup: a listing that fails with no output is a failure" "$got"
 	real_cli
 done
@@ -304,11 +305,12 @@ launch=$(extract_block "$md" 'antigravity launch --dir')
 # The launch is one plain command for a worktree-isolated spawner's guard: no
 # if or fi, no ; and no command substitution around its heredoc.
 record 0 "the launch is one plain command" "$(printf '%s\n' "$launch" | grep -cE '^(if|fi|then|else)( |$)|;|\$\(')"
-record 1 "the launch takes its dir as a single-quoted literal" "$(printf '%s\n' "$launch" | grep -c -- "--dir '<launch dir>'")"
-record 1 "the launch passes the name only as a variable" "$(printf '%s\n' "$launch" | grep -c -- '--name "\$name" <<')"
+record "LAUNCH_PROMPT_EOF_<suffix>" "nothing follows the launch's heredoc" "$(printf '%s\n' "$launch" | tail -n 1)"
+record 1 "the launch passes the dir and the name only as variables" "$(printf '%s\n' "$launch" | grep -c -- '--dir "\$launch_dir" --name "\$name" <<')"
+record 2 "the launch's dir comes from a LAUNCH_DIR_EOF_<suffix> heredoc" "$(printf '%s\n' "$launch" | grep -c 'LAUNCH_DIR_EOF_<suffix>')"
 record 2 "the launch's name comes from a LAUNCH_NAME_EOF heredoc" "$(printf '%s\n' "$launch" | grep -c 'LAUNCH_NAME_EOF')"
 record 2 "the launch's prompt comes from a LAUNCH_PROMPT_EOF_<suffix> heredoc" "$(printf '%s\n' "$launch" | grep -c 'LAUNCH_PROMPT_EOF_<suffix>')"
-launch=$(printf '%s\n' "$launch" | sed -e "s/'<launch dir>'/\"\$launch_dir\"/" -e 's/LAUNCH_PROMPT_EOF_<suffix>/LAUNCH_PROMPT_EOF_q7z/g')
+launch=$(printf '%s\n' "$launch" | sed -e 's/_EOF_<suffix>/_EOF_q7z/g')
 record yes "wake and launch snippets found" "$([ -n "$wake" ] && [ -n "$launch" ] && echo yes || echo no)"
 # The prompt line is replaced with a prompt a shell would mangle, holding the
 # lines a planted text would use to close the heredoc early (the old fixed
@@ -329,7 +331,10 @@ hostile_name='toolbox #26: $(touch '"$tmp"'/pwned) `touch '"$tmp"'/pwned`'
 launch=$(printf '%s\n' "$launch" | awk -v n="$hostile_name" -v f="$tmp/prompt" '
 	$0 == "<context> <desc>" { print n; next }
 	$0 == "<prompt>" { while ((getline l < f) > 0) print l; next } { print }')
-record 0 "the launch's placeholders were filled" "$(printf '%s' "$launch" | grep -cE '^<context> <desc>$|^<prompt>$')"
+record 0 "the launch's placeholders were filled, but its dir" "$(printf '%s' "$launch" | grep -cE "^<context> <desc>\$|^<prompt>\$|<<'[A-Z_]*<suffix>'")"
+launch_at() { # launch_at <dir>: the launch with its dir line filled
+	printf '%s\n' "$launch" | awk -v d="$1" '$0 == "<launch dir>" { print d; next } { print }'
+}
 for sh in $shells; do
 	ln -sf "$tmp/pn-stub" "$pn_path"
 	rm -f "$STUB_DIR/pn-calls" "$STUB_DIR/wake-rc" "$STUB_DIR/adopt-fails"
@@ -349,10 +354,9 @@ for sh in $shells; do
 		"$(in_env "$sh" "$wake" | tr '\n' ' ' | sed 's/ $//')"
 	rm -f "$STUB_DIR/adopt-fails"
 	rm -f "$STUB_DIR/pn-stdin" "$tmp/pwned"
-	got=$(in_env "$sh" "launch_dir='$tmp/launch/real'
-$launch")
-	record "agy-0000000f|[antigravity][launch][--dir][$tmp/launch/real][--name][$hostile_name]" \
-		"$sh: launch: its handle and arguments, the name as written" "$got|$(tr -d '\n' <"$STUB_DIR/pn-args")"
+	got=$(in_env "$sh" "$(launch_at "$tmp/launch/it's \$HOME here")")
+	record "agy-0000000f|[antigravity][launch][--dir][$tmp/launch/it's \$HOME here][--name][$hostile_name]" \
+		"$sh: launch: its handle and arguments, an apostrophe in the dir and the name as written" "$got|$(tr -d '\n' <"$STUB_DIR/pn-args")"
 	record same "$sh: launch: the prompt arrives on stdin byte for byte, planted lines and all" \
 		"$(cmp -s "$tmp/prompt" "$STUB_DIR/pn-stdin" && echo same || echo differs)"
 	record no "$sh: launch: nothing in the name or the prompt runs" "$([ -e "$tmp/pwned" ] && echo ran || echo no)"
