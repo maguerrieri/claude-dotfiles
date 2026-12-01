@@ -206,6 +206,59 @@ edit b parent3
 commit "parent: touch b with no bump"
 both parent docs "child touches no plugin" 0 '^ok   no plugin touched$'
 
+# The parent is rebased onto a moved main (a registered stack's server-side
+# rebase: new commits, same changes), then gains a commit in the same file of
+# a with no bump, which its own PR against main doesn't need. The child, not
+# yet restacked, still carries the parent's old commits and touches only b:
+# merging it would change nothing in a, so neither form may gate a, though a
+# file the child carries from the parent still differs from the parent's now.
+branch rw-main main
+printf 'one\ntwo\nthree\nfour\nfive\nsix\n' >"$r/plugins/a/doc.txt"
+g add -A
+setver a 0.1.1
+commit "main: add a's doc"
+branch rw-parent
+printf 'one\nTWO\nthree\nfour\nfive\nsix\n' >"$r/plugins/a/doc.txt"
+g add -A
+setver a 0.2.0
+commit "parent: change a's doc, bump a"
+branch rw-child
+edit b child
+setver b 0.2.0
+commit "child: bump b"
+branch rw-parent2 rw-main
+echo moved >>"$r/README.md"
+g add -A
+commit "main moves on"
+g cherry-pick rw-parent >/dev/null
+printf 'one\nTWO\nthree\nfour\nFIVE\nsix\n' >"$r/plugins/a/doc.txt"
+g add -A
+commit "parent, rebased: change a's doc again, no bump"
+both rw-parent2 rw-child "parent rebased and moved, child not restacked" 0 \
+	'^ok   b: 0\.1\.0 -> 0\.2\.0$' ! '(^| )a:'
+
+# A branch that doesn't merge cleanly into its base can't land as it is, and CI
+# never runs on it: the local form judges what it changed since it forked.
+branch clash-base main
+printf 'base\n' >"$r/plugins/a/shared.txt"
+g add -A
+setver a 0.1.1
+commit "base: write a's shared file"
+branch clash main
+printf 'branch\n' >"$r/plugins/a/shared.txt"
+g add -A
+setver a 0.2.0
+commit "branch: write the same file differently"
+local_run clash-base clash
+expect "doesn't merge cleanly (local)" 0 "doesn't merge cleanly into" '^ok   a: 0\.1\.1 -> 0\.2\.0$'
+branch clash-nobump main
+printf 'branch\n' >"$r/plugins/a/shared.txt"
+g add -A
+commit "branch: write the same file differently, no bump"
+local_run clash-base clash-nobump
+expect "doesn't merge cleanly, no bump (local)" 1 "doesn't merge cleanly into" \
+	'^FAIL a: head version 0\.1\.0 is below base.s 0\.1\.1'
+
 # --- What the check is for ------------------------------------------------
 # A PR on main that touches a plugin without a bump fails.
 branch nobump main
@@ -328,7 +381,10 @@ code=$?
 expect "--merge whose second parent isn't the PR head" 1 "^FAIL .* isn't GitHub's merge of PR head"
 out=$(cd "$r" && python3 "$script" --merge "$merge" "$missing" 2>&1)
 code=$?
-expect "--merge with a PR head that isn't a commit here" 1 "^FAIL .* isn't GitHub's merge of PR head"
+expect "--merge with a PR head that isn't a commit here" 1 "^FAIL .* isn't GitHub's merge of PR head" \
+	're-running this run checks the same commit'
+local_run main no-such-branch
+expect "a ref that names no commit" 1 '^FAIL not a commit here: no-such-branch$'
 
 # --- No shared history: the two refs are compared directly --------------------
 g switch -q --orphan orphan

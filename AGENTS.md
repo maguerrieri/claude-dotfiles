@@ -428,8 +428,8 @@ an older merge base, so a parent's newer commits in another plugin read as the P
 (#436). A plugin only the base moved on isn't the PR's to bump, while a stacked PR still
 has to go above its parent's current version. A file moved from one plugin into another
 counts against both. Before pushing, run it as `python3 .github/scripts/check-plugin-versions
-origin/<base branch> HEAD`, which takes the branch's own change since it forked from the
-base and reads versions at the base as it is now. Its tests:
+origin/<base branch> HEAD`, which merges the branch into its base in memory and judges the
+result as CI judges GitHub's merge, so the two agree wherever CI can run. Its tests:
 `bash .github/scripts/test-check-plugin-versions.sh`.
 
 **External plugins.** A marketplace entry can source its plugin from another repo instead
