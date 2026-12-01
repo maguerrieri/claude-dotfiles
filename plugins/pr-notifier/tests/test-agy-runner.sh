@@ -32,7 +32,7 @@ unset CLAUDE_CODE_SESSION_ID CLAUDE_SESSION_ID CLAUDE_CONFIG_DIR CLAUDE_TICKET_W
 
 STUB=$tmp/stub
 export STUB HOME=$tmp/home PR_NOTIFIER_HOME=$tmp/state
-export PR_NOTIFIER_AGY=$tmp/bin/agy PR_NOTIFIER_AGY_CONFIG=$tmp/agy-config PR_NOTIFIER_AGY_START_WAIT=10
+export PR_NOTIFIER_AGY=$tmp/bin/agy PR_NOTIFIER_AGY_CONFIG=$tmp/agy-config PR_NOTIFIER_AGY_START_WAIT=10 PR_NOTIFIER_AGY_WAKE_RETRY=0
 # Linux's temp directory is /tmp, which the runner refuses for its state.
 export PR_NOTIFIER_AGY_TMP_OK=1
 mkdir -p "$tmp/bin"
@@ -101,10 +101,12 @@ exit "$rc"
 AGY_EOF
 
 # A stand-in for pr-notifier, for the runner alone: logs each call with the
-# CLAUDE_CONFIG_DIR it got and exits $STUB/cli.rc.
+# CLAUDE_CONFIG_DIR and turn mark it got and exits $STUB/cli.rc, or 1 once
+# for $STUB/cli.fail-once.
 cat >"$tmp/bin/fake-cli" <<'CLI_EOF'
 #!/usr/bin/env bash
-printf '%s|cfg=%s|sid=%s\n' "$*" "${CLAUDE_CONFIG_DIR-<unset>}" "${CLAUDE_CODE_SESSION_ID-<unset>}" >>"$STUB/cli.log"
+printf '%s|cfg=%s|sid=%s|turn=%s\n' "$*" "${CLAUDE_CONFIG_DIR-<unset>}" "${CLAUDE_CODE_SESSION_ID-<unset>}" "${PR_NOTIFIER_AGY_TURN-<unset>}" >>"$STUB/cli.log"
+if [ -f "$STUB/cli.fail-once" ]; then rm -f "$STUB/cli.fail-once"; exit 1; fi
 exit "$(cat "$STUB/cli.rc" 2>/dev/null || echo 0)"
 CLI_EOF
 
@@ -201,13 +203,17 @@ record "1|failed: launch refused inside an Antigravity turn" 'launch from inside
 	"$(out=$(printf x | PR_NOTIFIER_AGY_TURN=$h bash "$runner" launch --dir "$ws"); echo "$?|$out")"
 record "1|failed: adopt refused inside an Antigravity turn" 'adopt from inside a turn: refused' \
 	"$(out=$(PR_NOTIFIER_AGY_TURN=$h bash "$runner" adopt "$h" --spawner "$SID"); echo "$?|$out")"
+record "1|failed: deliver refused inside an Antigravity turn" 'deliver from inside a turn (a prompt of its own, under the target session rules): refused' \
+	"$(out=$(printf x | PR_NOTIFIER_AGY_TURN=$h bash "$runner" deliver "$h"); echo "$?|$out")"
+record "1|failed: turn refused inside an Antigravity turn" 'turn from inside a turn: refused' \
+	"$(out=$(printf x | PR_NOTIFIER_AGY_TURN=$h bash "$runner" turn "$h"); echo "$?|$out")"
 record '' 'and no --conversation on the first turn' "$(cat "$STUB/agy.conv.1")"
 record true 'running while its turn is' "$(bash "$runner" status "$h" | jq '.running')"
 release 1
 settled "$h" 1
 record 'ok|0|delivered' 'its turn ends: ok from exit 0, and the spawner woken' "$(rec "$h" '"\(.last.result)|\(.last.rc)|\(.last.spawner_wake)"')"
-record "wake claude $SID --turn-ended antigravity:$h --result ok|cfg=<unset>|sid=<unset>" \
-	'the turn-end wake: pr-notifier wake claude <spawner> --turn-ended, no Claude session vars' "$(cat "$STUB/cli.log")"
+record "wake claude $SID --turn-ended antigravity:$h --result ok|cfg=<unset>|sid=<unset>|turn=<unset>" \
+	"the turn-end wake: pr-notifier wake claude <spawner> --turn-ended, no Claude session vars and no turn's mark" "$(cat "$STUB/cli.log")"
 record false 'not running once it ended' "$(bash "$runner" status "$h" | jq '.running')"
 record 1 'status lists every launch' "$(bash "$runner" status | jq length)"
 record 700 'its state directory is private' "$(stat -c %a "$state" 2>/dev/null || stat -f %Lp "$state")"
@@ -244,6 +250,32 @@ record yes 'saying why' "$([[ $out == 'failed: '*'under /tmp'* ]] && echo yes ||
 out=$(printf '' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" launch --dir "$ws" 2>"$tmp/launch.err")
 record 1 'an empty first prompt: the turn never starts' "$?"
 record yes 'and launch says so, with the handle' "$([[ $out == 'failed: agy-'*'exited before its turn started'* ]] && echo yes || echo no)"
+record 1 'launch: a --plugin-root that is not a directory' "$(printf x | bash "$runner" launch --dir "$ws" --plugin-root "$tmp/nope" >/dev/null; echo $?)"
+
+# A relative --plugin-root is stored by its real path, as later turns start
+# from the notifier's check, at /; a session's root naming a cache directory
+# a plugin update has since pruned counts as none.
+reset
+mkdir -p "$tmp/rel-tw/.claude-plugin"
+echo '{"version":"0.49.0"}' >"$tmp/rel-tw/.claude-plugin/plugin.json"
+h=$(cd "$tmp" && launch --plugin-root rel-tw)
+record "$(cd -P "$tmp/rel-tw" && pwd -P)|0.49.0" 'a relative --plugin-root: stored by its real path, and read' "$(rec "$h" '"\(.plugin_root)|\(.plugin.current)"')"
+release 1
+settled "$h" 1
+h=$(CLAUDE_TICKET_WORKFLOW_ROOT=$tmp/pruned launch)
+record null 'a session root naming a directory since pruned: none' "$(rec "$h" '.plugin_root')"
+release 2
+settled "$h" 1
+
+# A briefing past any argument size limit reaches agy whole, on stdin, and
+# never in a command line.
+reset
+big=$(head -c 300000 /dev/zero | tr '\0' 'x')
+h=$(printf '%s' "$big" | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" launch --dir "$ws" 2>"$tmp/launch.err")
+record "0|yes|yes" 'a 300,000-character briefing: launched, whole on stdin, not in argv' \
+	"$?|$([ "$(head -c 300000 "$STUB/agy.prompt.1")" = "$big" ] && echo yes || echo no)|$([ "$(wc -c <"$STUB/agy.argv.1")" -lt 10000 ] && echo yes || echo no)"
+release 1
+settled "$h" 1
 
 # --- deliver -------------------------------------------------------------------------
 
@@ -302,13 +334,23 @@ printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/
 record 0 "deliver over a dead runner's lock: 0" "$?"
 release 7
 settled "$h" 7
-# A spawner wake that fails is recorded, not fatal.
+# A spawner wake that fails is tried again, twice at most, then recorded,
+# not fatal.
 echo 1 >"$STUB/cli.rc"
+n0=$(grep -c -- '--turn-ended' "$STUB/cli.log")
 printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
 release 8
 settled "$h" 8
-record failed "a turn-end wake that fails is recorded so" "$(rec "$h" '.last.spawner_wake')"
+record "failed|$((n0 + 3))" "a turn-end wake that keeps failing goes three times, and is recorded so" \
+	"$(rec "$h" '.last.spawner_wake')|$(grep -c -- '--turn-ended' "$STUB/cli.log")"
 echo 0 >"$STUB/cli.rc"
+: >"$STUB/cli.fail-once"
+n0=$(grep -c -- '--turn-ended' "$STUB/cli.log")
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+release 9
+settled "$h" 9
+record "delivered|$((n0 + 2))" "one that fails once (its event maybe never queued) lands on its second try" \
+	"$(rec "$h" '.last.spawner_wake')|$(grep -c -- '--turn-ended' "$STUB/cli.log")"
 
 # A slow start is no failure while the turn runs, and a turn that ran (exit 0
 # or 3) counted as started even with no init seen.
@@ -316,27 +358,27 @@ echo 2 >"$STUB/agy.slow"
 out=$(printf 'wake' | PR_NOTIFIER_AGY_START_WAIT=1 PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h")
 record "0|" 'a turn slower to show init than the wait: 0, since it is running' "$?|$out"
 rm -f "$STUB/agy.slow"
-release 9
-settled "$h" 9
+release 10
+settled "$h" 10
 record c0ffee00-0000-4000-8000-000000000001 'and its init is still recorded' "$(rec "$h" '.conversation_id')"
 echo 25 >"$STUB/agy.noise"
 printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
 record 0 'init after other lines: still seen' "$?"
-release 10
-settled "$h" 10
+release 11
+settled "$h" 11
 rm -f "$STUB/agy.noise"
 : >"$STUB/agy.noinit"
-: >"$STUB/release.11"
+: >"$STUB/release.12"
 printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
 record 0 'a turn that ran (exit 0) with no init: started' "$?"
-settled "$h" 11
+settled "$h" 12
 rm -f "$STUB/agy.noinit"
 
 # Its launch directory gone: 69, so the notifier drops the session.
 mv "$ws" "$ws.moved"
 out=$(printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h")
 record "69|its launch directory is gone" 'deliver to a session whose launch directory is gone: 69' "$?|$out"
-record 11 'and no turn starts' "$(turns)"
+record 12 'and no turn starts' "$(turns)"
 mv "$ws.moved" "$ws"
 
 # A pruned plugin directory: the turn-end wake goes through the stable path.
@@ -344,8 +386,8 @@ mkdir -p "$HOME/.local/bin"
 cp "$tmp/bin/fake-cli" "$HOME/.local/bin/pr-notifier"
 : >"$STUB/cli.log"
 printf 'wake' | PR_NOTIFIER_CLI=$tmp/gone/bin/pr-notifier bash "$runner" deliver "$h" >/dev/null
-release 12
-settled "$h" 12
+release 13
+settled "$h" 13
 record "wake claude $SID --turn-ended antigravity:$h --result ok" "a pruned CLI: the turn-end wake runs the stable path's" \
 	"$(cut -d'|' -f1 "$STUB/cli.log")"
 rm -f "$HOME/.local/bin/pr-notifier"
@@ -380,6 +422,13 @@ kill -9 "$(cat "$state/$h/lock/pid")" 2>/dev/null
 sleep 1
 printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
 record "75|$((n0 + 1))" 'its runner killed, its agy alive: 75, and no second agy' "$?|$(turns)"
+# Held past the turn's hard stop (an agy that outlived its alarm, or a pid
+# reused after a reboot): a failure, so the wake is retried and reported
+# stale in time, never held as busy for good; the lock stays.
+touch -t 202001010000 "$state/$h/lock"
+out=$(printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h")
+record "1|yes|$((n0 + 1))|yes" 'a lock held past its turn hard stop: a failure, saying so, with no second agy, and the lock kept' \
+	"$?|$([[ $out == *'past its turn'*'hard stop'* ]] && echo yes || echo no)|$(turns)|$([ -d "$state/$h/lock" ] && echo yes || echo no)"
 release "$((n0 + 1))"
 i=0
 while [ -n "$(pgrep -f "$tmp/bin/agy" 2>/dev/null)" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
@@ -418,13 +467,17 @@ out=$(printf 'wake' | bash "$runner" deliver "$h")
 record "1|its launch record can't be read" 'deliver to it: a failure, retried, never read as gone (69)' "$?|$out"
 
 # A first turn that ran but never showed a conversation id: nothing to resume
-# (69), now or later.
+# (69), now or later, so the launch fails, and its record says so.
 reset
 : >"$STUB/agy.noinit"
 : >"$STUB/release.1"
-h=$(launch --spawner "$SID")
-record 0 'a first turn that ran with no init: launched' "$?"
+out=$(launch --spawner "$SID")
+record 1 'a first turn that ran with no init (exit 0): the launch fails' "$?"
+h=${out#failed: }
+h=${h%%:*}
+record yes 'saying why, with the handle' "$([[ $out == "failed: agy-"*'without showing a conversation id'* ]] && echo yes || echo no)"
 settled "$h" 1
+record string 'and its launch record says it never started' "$(rec "$h" '.launch_failed | type')"
 rm -f "$STUB/agy.noinit"
 out=$(printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h")
 record "69|no conversation to resume: its first turn never showed one" 'then a deliver: 69' "$?|$out"
@@ -579,9 +632,10 @@ record yes 'under its own header' "$(head -n 1 "$STUB/prompt.1" | grep -q '^pr-n
 record null 'nothing is held now' "$(jq -c --arg k "antigravity:$h" '.pending[$k]' "$PR_NOTIFIER_HOME/state.json")"
 release 2
 settled "$h" 2
-out=$(bash "$cli" wake antigravity "$h")
-record "0|delivered" 'wake with no turn running: delivered (0)' "$?|$out"
+out=$(PR_NOTIFIER_AGY_TURN=agy-0000aaaa bash "$cli" wake antigravity "$h")
+record "0|delivered" "wake with no turn running: delivered (0), even from inside another session's turn (the notifier's wake text, never the caller's)" "$?|$out"
 record 3 'a turn of its own' "$(turns)"
+record '' "and that turn's agy gets its own mark only" "$(grep '^PR_NOTIFIER_AGY_TURN=agy-0000aaaa' "$STUB/agy.env.3")"
 release 3
 settled "$h" 3
 out=$(bash "$cli" wake antigravity agy-00000000)

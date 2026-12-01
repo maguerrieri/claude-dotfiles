@@ -28,8 +28,9 @@
 #
 # A handle is issued here, before the first turn, since agy reveals its
 # conversation id only once that turn is under way: agy-<8 hex>. Each turn is
-# `agy -p <prompt> [--conversation <id>] --output-format stream-json
-# --print-timeout <dur> --settings <allow list>`, run in the launch directory,
+# `agy -p '' --input-format stream-json [--conversation <id>] --output-format
+# stream-json --print-timeout <dur> --settings <allow list>`, its prompt on
+# stdin (never in a command line), run in the launch directory,
 # under a lock only one runner holds per conversation. Its outcome comes from
 # agy's exit code, never from its output: 0 ok, 3 timeout (agy's print
 # timeout fired; the conversation resumes), anything else failed. The only
@@ -61,6 +62,8 @@ state=${PR_NOTIFIER_AGY_HOME:-${PR_NOTIFIER_HOME:-$HOME/.local/state/pr-notifier
 agy_config=${PR_NOTIFIER_AGY_CONFIG:-$HOME/.gemini/config}
 start_wait=${PR_NOTIFIER_AGY_START_WAIT:-60}
 case $start_wait in '' | *[!0-9]*) start_wait=60 ;; esac
+wake_retry=${PR_NOTIFIER_AGY_WAKE_RETRY:-20} # seconds between tries of a failed turn-end wake
+case $wake_retry in '' | *[!0-9]*) wake_retry=20 ;; esac
 
 handle_re='^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
 session_re='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
@@ -69,10 +72,11 @@ version_re='^[0-9A-Za-z.+-]{1,40}$'
 rule_re='^[a-z_]+\(.{1,200}\)$' # a permission rule, such as command(npm test)
 # What a Claude Code session sets for what it starts. None of it may reach
 # agy, whose commands would otherwise act as the spawner (a `pr-notifier
-# subscribe` with no --session, say), or the turn-end wake.
+# subscribe` with no --session, say), or the turn-end wake. Nor may a turn's
+# own mark (PR_NOTIFIER_AGY_TURN), which only that turn's agy gets.
 session_vars=(CLAUDE_SESSION_ID CLAUDE_CODE_SESSION_ID CLAUDE_CODE_MESSAGING_SOCKET
 	CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_BRIDGE_SESSION_ID CLAUDE_CODE_CHILD_SESSION
-	CLAUDE_CODE_SESSION_ATTENDED CLAUDE_PID CLAUDECODE CLAUDE_JOB_DIR)
+	CLAUDE_CODE_SESSION_ATTENDED CLAUDE_PID CLAUDECODE CLAUDE_JOB_DIR PR_NOTIFIER_AGY_TURN)
 
 usage() {
 	sed -n '/^#   pr-notifier antigravity launch/,/^#       (the calling session, with its root, unless --spawner)/p' "$self" | sed 's/^#//' >&2
@@ -203,8 +207,10 @@ script_rules() { # script_rules <handle>: an allow rule per ticket-workflow scri
 	# none either, whichever way it was named (plugin_root falls back to the
 	# launch directory's own checkout, for the plugin check alone). And the
 	# notifier's stable path, for the child's own waits and subscriptions
-	# only: never its launch, adopt or wake, through which a child could
-	# start a turn under rules of its own choosing.
+	# only: never its antigravity commands, through which a child could start
+	# a turn under rules of its own choosing or with a prompt of its own
+	# (refuse_in_turn), nor wake, which carries no text and is left to agy's
+	# reviewers, as a Claude child's is to its own permission mode.
 	# The rules name only a root's real path, never a name a symlink could
 	# later point elsewhere, and a root whose name sits under the launch
 	# directory is skipped as well as one whose real path does.
@@ -226,8 +232,8 @@ script_rules() { # script_rules <handle>: an allow rule per ticket-workflow scri
 			[ -f "$f" ] && [ ! -L "$f" ] && echo "command(bash $f)"
 		done
 	done
-	# Not status, which lists every session's records, nor launch, adopt or
-	# wake (refuse_in_turn).
+	# Not status, which lists every session's records, nor the antigravity
+	# commands or wake (above).
 	for f in wait unwait subscribe unsubscribe; do
 		echo "command($HOME/.local/bin/pr-notifier $f)"
 	done
@@ -236,8 +242,11 @@ script_rules() { # script_rules <handle>: an allow rule per ticket-workflow scri
 refuse_in_turn() { # refuse_in_turn <what>: a command an Antigravity turn's own calls may never run
 	# Every turn marks agy's environment (PR_NOTIFIER_AGY_TURN), so a call the
 	# agent makes can't launch a session or adopt one, under rules of its
-	# own choosing. The allow list never names these, so such a call goes to
-	# agy's reviewers anyway; this is the second line.
+	# own choosing, nor run a turn itself (deliver, turn), with a prompt of
+	# its own under another session's rules. The allow list never names
+	# these, so such a call goes to agy's reviewers anyway; this is the
+	# second line. The notifier's own deliveries strip the mark
+	# (harness-antigravity.sh), since their prompt is a rendered wake.
 	[ -z "${PR_NOTIFIER_AGY_TURN:-}" ] || fail "$1 refused inside an Antigravity turn"
 }
 
@@ -264,14 +273,21 @@ wait_start() { # wait_start <handle> <turns before> <runner pid>: 0 once its tur
 	# failure while the turn goes on, or the wake would go again as a second
 	# turn); or the turn has already ended the way a turn that ran does (exit
 	# 0 or 3). A failure is a turn that ended any other way with no init, or
-	# a runner that never took the conversation.
+	# a runner that never took the conversation. A first turn (a launch) that
+	# ended without showing its conversation id is one too, however it ended:
+	# nothing could resume it, so a wake would only drop it.
 	local h=$1 before=$2 pid=$3 waited=0 rec
 	while :; do
 		rec=$(cat "$(record "$h")" 2>/dev/null) || rec='{}'
 		if [ "$(jq -r '.turns // 0' <<<"$rec")" -gt "$before" ]; then
-			if jq -e '(.turn.init_at // null) != null
-				or (.turn == null and ((.last.init_at // null) != null or .last.rc == 0 or .last.rc == 3))' <<<"$rec" >/dev/null; then
+			if jq -e --argjson first "$([ "$before" -eq 0 ] && echo true || echo false)" '(.turn.init_at // null) != null
+				or (.turn == null and ((.last.init_at // null) != null or .last.rc == 0 or .last.rc == 3)
+				    and (($first | not) or .conversation_id != null))' <<<"$rec" >/dev/null; then
 				return 0
+			fi
+			if [ "$before" -eq 0 ] && jq -e '.turn == null and .conversation_id == null' <<<"$rec" >/dev/null; then
+				echo "its first turn ended (agy exit $(jq -r '.last.rc // "?"' <<<"$rec")) without showing a conversation id, so nothing could resume it: $(jq -r '.last.error // "no error line"' <<<"$rec")"
+				return 1
 			fi
 			if jq -e '.turn == null' <<<"$rec" >/dev/null; then
 				echo "its turn ended (agy exit $(jq -r '.last.rc // "?"' <<<"$rec")) before it started: $(jq -r '.last.error // "no error line"' <<<"$rec")"
@@ -326,7 +342,10 @@ cmd_launch() {
 		--spawner) spawner=$2 ;;
 		--allow) rules+=("$2") ;;
 		--print-timeout) pt=$(dur "$2") || fail "--print-timeout '$2' isn't a duration (seconds, or a number with s, m or h)" ;;
-		--plugin-root) plugin_root=$2 ;;
+		--plugin-root)
+			plugin_root=$2
+			[ -d "$2" ] || fail "--plugin-root '$2' isn't a directory"
+			;;
 		*) usage ;;
 		esac
 		shift 2
@@ -348,6 +367,13 @@ cmd_launch() {
 		[[ $rule =~ $rule_re ]] && ! printf '%s' "$rule" | LC_ALL=C grep -q '[[:cntrl:]]' ||
 			fail "--allow '$rule' isn't a permission rule such as command(npm test)"
 	done
+	# Stored by its real path, as --dir is: later turns start from the
+	# notifier's check, which runs from /, so a relative one would name
+	# nothing there. A session's CLAUDE_TICKET_WORKFLOW_ROOT can name a cache
+	# directory a plugin update has since pruned: that counts as none.
+	if [ -n "$plugin_root" ]; then
+		plugin_root=$(cd -P "$plugin_root" 2>/dev/null && pwd -P) || plugin_root=
+	fi
 	if [ -z "$plugin_root" ] && [ -f "$dir/plugins/ticket-workflow/.claude-plugin/plugin.json" ]; then
 		plugin_root=$dir/plugins/ticket-workflow
 	fi
@@ -386,13 +412,19 @@ cmd_launch() {
 	pid=$(detach_turn "$h") || fail "can't start its runner"
 	why=$(wait_start "$h" 0 "$pid")
 	rc=$?
-	[ "$rc" -eq 0 ] || fail "$h: ${why:-another runner has its conversation}"
+	if [ "$rc" -ne 0 ]; then
+		# The handle stays, its runner.log with it, but its record says it
+		# never started, so status can't list it as a session to resume.
+		edit_record "$h" --arg w "${why:-another runner has its conversation}" '.launch_failed = $w'
+		fail "$h: ${why:-another runner has its conversation}"
+	fi
 	echo "$h"
 }
 
 cmd_deliver() {
-	local h=${1:-} before pid
+	local h=${1:-} before pid pt m
 	[ $# -eq 1 ] || usage
+	refuse_in_turn deliver
 	# No launch record (its state removed): nothing can wake it again (69).
 	known "$h" || { echo "no Antigravity session has the handle '$h'"; exit 69; }
 	private_state || { echo "$state can't be made private"; exit 1; }
@@ -402,6 +434,19 @@ cmd_deliver() {
 	# A turn is running: the wake waits for it, so two turns never share the
 	# conversation. pending tells the runner, at its turn's end, that one did.
 	if holder_live "$h"; then
+		# Past the turn's hard stop (its print timeout, five minutes more, and
+		# a minute's grace) the holder is no turn of ours: an agy that outlived
+		# its alarm, or a pid another process took since (a reboot). That is a
+		# failure, retried and in time reported stale, never a hold as busy
+		# for good. The lock stays: whatever holds it may still be running in
+		# the conversation.
+		pt=$(jq -r '.print_timeout // 3600' "$(record "$h")")
+		[[ $pt =~ ^[0-9]+$ ]] || pt=3600
+		m=$(((pt + 360 + 59) / 60))
+		if [ -n "$(find "$state/$h/lock" -maxdepth 0 -mmin +"$m" 2>/dev/null)" ]; then
+			echo "its conversation's lock has been held for over ${m}m, past its turn's hard stop (see $state/$h/runner.log)"
+			exit 1
+		fi
 		# A check retries a held wake every 15 seconds: logged once a turn.
 		[ -f "$state/$h/pending" ] || log "$h" "pending: a wake came during the turn"
 		: >"$state/$h/pending"
@@ -426,7 +471,8 @@ cmd_deliver() {
 }
 
 cmd_turn() {
-	local h=${1:-} d prompt conv settings pt dir args rc result err sp cfg out wrc word pending=no started n
+	local h=${1:-} d prompt conv settings pt dir args rc result err sp cfg out wrc word pending=no started n input tries
+	refuse_in_turn turn
 	[ $# -eq 1 ] && known "$h" || exit 1
 	d=$state/$h
 	# The prompt (the first one, or a wake's text) is read into memory only.
@@ -447,6 +493,11 @@ Harness: antigravity
 Session handle: $h"
 	fi
 	[ -z "$conv" ] || [[ $conv =~ $conv_re ]] || { log "$h" "turn-refused reason=bad-conversation-id"; exit 1; }
+	# The one stream-json message agy reads, built from stdin too, so the
+	# prompt is never in a command line or the environment, whatever its
+	# size. A turn never starts without it.
+	input=$(printf '%s' "$prompt" | jq -Rsc '{event: "user", message: {role: "user", content: .}}') && [ -n "$input" ] ||
+		{ log "$h" "turn-refused reason=unserializable-prompt"; exit 1; }
 	dir=$(jq -r '.dir' "$(record "$h")")
 	pt=$(jq -r '.print_timeout // 3600' "$(record "$h")")
 	settings=$(script_rules "$h" | jq -ncR --slurpfile r "$(record "$h")" \
@@ -459,34 +510,21 @@ Session handle: $h"
 	# would show it for the whole turn: agy takes it on stdin, as one
 	# stream-json message ({"event":"user","message":{"role":"user",
 	# "content":…}}, with -p '' and --input-format stream-json; tested on
-	# 1.5.20, a resumed conversation included). It reaches perl through the
-	# environment (this user's alone to read), and perl writes it into a
-	# pipe from a forked child, drops it from the environment, and execs agy
-	# with the pipe as stdin.
+	# 1.5.20, a resumed conversation included). printf, a builtin, writes it
+	# into the pipe that every step of the exec chain passes on to agy as
+	# stdin.
 	args=(-p '' --input-format stream-json --output-format stream-json --print-timeout "${pt}s" --settings "$settings")
 	[ -z "$conv" ] || args+=(--conversation "$conv")
-	local env_cmd=(env) v input
+	local env_cmd=(env) v
 	for v in "${session_vars[@]}"; do env_cmd+=(-u "$v"); done
 	env_cmd+=("PR_NOTIFIER_AGY_TURN=$h") # refuse_in_turn
-	input=$(jq -cn --arg m "$prompt" '{event: "user", message: {role: "user", content: $m}}')
 	# agy's own print timeout ends the turn; a hard stop five minutes past it
 	# keeps a hung agy from holding the conversation for good. Every step
 	# execs, so the pid sh writes to the lock is agy's own (holder_live).
-	(cd "$dir" && export AGY_RUNNER_INPUT="$input" && exec sh -c 'echo $$ >"$1"; shift; exec "$@"' sh "$d/lock/agy-pid" \
-		"${env_cmd[@]}" perl -e '
-			my $t = shift;
-			pipe(my $r, my $w) or die "pipe: $!\n";
-			my $p = fork;
-			defined $p or die "fork: $!\n";
-			if ($p == 0) { close $r; print $w $ENV{AGY_RUNNER_INPUT}, "\n"; close $w; exit 0 }
-			close $w;
-			open(STDIN, "<&", $r) or die "stdin: $!\n";
-			close $r;
-			delete $ENV{AGY_RUNNER_INPUT};
-			alarm $t;
-			exec @ARGV or die "exec: $!\n";' $((pt + 300)) \
+	printf '%s\n' "$input" | (cd "$dir" && exec sh -c 'echo $$ >"$1"; shift; exec "$@"' sh "$d/lock/agy-pid" \
+		"${env_cmd[@]}" perl -e 'alarm shift; exec @ARGV or die "exec: $!\n"' $((pt + 300)) \
 		"$agy_bin" "${args[@]}" 2>"$d/turn.err") | watch_init "$h"
-	rc=${PIPESTATUS[0]}
+	rc=${PIPESTATUS[1]}
 	# The exit code decides, except that 0 can't tell a finished turn from
 	# one print mode cut off (#418): there the result event's denied_actions
 	# does (watch_init), and the turn is cutoff.
@@ -521,11 +559,22 @@ Session handle: $h"
 	word=none
 	if [ -n "$sp" ]; then
 		# The turn-end wake, which also delivers what this conversation holds
-		# (pending). Its answer is its exit code.
-		out=$(run_cli "$cfg" wake claude "$sp" --turn-ended "antigravity:$h" --result "$result" 2>&1)
-		wrc=$?
+		# (pending). Its answer is its exit code. A failure may have come
+		# before its event was queued (the notifier's lock never free, say),
+		# when nothing would ever retry it, so it goes again, twice at most.
+		# One that was queued and failed only coalesces with itself, and
+		# waits out any backoff the first set.
+		tries=0
+		while :; do
+			out=$(run_cli "$cfg" wake claude "$sp" --turn-ended "antigravity:$h" --result "$result" 2>&1)
+			wrc=$?
+			tries=$((tries + 1))
+			case $wrc in 0 | 75 | 69 | 2) break ;; esac
+			log "$h" "spawner-wake-failed rc=$wrc try=$tries detail=$(printf '%s' "$out" | head -n 1 | head -c 200 | jq -Rrs '@json')"
+			[ "$tries" -lt 3 ] || break
+			sleep "$wake_retry"
+		done
 		case $wrc in 0) word=delivered ;; 75) word=queued ;; 69) word=dropped ;; *) word=failed ;; esac
-		[ "$wrc" -eq 0 ] || [ "$wrc" -eq 75 ] || log "$h" "spawner-wake-failed rc=$wrc detail=$(printf '%s' "$out" | head -n 1 | head -c 200 | jq -Rrs '@json')"
 	elif [ "$pending" = yes ]; then
 		# No spawner to wake, so no turn-end wake to carry the pending one: a
 		# check delivers it (or the next one, if one is running now).
