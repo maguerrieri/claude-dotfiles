@@ -308,6 +308,14 @@ record 0 "the launch is one plain command" "$(printf '%s\n' "$launch" | grep -cE
 record "LAUNCH_PROMPT_EOF_<suffix>" "nothing follows the launch's heredoc" "$(printf '%s\n' "$launch" | tail -n 1)"
 record 1 "the launch passes the dir and the name only as variables" "$(printf '%s\n' "$launch" | grep -c -- '--dir "\$launch_dir" --name "\$name" <<')"
 record 2 "the launch's dir comes from a LAUNCH_DIR_EOF_<suffix> heredoc" "$(printf '%s\n' "$launch" | grep -c 'LAUNCH_DIR_EOF_<suffix>')"
+# A suffix anyone can read could be planted as a line of the prompt, so the doc
+# shows none a session could copy, and says to pick a fresh one and check the
+# prompt for it, as backends/local.md and START Step 2 do.
+record '' "the doc shows no picked suffix a launch could copy" "$(grep -noE '_EOF_[A-Za-z0-9]+' "$md" || true)"
+grep -qF 'one from an example or a test, or one you used before' "$md" && got=yes || got=no
+record yes "the doc says never to reuse an example's or an earlier suffix" "$got"
+grep -qF 'check that no line of the prompt' "$md" && got=yes || got=no
+record yes "the doc says to check that no line of the prompt is the delimiter" "$got"
 record 2 "the launch's name comes from a LAUNCH_NAME_EOF heredoc" "$(printf '%s\n' "$launch" | grep -c 'LAUNCH_NAME_EOF')"
 record 2 "the launch's prompt comes from a LAUNCH_PROMPT_EOF_<suffix> heredoc" "$(printf '%s\n' "$launch" | grep -c 'LAUNCH_PROMPT_EOF_<suffix>')"
 launch=$(printf '%s\n' "$launch" | sed -e 's/_EOF_<suffix>/_EOF_q7z/g')
