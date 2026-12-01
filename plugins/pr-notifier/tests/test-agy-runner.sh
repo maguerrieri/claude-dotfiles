@@ -646,8 +646,24 @@ echo '{}' >"$PR_NOTIFIER_AGY_CONFIG/plugins/plugins.json"
 h=$(CLAUDE_TICKET_WORKFLOW_ROOT=$tmp/tw launch)
 record 'not-installed|true|yes' "a plugins.json and no folder: not-installed, the plugins.json noted, and the launch says what it may load" \
 	"$(rec "$h" '"\(.plugin.state)|\(.plugin.plugins_json)"')|$(grep -q "a plugins.json there may register one elsewhere, which agy loads and this check can't see" "$tmp/launch.err" && echo yes || echo no)"
+record '[]' 'no global rule files: none recorded' "$(rec "$h" '.global_rules | tojson')"
 release 6
 settled "$h" 1
+# agy's global rule files, which steer every turn: the record names the ones
+# there, by path, and never holds what they say. Another name under
+# config/rules isn't one agy loads.
+g=$(dirname "$PR_NOTIFIER_AGY_CONFIG")
+mkdir -p "$PR_NOTIFIER_AGY_CONFIG/rules"
+echo 'RULE-TEXT-ONE' >"$g/AGENTS.md"
+echo 'RULE-TEXT-TWO' >"$PR_NOTIFIER_AGY_CONFIG/rules/AGENTS.md"
+echo 'RULE-TEXT-THREE' >"$PR_NOTIFIER_AGY_CONFIG/rules/other.md"
+h=$(CLAUDE_TICKET_WORKFLOW_ROOT=$tmp/tw launch)
+record "[\"$g/AGENTS.md\",\"$PR_NOTIFIER_AGY_CONFIG/rules/AGENTS.md\"]|0|no" \
+	"global rule files: the two agy loads are named, by path only; no warning; none of their text kept" \
+	"$(rec "$h" '.global_rules | tojson')|$(grep -c 'AGENTS' "$tmp/launch.err")|$(grep -rq 'RULE-TEXT' "$state" && echo yes || echo no)"
+release 7
+settled "$h" 1
+rm -f "$g/AGENTS.md" "$PR_NOTIFIER_AGY_CONFIG/rules/AGENTS.md" "$PR_NOTIFIER_AGY_CONFIG/rules/other.md"
 
 # --- pr-notifier wake, end to end ------------------------------------------------------
 

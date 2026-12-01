@@ -882,6 +882,13 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   anything but `match` goes ahead and says so on stderr: `agy` still loads that install's
   skills and hooks into every turn, which the runner can't choose, so the child follows the
   install's skill text, and that text's script calls get reviewed rather than run.
+- **Global rule files** steer a child too: `agy` loads `~/.gemini/GEMINI.md`,
+  `~/.gemini/AGENTS.md`, and `GEMINI.md`, `AGENTS.md` and `rules/AGENTS.md` under its config
+  directory into every turn, whoever wrote them (tested on 1.5.20; another name under
+  `rules/` isn't loaded). That is the trust a Claude session gives its user's own
+  `CLAUDE.md`, so the runner neither refuses nor warns. It records which of those paths
+  exist, at launch and each turn, as `global_rules` in the launch record, by path only and
+  never their contents, so a spawner can see what else steers its child.
 
 ## The usage-limit reset wake (#367)
 

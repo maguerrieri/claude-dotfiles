@@ -215,6 +215,21 @@ check_plugin() { # check_plugin <handle>: records the installed ticket-workflow'
 		 + (if $d == "" then {} else {differs: ($d | split("\n") | map(select(. != "")) | .[0:20])} end)'
 }
 
+note_rules() { # note_rules <handle>: records which of agy's global rule files exist, by path only
+	# agy loads each of these into every turn beside the skills and hooks,
+	# whoever wrote it (tested on 1.5.20 for #374; another name under
+	# config/rules isn't loaded). That is the trust a Claude session gives
+	# its user's CLAUDE.md, so nothing is refused or warned of; the record
+	# only lets a spawner see what steers its child. Never their contents.
+	local g f found=
+	g=$(dirname "$agy_config")
+	for f in "$g/GEMINI.md" "$g/AGENTS.md" "$agy_config/GEMINI.md" "$agy_config/AGENTS.md" "$agy_config/rules/AGENTS.md"; do
+		[ ! -e "$f" ] || found="$found$f
+"
+	done
+	edit_record "$1" --arg f "$found" '.global_rules = ($f | split("\n") | map(select(. != "")))'
+}
+
 script_rules() { # script_rules <handle>: an allow rule per ticket-workflow script the child may run, one a line
 	# START runs the workflow's own scripts as `bash <root>/scripts/<name>.sh`,
 	# which `command(git)` and `command(gh)` don't match, so each went to
@@ -430,6 +445,7 @@ cmd_launch() {
 	# The launch goes ahead: agy still loads that install's skills and hooks
 	# into every turn, and only its scripts lose their allow rules.
 	check_plugin "$h"
+	note_rules "$h"
 	st=$(jq -r '.plugin.state // "unknown"' "$(record "$h")")
 	case $st in
 	match) ;;
@@ -516,6 +532,7 @@ cmd_turn() {
 	take_lock "$h" || { log "$h" "turn-refused reason=locked"; exit 75; }
 	trap 'rm -rf "$d/lock"' EXIT
 	check_plugin "$h"
+	note_rules "$h"
 	conv=$(jq -r '.conversation_id // empty' "$(record "$h")")
 	# The launch prompt's last two lines name this conversation as the
 	# notifier knows it, the directives ticket-workflow's foreign-implementer
