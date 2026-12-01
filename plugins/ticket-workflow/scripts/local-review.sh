@@ -87,19 +87,21 @@
 # this script would read and pass on. It has no switch to
 # leave its MCP servers and plugins out of one run, so it runs only while
 # `agy mcp list` shows none and `agy plugin list --json` shows none, or this
-# repository's ticket-workflow alone (#400): installed at
+# repository's ticket-workflow alone (#400), with no plugins.json in agy's
+# config and no folder in its plugins directory that list doesn't name, since
+# agy may load either unlisted. That one must be installed at
 # ~/.gemini/config/plugins/ticket-workflow, with no link or special file in
 # it, and byte for byte plugins/ticket-workflow as a commit on this
 # repository's default branch holds it, found through git in the repository
 # under review (its origin/HEAD) or in the clone of this repository Claude Code
-# keeps beside the plugin cache this script runs from. Any version that commit
-# holds will do, the one it was installed from, so a release doesn't stale the
-# install. That version must also bring agy nothing but its manifests, its
-# skills and its role hooks, which do nothing in a conversation with no role
-# marker, as a reviewer's is (the comment above agy_plugin_check says what is
-# allowed and why). And no PATH entry the reviewer's terminal could write
-# reaches agy, which runs that hook's `bash` and its own gate's shell through
-# PATH, outside the sandbox.
+# keeps beside the plugin cache this script runs from. Any version that
+# history holds will do, the one it was installed from, so a release doesn't
+# stale the install. That version must also bring agy nothing but its
+# manifests, its skills and its role hooks, which do nothing in a conversation
+# with no role marker, as a reviewer's is (the comment above agy_plugin_check
+# says what is allowed and why). And no PATH entry the reviewer's terminal
+# could write reaches agy, which finds that hook's `bash` through PATH, and
+# may find its gate's shell that way too, outside the sandbox.
 # Each CLI itself still runs as this user, with its own login, under
 # `env -i` with only the variables a CLI needs to find its login and config
 # and to reach its API (HOME, PATH, the locale, TMPDIR, CODEX_HOME, the XDG
@@ -570,13 +572,28 @@ EOF
 	return 1
 }
 agy_plugin_check() { # unavailable unless agy has no plugin, or ticket-workflow alone as shipped
-	local listing n named name lpath real top_entries e k keys cmds ver lver clone
+	local listing n named name lpath real top_entries e k keys cmds ver lver clone pdir unlisted
 	# Nothing of the listing is shown but names, versions and sources that are
 	# plain words: a plugin's listing can carry its servers' settings.
 	listing=$(cd / && env -i "${envs[@]}" "$found" plugin list --json 2>/dev/null) ||
 		unavailable "'agy plugin list --json' failed, so which plugins would run beside the reviewer is unknown"
 	n=$(printf '%s' "$listing" | jq -r 'if type == "array" and all(.[]; type == "object") then length else "x" end' 2>/dev/null)
 	case $n in '' | *[!0-9]*) unavailable "'agy plugin list --json' printed no list of plugins" ;; esac
+	# agy also loads a plugin a plugins.json in its config registers from
+	# another folder, and any plugin folder it finds in its plugins directory,
+	# and its list may show neither (its docs say only that it lists what was
+	# installed). So there is no plugins.json, and the plugins directory holds
+	# no folder or link the list doesn't name.
+	pdir="$home/$(dirname "$tw_install")"
+	[ ! -e "$(dirname "$pdir")/plugins.json" ] && [ ! -L "$(dirname "$pdir")/plugins.json" ] ||
+		unavailable "agy's config has a plugins.json ($(dirname "$pdir")/plugins.json), which can register plugins its plugin list may not show; it reviews only without one"
+	unlisted=$(cd / && find -H "$pdir" -mindepth 1 -maxdepth 1 \( -type d -o -type l \) -print 2>/dev/null |
+		LR_DIR="$pdir/" awk '{ print substr($0, length(ENVIRON["LR_DIR"]) + 1) }' |
+		LR_NAMES="$(printf '%s' "$listing" | jq -r '.[].name | strings' 2>/dev/null)" awk '
+			BEGIN { n = split(ENVIRON["LR_NAMES"], l, "\n"); for (i = 1; i <= n; i++) listed[l[i]] = 1 }
+			!($0 in listed) { gsub(/[^A-Za-z0-9._+-]/, ""); print }' | LC_ALL=C sort | paste -sd, - | sed 's/,/, /g')
+	[ -z "$unlisted" ] ||
+		unavailable "agy's plugins directory ($pdir) holds folders its plugin list doesn't name ($unlisted), which it may load beside the reviewer; it reviews only when the list names everything there"
 	[ "$n" -gt 0 ] || return 0
 	named=$(printf '%s' "$listing" | jq -r '
 		def tok($re): if type == "string" and test($re) then . else null end;

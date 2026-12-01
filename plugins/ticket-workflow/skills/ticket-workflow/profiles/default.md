@@ -931,7 +931,9 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     `--sandbox` confines only its terminal (its own `read_file` and `search_web` reached past it
     in a test), so a hook lets it use the terminal alone, never to leave the sandbox. It runs with
     no MCP server, and with no plugin but ticket-workflow, since a plugin's hooks and servers run
-    outside the sandbox: installed by `agy plugin install` in the home directory, with no link
+    outside the sandbox (nor a `plugins.json` in agy's config, or a folder in its plugins
+    directory that `agy plugin list` doesn't name, either of which agy may load unlisted):
+    ticket-workflow installed by `agy plugin install` in the home directory, with no link
     in it, and byte for byte `plugins/ticket-workflow` as a commit on this repository's default
     branch holds it, any version, so a release doesn't stale the install. That history is read
     through git, from the repository under review's `origin/HEAD` or from the clone of this
