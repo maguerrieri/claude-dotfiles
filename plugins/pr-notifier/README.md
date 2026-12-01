@@ -673,10 +673,12 @@ doesn't reach:
   session can't be woken again, so the notifier dropped it with its records; a spawner
   re-spawns from the pushed branch rather than retrying). The answer comes from what
   delivery did, never from its log or a harness's output: `delivered` only when a wake
-  carried the event; dropped when the session was dropped instead; `failed` when a
-  failure was counted or a backoff from earlier ones is in force, or when the session's
+  carried the event; dropped when the session was dropped instead; `failed` when a wake
+  failure was counted (a refused resume, a harness's failed delivery) or a wake backoff
+  from earlier ones is in force, or when the session's
   root lists no such session (held for `hold_bound` in case a row comes back, as any such
-  session is); anything else held is `queued`. A failed or queued event stays held, unless
+  session is); anything else held is `queued`, a relay that failed or went unconfirmed
+  included, since a check retries it and the stop-then-resume fallback goes on as before. A failed or queued event stays held, unless
   its session was dropped, and is retried as any other is. `queued` with no check for
   `wait_liveness` says on stderr that the wake waits for one.
 - **Held events coalesce.** A held event of the same kind about the same session and PR is
@@ -721,8 +723,14 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
 - **Launch** issues the session's handle, `agy-<8 hex>`, before the first turn, since
   `agy` reveals its conversation id only once that turn is under way, writes its launch
   record, starts the first turn with the prompt on stdin, and prints the handle once the
-  turn is seen to start (exit 0), or `failed: <why>` (1). The spawner defaults to the
-  launching session (`CLAUDE_CODE_SESSION_ID`), with its root. The runner appends two
+  turn is seen to start (exit 0), or `failed: <why>` (1). A first turn that ends without
+  showing its conversation id is a failed launch too, since nothing could resume it. A
+  failed launch's record keeps its handle and log, with `launch_failed` saying why. The
+  spawner defaults to the launching session (`CLAUDE_CODE_SESSION_ID`), with its root,
+  and the plugin root (`--plugin-root`, else `CLAUDE_TICKET_WORKFLOW_ROOT`) is stored by
+  its real path, since later turns start from the notifier's check, at `/`. One that
+  names no directory is refused when given as `--plugin-root`, and counts as none when it
+  comes from the environment (a cache directory a plugin update has pruned). The runner appends two
   lines to the first prompt only, `Harness: antigravity` and `Session handle: <handle>`,
   the directives ticket-workflow's foreign-implementer skill (#393) reads, since nobody
   else knows the handle in time. `status` prints the launch record, or every one, as JSON,
@@ -732,10 +740,11 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
 - **Adopt.** A turn's end wakes the session the launch record names as spawner, so a new
   spawner taking a session over (a fresh coordinator for an epic, say) first runs
   `antigravity adopt <handle>`, which records the calling session, with its root, or
-  `--spawner`'s, and then wakes it. A turn running then wakes the new spawner when it
-  ends, since each turn's end reads the record afresh.
-- **Each turn** is `agy -p <prompt> [--conversation <id>] --output-format stream-json
-  --print-timeout <dur> --settings <allow list>`, run in the launch directory as its own
+  `--spawner`'s. It wakes no one itself: the next turn's end wakes the new spawner, a
+  turn running now included, since each turn's end reads the record afresh.
+- **Each turn** is `agy -p '' --input-format stream-json [--conversation <id>]
+  --output-format stream-json --print-timeout <dur> --settings <allow list>`, its prompt
+  on stdin (*The prompt's path*, below), run in the launch directory as its own
   session (`setsid`), with none of a Claude session's variables (`CLAUDE_CODE_SESSION_ID`,
   `CLAUDE_SESSION_ID`, the messaging socket and token, and the rest the notifier strips
   from its own `claude` calls), so neither a `pr-notifier wait` with no `--session` nor a
@@ -748,12 +757,16 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   spawner's own, never a copy under the
   launch directory, such as `.agents/plugins/` or its own checkout, which the agent can
   write without review) and the notifier's stable path for `wait`, `unwait`, `subscribe`,
-  and `unsubscribe` only, never `status` (every session's records), `antigravity` or `wake`, through which a child
-  could start a turn under rules of its own choosing (#417). Each turn also sets
-  `PR_NOTIFIER_AGY_TURN` in `agy`'s environment: with it set, `antigravity launch` and
-  `adopt` refuse to run, and `subscribe`, `unsubscribe`, `wait` and `unwait` accept only
+  and `unsubscribe` only, never `status` (every session's records), `antigravity`, through
+  which a child could start a turn under rules or with a prompt of its own choosing
+  (#417), or `wake`, which carries no text and so is left to `agy`'s reviewers, as a Claude
+  child's is to its permission mode. Each turn also sets
+  `PR_NOTIFIER_AGY_TURN` in `agy`'s environment: with it set, `antigravity launch`,
+  `adopt`, `deliver` and `turn` refuse to run, and `subscribe`, `unsubscribe`, `wait` and `unwait` accept only
   the turn's own session (`--harness antigravity --session <its handle>`), never its
-  spawner's or anyone else's. The script rules name each root's real path only, and skip a
+  spawner's or anyone else's. The notifier's own deliveries drop the mark, since their
+  prompt is its rendered wake, and so does everything the notifier and the runner start
+  (a Claude resume, the turn-end wake), so it never outlives its turn. The script rules name each root's real path only, and skip a
   root whose name or real path is under the launch directory. So a child needs the global install (`agy plugin install`,
   the form the owner chose on #374): a copy loaded from the launch directory's
   `.agents/plugins/` still gives it the skill and the hooks, but its script calls get no
@@ -816,18 +829,26 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   directory gone, its launch record gone, or no conversation id, its first turn having
   ended without showing one. A conversation `agy` no longer has can't be told by exit code
   from any other failure, so it is retried hourly and reported stale, never dropped. A
-  session held because its turn is running isn't reported stale, however long the turn.
+  session held because its turn is running isn't reported stale, however long the turn,
+  up to the turn's hard stop (its print timeout and five minutes) and a minute's grace.
+  A conversation's lock held past that is no turn of the runner's (an `agy` that outlived
+  its alarm, or its pid taken by another `agy` after a reboot), so deliver answers it as a
+  failure, retried and in time reported stale, and leaves the lock where it is.
 - **The prompt's path.** A prompt (a briefing, or a wake's text) is never in a command
   line, where any local user's `ps` would show it for the whole turn. It reaches the
   runner on stdin and is kept in memory only. `agy` takes it on stdin too: `-p ''` with
   `--input-format stream-json` and one message, `{"event":"user","message":{"role":"user",
   "content":"…"}}` (its schema isn't documented; found by probing 1.5.20, and tested live,
-  a resumed conversation and multi-line content included). The runner passes it to
-  `perl` in the exec chain through the environment, which only this user can read, and
-  `perl` writes it into a pipe from a forked child, drops it from the environment, and
-  execs `agy` with that pipe as stdin.
+  a resumed conversation and multi-line content included). The runner builds that line
+  from stdin too, and `printf`, a shell builtin, writes it into the pipe every step of the
+  exec chain hands on to `agy` as stdin, so a briefing of any size goes whole, never in a
+  command line or the environment, and a turn never starts without it.
 - **The turn-end wake** runs the CLI the turn started from, or the stable path once a
-  plugin update has pruned that version's directory during a turn of up to six hours.
+  plugin update has pruned that version's directory during a turn of up to six hours. One
+  that fails goes again 20 seconds later, twice at most (`PR_NOTIFIER_AGY_WAKE_RETRY`),
+  since a failure can come before its event was queued (the notifier's lock never
+  free), when nothing else would retry it; one that was queued only coalesces with itself
+  and waits out any backoff.
 - **State**: one directory per user, `$PR_NOTIFIER_HOME/antigravity`, mode 700, this
   user's and not a symlink, and never under `/tmp`, which `agy`'s sandboxed terminal can
   write to and swap a file for a symlink in. Per handle: `record.json` (the launch

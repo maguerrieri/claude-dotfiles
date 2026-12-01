@@ -1503,7 +1503,8 @@ pr_unreadable() { # pr_unreadable <ref>: after a failed read
 # check (check is also run by hand from a session, as a test hook).
 session_vars=(CLAUDE_SESSION_ID CLAUDE_CODE_SESSION_ID CLAUDE_CODE_MESSAGING_SOCKET
 	CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_BRIDGE_SESSION_ID CLAUDE_CODE_CHILD_SESSION
-	CLAUDE_CODE_SESSION_ATTENDED CLAUDE_PID CLAUDECODE CLAUDE_JOB_DIR)
+	CLAUDE_CODE_SESSION_ATTENDED CLAUDE_PID CLAUDECODE CLAUDE_JOB_DIR
+	PR_NOTIFIER_AGY_TURN) # an Antigravity turn's mark (agy-runner.sh): never passed on to a session this starts
 claude_timeout=120 # no claude call holds the lock longer than this
 
 # Every claude call runs from /, which must stay untrusted. A --resume that

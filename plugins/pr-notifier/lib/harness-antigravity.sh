@@ -27,5 +27,8 @@ handle_ok_antigravity() { # handle_ok_antigravity <handle>: 0 when the runner la
 }
 
 deliver_antigravity() { # deliver_antigravity <key> <wake file>: the wake text, as the next turn's prompt, on stdin
-	PR_NOTIFIER_CLI=$root/bin/pr-notifier bash "$agy_runner" deliver "${1#antigravity:}" <"$2"
+	# Its prompt is the notifier's rendered wake, never a caller's text, so
+	# it runs even from a notifier command started inside a turn: the turn's
+	# mark, which makes the runner refuse to deliver, is dropped here.
+	env -u PR_NOTIFIER_AGY_TURN PR_NOTIFIER_CLI="$root/bin/pr-notifier" bash "$agy_runner" deliver "${1#antigravity:}" <"$2"
 }
