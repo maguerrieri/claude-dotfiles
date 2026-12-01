@@ -892,8 +892,11 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
       whether to rotate anything.
     - `unavailable: <cause>` (6): the reviewer's own setup can't run a review here: it isn't
       installed, or isn't logged in (Codex), its install sits where its sandbox can't run it, or
-      `agy` has MCP servers, plugins or no usable jq for its gate. Each is checked before the
-      review, from `/`, never read from what a run printed.
+      `agy` has MCP servers, a plugin other than this repository's ticket-workflow as shipped
+      (below), or no usable jq for its gate. Each is checked before the
+      review, from `/`, never read from what a run printed. The cause names what was found
+      (each plugin's name, with the version and source agy lists), so the `Local review:`
+      line's `<cause>` can quote it.
     - `refused: <why>` (7): the change's files can't make the reviewer's copy (two paths landing
       on one file, names differing only in case), or something failed that the script can't
       attribute.
@@ -926,8 +929,17 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     starts, with its connectors, browser, plugins, hooks and web search off, no approvals, and
     never `--trust`, which would persist trust in the owner's Codex config. Antigravity's
     `--sandbox` confines only its terminal (its own `read_file` and `search_web` reached past it
-    in a test), so a hook lets it use the terminal alone, never to leave the sandbox, and it runs
-    only with no MCP servers or plugins configured. That terminal can still read and write `/tmp`,
+    in a test), so a hook lets it use the terminal alone, never to leave the sandbox. It runs with
+    no MCP server, and with no plugin but ticket-workflow, since a plugin's hooks and servers run
+    outside the sandbox: installed by `agy plugin install` in the home directory, with no link
+    in it, and byte for byte `plugins/ticket-workflow` as a commit on this repository's default
+    branch holds it, any version, so a release doesn't stale the install. That history is read
+    through git, from the repository under review's `origin/HEAD` or from the clone of this
+    repository Claude Code keeps beside its plugin cache, never from a working tree or a commit
+    the change holds. The version must also bring agy nothing beyond its manifests, its skills
+    and the role hooks, which do nothing in a conversation with no role marker, as a reviewer's
+    is: no MCP config, rules, subagents or tools, and no other hook command. The script's
+    header says why each is checked. That terminal can still read and write `/tmp`,
     so it can read what other processes leave there. So every review's output directory, a Codex
     review's included (an agy review beside it could reach it), is a private one in the user's
     cache, which that terminal can't reach, and an `--out` in a shared temporary directory is
@@ -939,7 +951,8 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     environment variables and replace refs ignored, and its diff with `--text`, so a hook the
     checkout runs on `cd` can't point the reads at another repository and the change's
     `.gitattributes` can't turn its own diff into "binary files differ". The reviewer's `PATH`
-    drops relative entries and any inside the repository; a login or config directory it gets
+    drops relative entries, any inside the repository, and any in a shared temporary directory,
+    where Antigravity's terminal could plant a command its hooks run; a login or config directory it gets
     that points into the repository, or is given as a relative path, refuses the call, and so
     does a reviewer binary that is relative or sits in the repository, or whose links can't be
     followed. Codex's install can't sit inside the home directory, whose files its profile would
