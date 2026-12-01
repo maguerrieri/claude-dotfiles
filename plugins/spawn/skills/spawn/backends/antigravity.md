@@ -163,8 +163,8 @@ the same moment each start a conversation: fan a unit out from one session at
 a time.
 
 `<launch dir>` is the path the launch-dir pipeline printed (above), on its own
-line between the delimiters. `<suffix>` is a few random letters you pick as
-you write the command, as for the launch's prompt below. An empty path prints
+line between the delimiters. `<suffix>` is one you pick as you write the
+command, by the launch's rules below (*The delimiters are yours*). An empty path prints
 `lookup failed:`, since under zsh `cd ""` would otherwise land in the current
 directory. The `cd` prints nothing even where a `chpwd` hook or `CDPATH` would,
 so `dir` holds the path alone. `<prefix>` is the unit's name prefix, on its own line: a name can
@@ -272,11 +272,20 @@ LAUNCH_PROMPT_EOF_<suffix>
   passes; the prompt goes on the runner's stdin, so it is never a shell
   argument, and the runner keeps it off every command line from there on,
   `agy`'s included (it hands `agy` the prompt on stdin), so no `ps` shows it.
-- **`<suffix>`** is a few random letters you pick as you write the command
-  (`LAUNCH_PROMPT_EOF_q7z`), the same in each delimiter's two places, so no
-  line of a prompt built from someone else's text can close the heredoc early.
-  Under zsh, don't also pipe into the command: a pipe and a heredoc on one
-  command both feed stdin.
+- **The delimiters are yours, picked for this command.** A heredoc ends at the
+  first line that is exactly its delimiter, and every line after that one runs
+  as a command in this session's shell, before the runner or `agy` sees
+  anything, so a delimiter anyone can read here could be planted as a line of
+  an issue's text to end the prompt early. Replace `<suffix>` with a few
+  letters and digits you make up as you write the command (never `<suffix>`
+  itself, one from an example or a test, or one you used before), the same in
+  each delimiter's two places, and check that no line of the prompt, and not
+  the launch dir, is that word; pick another if one is. Text written before you
+  picked it can't contain it. The name is one line, so its fixed
+  `LAUNCH_NAME_EOF` is safe: only a name that is exactly the word could close
+  it early, and then nothing after it would run but the word itself (use
+  another word for that name). Under zsh, don't also pipe into the command: a
+  pipe and a heredoc on one command both feed stdin.
 - **`<launch dir>`** is the launch-dir pipeline's path, as printed, on its own
   line. An empty `--dir` makes the runner print its usage and exit 2: launch
   nothing, and resolve the path again.
