@@ -23,10 +23,7 @@ def spawn_lead: "\\A\\s*/(?:ticket-workflow:)?(?:start-ticket|start-epic|spawn-t
 # /make-ticket's routing flag sits right after the command, at the end of the
 # command's line (directive lines can follow it), or at the end.
 def make_route: "\\A\\s*/(?:ticket-workflow:)?make-ticket(?:\\s+--(?:spawn|start)(?![\\w-])|(?![\\w-])[^\\n]*\\s--(?:spawn|start)[ \\t]*(?:\\n|\\z)|(?![\\w-])[\\s\\S]*\\s--(?:spawn|start)\\s*\\z)";
-# A foreign launch's prompt (SPAWN Step 3, launch-model.md's *A foreign
-# launch*) leads by sending the child to the foreign-implementer skill by path.
-def foreign_lead: "\\A\\s*Read\\s+\\S*foreign-implementer/SKILL\\.md(?![\\w-])";
-def leads: test(spawn_lead) or test(make_route) or test(foreign_lead);
+def leads: test(spawn_lead) or test(make_route);
 
 # The body of a heredoc token (<<'EOF' ... EOF) or of a heredoc command
 # substitution ($(cat <<'EOF' ... EOF)): everything between the operator's
@@ -166,20 +163,34 @@ def launch_spawns($tokens; $i):
             if startswith("<<") then stdin_text else prompt_text($tokens; $i) end | leads))
     end;
 
-# The Antigravity runner's launch (`pr-notifier antigravity launch …`, the
-# pr-notifier's stable path or any path to it) takes its prompt on stdin: a
-# heredoc or here-string on the command, or the words piped into it.
-def is_notifier: test("\\A\"?(?:[^\\s\"']*/)?pr-notifier\"?\\z");
-def notifier_spawns($tokens; $i):
+# The Antigravity runner's launch of a foreign implementer (#396): `pr-notifier
+# antigravity launch …` by the stable path or any path to it, or the runner's
+# own `agy-runner.sh launch …`. It takes its prompt on stdin, and a foreign
+# implementer's prompt sends the child to the foreign-implementer skill, so a
+# launch is an issue spawn when the prompt it can be seen to read (a heredoc
+# or here-string on the command, or the words piped in) names that skill
+# anywhere, or when its stdin is a file the command text can't show. A word
+# that begins with a redirection is never the runner, and redirections are
+# skipped when reading its subcommand (`pr-notifier 2>/dev/null antigravity
+# launch`).
+def is_notifier: test("\\A\"?(?:[^\\s\"'<>]*/)?pr-notifier\"?\\z");
+def is_runner_script: test("\\A\"?(?:[^\\s\"'<>]*/)?agy-runner\\.sh\"?\\z");
+def foreign_prompt: test("foreign-implementer/SKILL\\.md");
+def is_input_file: test("\\A[0-9]*<(?![<(])");
+def runner_launch_spawns($tokens; $i):
   ($tokens[$i + 1:]) as $rest
   | ([ $rest | to_entries[] | select(.value | is_sep) | .key ] | first // ($rest | length)) as $end
   | $rest[:$end] as $args
+  | [ $args[] | select(test("\\A(?:[0-9]+|&)?[<>]") | not) | text ] as $words
   | command_start($tokens; $i) as $s
-  | if ($args | length) < 2 or ($args[0] | text) != "antigravity" or ($args[1] | text) != "launch" then false
-    else any($args[] | select(startswith("<<")); stdin_text | leads)
+  | if (($tokens[$i] | is_notifier) and ($words[0] == "antigravity") and ($words[1] == "launch"))
+       or (($tokens[$i] | is_runner_script) and ($words[0] == "launch"))
+    then any($args[] | select(startswith("<<")); stdin_text | foreign_prompt)
+      or any($args[]; is_input_file)
       or ($s > 0 and $tokens[$s - 1] == "|"
         and any($tokens[command_start($tokens; $s - 1) + 1:$s - 1][];
-          if startswith("<<") then stdin_text else prompt_text($tokens; $i) end | leads))
+          if startswith("<<") then stdin_text else prompt_text($tokens; $i) end | foreign_prompt))
+    else false
     end;
 
 def bash_spawns:
@@ -187,7 +198,7 @@ def bash_spawns:
     | select(startswith("#") | not) | gsub("\\\\\\n"; "") | select(. != "") ] as $tokens
   | any(range(0; $tokens | length); . as $i
       | (($tokens[$i] | is_claude) and launch_spawns($tokens; $i))
-        or (($tokens[$i] | is_notifier) and notifier_spawns($tokens; $i)));
+        or ((($tokens[$i] | is_notifier) or ($tokens[$i] | is_runner_script)) and runner_launch_spawns($tokens; $i)));
 
 if .tool_name == "Bash" then bash_spawns
 else (.tool_input.prompt // "") | leads

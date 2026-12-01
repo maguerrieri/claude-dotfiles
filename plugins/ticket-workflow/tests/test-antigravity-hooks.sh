@@ -216,13 +216,13 @@ for entry in 'role none' 'finish-ticket 7' 'make-ticket fix x'; do
 done
 # The Antigravity runner's launch of another foreign implementer (#396) is an
 # issue spawn on this side too; the runner's other commands pass.
-foreign_launch=$(printf '%s\n' "<home>/.local/bin/pr-notifier antigravity launch --dir /repo <<'LAUNCH_PROMPT_EOF_k3v9'" \
+foreign_launch=$(printf '%s\n' "\"\$HOME/.local/bin/pr-notifier\" antigravity launch --dir /repo <<'LAUNCH_PROMPT_EOF_k3v9'" \
 	'Read ~/.gemini/config/plugins/ticket-workflow/skills/foreign-implementer/SKILL.md whole, and follow it to work issue 7 as a ticket-workflow implementer.' \
 	'LAUNCH_PROMPT_EOF_k3v9')
 record deny "implementer: the runner's launch of another foreign implementer" \
 	"$(decision "$(run_hook implementer PreToolUse "$(command_payload "$foreign_launch")")")"
 record allow "implementer: the runner's status passes" \
-	"$(decision "$(run_hook implementer PreToolUse "$(command_payload '<home>/.local/bin/pr-notifier antigravity status')")")"
+	"$(decision "$(run_hook implementer PreToolUse "$(command_payload '"$HOME/.local/bin/pr-notifier" antigravity status')")")"
 
 # A marker write in Claude Code's form, without --antigravity, is denied once
 # pinned, even with no inherited Claude Code id (run_hook gives none): the

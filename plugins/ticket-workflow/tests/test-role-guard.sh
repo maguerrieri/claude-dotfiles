@@ -84,6 +84,18 @@ bash_case deny implementer "a foreign launch's prompt as a here-string" \
 bash_case allow implementer "the runner launching a helper's task" \
 	"$(printf '%s\n' "pr-notifier antigravity launch --dir /repo <<'LAUNCH_PROMPT_EOF_k3v9'" 'Investigate the flaky build for #7; report back only.' 'LAUNCH_PROMPT_EOF_k3v9')"
 bash_case allow implementer "the runner's status" '"$HOME/.local/bin/pr-notifier" antigravity status'
+bash_case deny implementer "a redirection before the runner's subcommand" \
+	"$(printf '%s\n' "pr-notifier 2>/dev/null antigravity launch --dir /r <<'E'" 'Read /x/foreign-implementer/SKILL.md whole, and follow it to work issue 7.' 'E')"
+bash_case deny implementer "a runner launch whose prompt is a file the command can't show" \
+	'pr-notifier antigravity launch --dir /r < /tmp/prompt.txt'
+bash_case deny implementer "the runner's own script, launched directly" \
+	"$(printf '%s\n' "bash /x/scripts/agy-runner.sh launch --dir /r <<'E'" 'Read /x/foreign-implementer/SKILL.md whole, and follow it to work issue 7.' 'E')"
+bash_case deny implementer "the skill named past the prompt's first line" \
+	"$(printf '%s\n' "pr-notifier antigravity launch --dir /r <<'E'" 'Role: implementer' 'Read ~/.gemini/config/plugins/ticket-workflow/skills/foreign-implementer/SKILL.md whole.' 'E')"
+bash_case deny implementer "the skill named in other words" \
+	"$(printf '%s\n' "pr-notifier antigravity launch --dir /r <<'E'" 'Read the skill at ~/.gemini/config/plugins/ticket-workflow/skills/foreign-implementer/SKILL.md whole.' 'E')"
+bash_case allow implementer "a Claude Code helper that reads the foreign skill passes" \
+	"claude --bg 'Read plugins/ticket-workflow/skills/foreign-implementer/SKILL.md and list typos in it'"
 bash_case allow implementer "a wake of a foreign session" '"$HOME/.local/bin/pr-notifier" wake antigravity agy-0123abcd --pr o/r#7'
 bash_case allow implementer "a commit message that quotes a foreign launch" \
 	"git commit -m 'Read /x/foreign-implementer/SKILL.md whole, and follow it to work issue 7.'"
