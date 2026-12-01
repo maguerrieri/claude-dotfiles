@@ -468,9 +468,13 @@ something new (only the owner's items are read, so a stranger's comments cost no
 batches of 100 ids, GitHub's limit per query, as the edited-comment query now goes
 too. And an edited comment's author gets an owner check of its own. The trust model is unchanged: the wake is a pointer, its
 details a hint, and a session still reads an item and checks its author on GitHub
-before acting on it. The quoted text passes through the relay's model, which copies it
-verbatim and is checked for that (*The relay*); a relay that changes it counts as
-unconfirmed, as before.
+before acting on it. Only a resume's wake quotes the owner's text, and it goes to
+`claude --bg --resume` on stdin, never as an argument, where any local account could
+read it with `ps`. A relayed wake carries no quote (`text=withheld` marks the owner's
+items there): the relay's model must copy the wake verbatim (*The relay*), and free text
+is what it would alter, while the session reads each item from GitHub anyway. So the
+relay copies only checked tokens, and its size stays the template's, with no text
+budget of its own.
 
 ## Settings
 
