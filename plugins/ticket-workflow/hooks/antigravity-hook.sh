@@ -112,6 +112,27 @@ PreToolUse)
 		  else empty end
 		| . + {session_id: $cid, hook_event_name: "PreToolUse"}' 2>/dev/null) || exit 0
 	[ -n "$claude_input" ] || exit 0
+	# A marker write in Claude Code's form, without --antigravity. In an agy
+	# shell started from a Claude Code session the script would take the
+	# session id inherited from the spawner and write the spawner's marker, and
+	# the charter this adapter injects shows the script in that form. The
+	# shared write rule (role-guard-marker-write.jq, run as for a subagent's
+	# call) flags the script's path followed by a word that isn't `show`, a
+	# path or an option, so the --antigravity form, whose first word is that
+	# option, passes it. Only for a marker holding one of the three roles, so
+	# a marker that names none still gets nothing; and only once pinned, like
+	# every check here, so the first pin's form is the foreign skill's to get
+	# right.
+	case "$(marker_role "$marker")" in
+	planner | epic-coordinator | implementer)
+		if printf '%s' "$claude_input" | jq -c 'select(.tool_name == "Bash") | . + {agent_id: "antigravity"}' 2>/dev/null |
+			jq -e -f "$hook_dir/role-guard-marker-write.jq" >/dev/null 2>&1; then
+			jq -nc --arg r "On Antigravity, run the role-marker script only as bash \"$root/scripts/role-marker.sh\" --antigravity <subcommand>, the foreign-implementer skill's form. Without --antigravity it keys on the Claude Code session id this shell may have inherited from your spawner, so it would write your spawner's marker, not this conversation's. Where the charter shows the script without it, that is Claude Code's form." \
+				'{decision: "deny", reason: $r}'
+			exit 0
+		fi
+		;;
+	esac
 	# The planner's edit gate exempts scratch, Claude Code's job directory
 	# among it. Here that is the conversation's own artifact directory, where
 	# agy keeps its plan and task files. An inherited CLAUDE_JOB_DIR names the

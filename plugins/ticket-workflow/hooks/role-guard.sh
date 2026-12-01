@@ -208,13 +208,15 @@ if [[ $input =~ $agent_re ]]; then
 	# dropped: dropping it only puts the subcommand next to the path. It goes
 	# from the decoded command, in every spelling the shell reads as that one
 	# word: quoted whole or in part ("--antigravity", '--antigravity',
-	# --anti"gravity"), backslash-escaped, and followed by a tab or a newline as
-	# much as by a space. Any other word is left as it is. (The rule itself
-	# stays the copy the ledger plugin's guard is held to.)
+	# --anti"gravity"), backslash-escaped, split by a line continuation
+	# (--anti\<newline>gravity, which the shell joins) or ending in one, and
+	# followed by a tab or a newline as much as by a space. Any other word is
+	# left as it is. (The rule itself stays the copy the ledger plugin's guard
+	# is held to.)
 	if [[ $input == *role-marker.sh* ]] &&
 		printf '%s' "$input" | jq -c 'if (.tool_input.command | type) == "string" then
-				.tool_input.command |= gsub("(?<![^\\s;&|()<>])(?<w>(?:\"[A-Za-z-]*\"|'"'"'[A-Za-z-]*'"'"'|\\\\[A-Za-z-]|[A-Za-z-])+)(?![^\\s;&|()<>])";
-					if (.w | gsub("[\"'"'"'\\\\]"; "")) == "--antigravity" then "" else .w end)
+				.tool_input.command |= gsub("(?<![^\\s;&|()<>])(?<w>(?:\"[A-Za-z-]*\"|'"'"'[A-Za-z-]*'"'"'|\\\\[A-Za-z-]|\\\\\n|[A-Za-z-])+)(?![^\\s;&|()<>])";
+					if (.w | gsub("[\"'"'"'\\\\\n]"; "")) == "--antigravity" then "" else .w end)
 			else . end' 2>/dev/null | jq -e -f "$hook_dir/role-guard-marker-write.jq" >/dev/null 2>&1; then
 		subagent_write=yes
 	else

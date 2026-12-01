@@ -177,6 +177,25 @@ for entry in 'role none' 'finish-ticket 7' 'make-ticket fix x'; do
 		"$(decision "$(run_hook implementer PreToolUse "$(command_payload "claude --bg \"/$entry\"")")")"
 done
 
+# A marker write in Claude Code's form, without --antigravity, is denied once
+# pinned: in an agy shell the script would key on the spawner's inherited
+# Claude Code id. The --antigravity form passes, and so do reads.
+rm_path='"/plug/scripts/role-marker.sh"'
+n=0
+for c in "bash $rm_path pin implementer --issue 52" "bash $rm_path unpin" \
+	"bash $rm_path notify <<'NOTIFY_NAME_EOF'"$'\n'"repo planning"$'\n'"NOTIFY_NAME_EOF"; do
+	n=$((n + 1))
+	out=$(run_hook implementer PreToolUse "$(command_payload "$c")")
+	record deny "implementer: Claude Code-form marker write $n is denied" "$(decision "$out")"
+done
+record 1 "implementer: that deny names the --antigravity form" \
+	"$(printf '%s' "$out" | jq -r .reason | grep -c "role-marker.sh\" --antigravity <subcommand>, the foreign-implementer skill's form")"
+for c in "bash $rm_path --antigravity pin implementer --issue 395" "bash $rm_path --antigravity show" "bash $rm_path show"; do
+	record allow "implementer: '$c' passes" "$(decision "$(run_hook implementer PreToolUse "$(command_payload "$c")")")"
+done
+record deny "planner: a Claude Code-form unpin is denied" \
+	"$(decision "$(run_hook planner PreToolUse "$(command_payload "bash $rm_path unpin")")")"
+
 # --- A marker that holds no role ---------------------------------------------
 # roles/reviewer.md is a charter beside the three tiers, never one a marker
 # pins (role-marker.sh refuses it), so a hand-written reviewer marker gets
@@ -185,6 +204,7 @@ done
 for role in reviewer bogus; do
 	record "" "$role marker: an issue spawn prints nothing" "$(run_hook "$role" PreToolUse "$(command_payload "$spawn")")"
 	record "" "$role marker: an edit prints nothing" "$(run_hook "$role" PreToolUse "$(tool_payload write_file '{"Path":"/repo/x","Content":"x"}')")"
+	record "" "$role marker: a Claude Code-form marker write prints nothing" "$(run_hook "$role" PreToolUse "$(command_payload "bash $rm_path unpin")")"
 	record "" "$role marker: nothing injected" "$(run_hook "$role" PreInvocation "$(invocation_payload 0)")"
 	record 0 "$role marker: exit 0" "$(cat "$tmp/status")"
 	record "$cid=$role|" "$role marker: the roles dir holds the marker alone, unchanged" \
