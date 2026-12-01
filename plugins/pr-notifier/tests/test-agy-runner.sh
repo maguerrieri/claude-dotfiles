@@ -166,8 +166,8 @@ started() { # started <n>: waits until agy's nth turn has started
 	local i=0
 	while [ "$i" -lt 200 ] && [ "$(turns)" -lt "$1" ]; do sleep 0.1; i=$((i + 1)); done
 }
-launch() { # launch [args...]: launches with the prompt "first prompt" from $ws, as the fake CLI's caller
-	printf 'first prompt' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" launch --dir "$ws" "$@"
+launch() { # launch [args...]: launches with the prompt "first prompt" from $ws, as the fake CLI's caller; its stderr in $tmp/launch.err
+	printf 'first prompt' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" launch --dir "$ws" "$@" 2>"$tmp/launch.err"
 }
 
 # --- launch ------------------------------------------------------------------------
@@ -241,7 +241,7 @@ out=$(printf x | PR_NOTIFIER_AGY_TMP_OK= PR_NOTIFIER_AGY_HOME=/tmp/pr-notifier-a
 record "1|no" 'a state directory under /tmp is refused, and not made' \
 	"$?|$([ -e "/tmp/pr-notifier-agy-test-$$" ] && echo yes || echo no)"
 record yes 'saying why' "$([[ $out == 'failed: '*'under /tmp'* ]] && echo yes || echo no)"
-out=$(printf '' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" launch --dir "$ws")
+out=$(printf '' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" launch --dir "$ws" 2>"$tmp/launch.err")
 record 1 'an empty first prompt: the turn never starts' "$?"
 record yes 'and launch says so, with the handle' "$([[ $out == 'failed: agy-'*'exited before its turn started'* ]] && echo yes || echo no)"
 
@@ -464,7 +464,11 @@ mkdir -p "$PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/scripts" "$ws/.agents/
 : >"$ws/.agents/plugins/ticket-workflow/scripts/pr-wait.sh"
 : >"$tmp/tw2/scripts/owner-review.sh"
 : >"$tmp/tw2/scripts/README.md"
+mkdir -p "$tmp/tw2/.claude-plugin"
+echo '{"version":"0.49.0"}' >"$tmp/tw2/.claude-plugin/plugin.json"
+echo '{"version":"0.49.0"}' >"$PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/plugin.json"
 h=$(CLAUDE_TICKET_WORKFLOW_ROOT=$tmp/tw2 launch --spawner "$SID")
+record 'match|0' "agy's install at the current version: the launch says nothing" "$(rec "$h" '.plugin.state')|$(grep -c '' "$tmp/launch.err")"
 allow=$(sed 's/.*--settings //' "$STUB/agy.args.1" | jq -c '.permissions.allow')
 record 'yes|no|yes|no' "a rule for each script in agy's install and the spawner's copy, none for the workspace's (the agent writes there unreviewed), none for other files" \
 	"$(jq -r --arg r "command(bash $PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/scripts/role-marker.sh)" 'index($r) != null' <<<"$allow" | sed 's/true/yes/;s/false/no/')|$(jq -r --arg r "command(bash $ws/.agents/plugins/ticket-workflow/scripts/pr-wait.sh)" 'index($r) != null' <<<"$allow" | sed 's/true/yes/;s/false/no/')|$(jq -r --arg r "command(bash $tmp/tw2/scripts/owner-review.sh)" 'index($r) != null' <<<"$allow" | sed 's/true/yes/;s/false/no/')|$(jq -r 'any(.[]; test("README"))' <<<"$allow" | sed 's/true/yes/;s/false/no/')"
@@ -477,6 +481,19 @@ record yes "a script added since launch gets its rule on the next turn" \
 	"$(sed 's/.*--settings //' "$STUB/agy.args.2" | jq -r --arg r "command(bash $tmp/tw2/scripts/handback-header.sh)" '.permissions.allow | index($r) != null' | sed 's/true/yes/;s/false/no/')"
 release 2
 settled "$h" 2
+echo '{"version":"0.48.0"}' >"$PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/plugin.json"
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+allow=$(sed 's/.*--settings //' "$STUB/agy.args.3" | jq -c '.permissions.allow')
+record 'no|yes' "an install that isn't the current version isn't the copy to run: its scripts lose their rules on the next turn, and the spawner's copy keeps its own" \
+	"$(jq -r --arg r "command(bash $PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/scripts/role-marker.sh)" 'index($r) != null' <<<"$allow" | sed 's/true/yes/;s/false/no/')|$(jq -r --arg r "command(bash $tmp/tw2/scripts/owner-review.sh)" 'index($r) != null' <<<"$allow" | sed 's/true/yes/;s/false/no/')"
+release 3
+settled "$h" 3
+rm -f "$PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/plugin.json"
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+record no "nor does one with no version: unknown isn't current" \
+	"$(sed 's/.*--settings //' "$STUB/agy.args.4" | jq -r 'any(.permissions.allow[]; test("role-marker"))' | sed 's/true/yes/;s/false/no/')"
+release 4
+settled "$h" 4
 # A copy under the launch directory (its own checkout, plugin_root's
 # fallback) is the agent's to write: no rules, however it is named.
 reset
@@ -497,6 +514,8 @@ echo '{"name":"ticket-workflow","version":"0.49.0"}' >"$ws/plugins/ticket-workfl
 h=$(launch)
 record 'not-installed|null|0.49.0' "not installed in agy's config: said so, beside the launch directory's own version" \
 	"$(rec "$h" '"\(.plugin.state)|\(.plugin.installed)|\(.plugin.current)"')"
+record yes "and the launch goes ahead, and says so on stderr" \
+	"$(grep -q 'agy has no ticket-workflow installed' "$tmp/launch.err" && echo yes || echo no)"
 release 1
 settled "$h" 1
 mkdir -p "$PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow"
@@ -521,6 +540,12 @@ printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/
 release 4
 settled "$h" 2
 record 'unknown|unknown' 'an install with no version anywhere: unknown' "$(rec "$h" '"\(.plugin.state)|\(.plugin.installed)"')"
+echo '{"name":"ticket-workflow","version":"0.48.0"}' >"$PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/plugin.json"
+h=$(CLAUDE_TICKET_WORKFLOW_ROOT=$tmp/tw launch)
+record 'mismatch|yes' "a launch with an older install goes ahead, and says what that install still does and what it loses" \
+	"$(rec "$h" '.plugin.state')|$(grep -q "installed ticket-workflow is 0.48.0, the current one 0.49.0 (mismatch), so its turns run that install's skills and hooks, and its scripts get no allow rule" "$tmp/launch.err" && echo yes || echo no)"
+release 5
+settled "$h" 1
 
 # --- pr-notifier wake, end to end ------------------------------------------------------
 
@@ -530,7 +555,7 @@ reset
 unset PR_NOTIFIER_CLI
 jq -n --arg s "$SID" --arg cwd "$ws" '[{id: $s[0:8], sessionId: $s, name: "spawner", cwd: $cwd, kind: "background", state: "done"}]' \
 	>"$STUB/agents.json"
-h=$(printf 'first prompt' | bash "$cli" antigravity launch --dir "$ws" --spawner "$SID")
+h=$(printf 'first prompt' | bash "$cli" antigravity launch --dir "$ws" --spawner "$SID" 2>"$tmp/launch.err")
 record 0 'pr-notifier antigravity launch: the runner, through the stable CLI' "$?"
 out=$(bash "$cli" wake antigravity "$h" --pr O/R#7)
 record "75|queued" 'wake during its first turn: queued (75)' "$?|$out"
