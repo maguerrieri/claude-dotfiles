@@ -221,13 +221,14 @@ unavailable (exit 6), naming what it found, unless the list is empty or holds
 this plugin alone, installed at `~/.gemini/config/plugins/ticket-workflow`
 and byte for byte the folder as a commit on `main` holds it. It reads that
 history through git, from the repository under review's `origin/HEAD` (else
-`origin/main`) or
+`origin/main`, and only when its origin is this repository) or
 Claude Code's marketplace clone (shallow, so it holds `main`'s tip only), and
 takes any version there, the one the install came from, so a release doesn't
 stale the install while this repository is the one under review. Reviewing
 another repository, the install has to match the tip Claude Code last
 fetched. An import from Claude Code is never a match, since agy converts it.
-A test needs no install: copy
+Hooks, rules or skills of agy's own in `~/.gemini/config` make the reviewer
+unavailable too. A test needs no install: copy
 `plugins/ticket-workflow/` into a scratch folder's
 `.agents/plugins/ticket-workflow/` and run `agy -p` from that folder. Antigravity
 loads a workspace plugin's skills and runs its hooks there with no trust step,
