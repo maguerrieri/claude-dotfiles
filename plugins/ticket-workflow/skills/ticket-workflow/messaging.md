@@ -327,7 +327,7 @@ either direction, as it doesn't reach a cloud child. Its edge works so:
 
   ```bash
   gh api "repos/<owner>/<repo>/issues/<pr or issue>/comments?per_page=100" --paginate \
-    --jq '.[] | select(.user.login == "<tree login>" and .user.type == "User") | .body'
+    --jq '.[] | select(.user.login == "<tree login>" and .user.type == "User") | "\(.created_at) \(.body)"'
   ```
 
   Each is a ping like any other: data, grounded in the PR before you act on
@@ -345,15 +345,25 @@ either direction, as it doesn't reach a cloud child. Its edge works so:
   print mode canceled the turn after refusing one of the child's commands,
   #418) each mean it was cut off mid-step. The runner reads `cutoff` from a
   count of denied actions in the turn's result, and can miss a cancel, so
-  keep a backstop: an `ok`
-  turn counts as cut off when the child was mid-work at its end: its newest
-  ping on its PR (or issue) isn't a `done:`, `blocked:` or `declined:` posted
-  after its PR's current head was committed (the comment's `created_at`
-  against the head commit's committer date; a `pushed:`, `resumed:` or
-  `filed:` is mid-work), and `pr-notifier status --json` shows no open wait
-  of the child's. Once its PR has merged or closed, no turn is cut off: its
-  `merged:` or `blocked: … closed unmerged` is its last word. A child that had handed back, or replied to the owner after
-  doing so, isn't cut off, and a wait that ended just before your read wakes
+  keep a backstop. An `ok` turn counts as cut off when the child was
+  mid-work at its end, which takes both of these: `pr-notifier status
+  --json` shows no open wait of the child's, and its newest ping on its PR
+  (or issue) isn't a `done:`, `blocked:` or `declined:` posted after its own
+  newest commit on the PR (with no PR yet, isn't one of those three at all).
+  A `pushed:`, `resumed:` or `filed:` is mid-work. Its own commits are those
+  whose subjects carry its issue's `COMMIT_REF`, so a commit someone else put
+  on its branch (an owner's applied suggestion) doesn't make a finished child
+  look mid-work. Compare each ping's `created_at`, from the read above, with
+  that commit's committer date:
+
+  ```bash
+  gh api "repos/<owner>/<repo>/pulls/<pr>/commits?per_page=100" --paginate \
+    --jq '.[] | "\(.commit.committer.date) \(.commit.message | split("\n")[0])"'
+  ```
+
+  Once its PR has merged or closed, no turn is cut off: its `merged:` or
+  `blocked: … closed unmerged` is its last word. A child that had handed
+  back, or replied to the owner after doing so, isn't cut off, and a wait that ended just before your read wakes
   the child itself, so a second wake from you is only a repeat it handles.
   For any cut-off turn: when its PR's head still has CI running or a requested
   bot review pending, it was most likely cut off waiting on that (its harness
