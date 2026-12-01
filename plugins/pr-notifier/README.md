@@ -335,8 +335,16 @@ First match wins:
   it is settled as the stale state above is. A relay is all that acts on that, and it
   stops nothing. The fallback still never stops a session with a queued count, so an
   input really waiting in a queue is never lost to a stop. The cost: with relays off,
-  or once they have given up, such a session's wakes wait until its count clears (a
-  later turn can clear it) or it stops, and the hold bound reports the wait.
+  or once they have given up, such a session's wakes wait until its count clears (in
+  #429's repro it cleared on the second turn after the notification) or it stops. That
+  wait has no end of its own, so the hold bound's one report is where it shows: after 30
+  minutes a `stale session=<short id> held=30m` log line whose reason ends
+  `in-flight=queued`, and in `status` a
+  `held session=<short id> … last=<why no relay>; in-flight=queued STALE` line. Seeing
+  that line, a human resumes the session by hand: attach to it (`claude attach <short
+  id>`) to check that it sits at its prompt with nothing running, detach, and run
+  `claude stop <short id>`. The next check finds it stopped and resumes it with the held
+  wake.
 - **Attached viewers.** The fallback's stop disconnects anyone attached, and attachment
   isn't visible outside Claude Code's daemon. The policy is the idle grace: a live
   session is stopped only after ten minutes without activity, betting that someone
