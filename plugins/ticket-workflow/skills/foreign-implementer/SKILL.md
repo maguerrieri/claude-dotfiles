@@ -22,8 +22,8 @@ Claude Code, so this skill spells out what changes. Where it says a file
 applies, read that file whole and follow it, with this skill's substitutes in
 place of the tools your harness lacks.
 
-**In Claude Code, stop here**, even when this skill was typed as a command: it
-isn't for you. Follow the ticket-workflow skill's START instead.
+**In Claude Code, stop here**, even when someone typed `/foreign-implementer`:
+it isn't for you. Follow the ticket-workflow skill's START instead.
 
 ## Where the files are
 
@@ -200,14 +200,13 @@ Follow START in `SKILL.md`, with these differences:
   *Restack on request*, as written: `git push --force-with-lease` to your own
   branch is the one force push you make. The final self-review is the manual
   read.
-  You run no local reviewer (`REVIEW_BOT`'s *Local reviewer*,
-  `local-review.sh`): its `agy` reviewer refuses to run while any plugin is
-  installed in your Antigravity config, which holds this one. So where a
-  `Local review:` line is in force, the review gate wants records you can't
-  make. Run the cloud review step only if the line says `+ cloud`, and hand
-  back with `blocked: <header> — Local review: needs a Claude Code session`
-  in place of `done:`, leaving the call to the owner. Your spawner's own
-  review step is unchanged.
+  You run no local reviewer, even under a `Local review:` line
+  (`REVIEW_BOT`'s *Local reviewer*): its `agy` reviewer won't run while any
+  plugin is installed in your Antigravity config, which holds this one, and
+  which reviewer should see a foreign child's head is #428's to settle.
+  Nothing waits on that pass, so the rest of this step stands as written:
+  say in your hand-back that you ran no local review, and hand back with
+  `done:` as usual.
 - **Step 9:** no ledger and no subscribe. Sweep the PR first (`notifier.md`,
   *Handle a wake*, steps 3 and 4), then request the owner's review with
   `owner-review.sh request`, as written. Post `done: <header>` on the PR, then
