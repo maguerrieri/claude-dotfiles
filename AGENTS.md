@@ -420,7 +420,17 @@ same PR** (semver: patch for fixes, minor for features) — otherwise the change
 latest version." `marketplace.json` carries no version; each plugin's own `plugin.json`
 is the source of truth. CI enforces this: the `plugin versions` check
 (`.github/workflows/plugin-versions.yml`) fails any PR whose touched plugin isn't at a
-strictly greater version than the PR's base branch (normally `main`).
+strictly greater version than the PR's base branch (normally `main`; for a stacked PR,
+its parent's branch). It judges a PR by its own change against its base as the base is
+now. In CI it reads GitHub's merge ref against that merge's first parent, the base tip
+the merge was built on, never the event payload's base sha, which on a stacked PR can be
+an older merge base, so a parent's newer commits in another plugin read as the PR's
+(#436). A plugin only the base moved on isn't the PR's to bump, while a stacked PR still
+has to go above its parent's current version. A file moved from one plugin into another
+counts against both. Before pushing, run it as `python3 .github/scripts/check-plugin-versions
+origin/<base branch> HEAD`, which takes the branch's own change since it forked from the
+base and reads versions at the base as it is now. Its tests:
+`bash .github/scripts/test-check-plugin-versions.sh`.
 
 **External plugins.** A marketplace entry can source its plugin from another repo instead
 of `./plugins/`. Today that's `provenance`: a `github` source for `maguerrieri/provenance`
@@ -436,7 +446,7 @@ bumps its version and tags `v<version>`, then a PR here moves the entry's `ref` 
 together to the new tag and its commit. A pin moved to a commit whose version didn't rise
 never reaches installs: `claude plugin update` reports the plugin already at the latest
 version and keeps the old commit (verified on Claude Code 2.1.282). The `plugin versions`
-check gates this too. For each entry whose source changes (added, re-pinned, repointed to
+check gates this too. For each entry whose source the PR changes (added, re-pinned, repointed to
 another directory, or moved between `./plugins/` and another repo), it reads the version
 the entry installs on each side, fetching a `github` pin's `plugin.json` (the `sha`, else
 the `ref`), and applies the same rule. A head pin whose tag `ref` doesn't point at its
