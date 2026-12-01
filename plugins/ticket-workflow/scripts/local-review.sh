@@ -234,7 +234,10 @@ IFS=$old_ifs
 PATH=$pre_path
 export PATH
 
-here=$(cd "$(dirname "$0")" && pwd)
+# Builtins only: no command may run before the repository's own PATH entries
+# are dropped (below).
+case $0 in */*) here=${0%/*} ;; *) here=. ;; esac
+here=$(cd "$here" && pwd)
 charter="$here/../skills/ticket-workflow/roles/reviewer.md"
 usage="usage: local-review.sh codex|agy [--base <rev>] [--head <rev>] [--file <path>]... [--context <path>]... [--focus <text>] [--max <n>] [--model <name>] [--effort <level>] [--timeout <dur>] [--out <dir>] [-C <repo dir>]"
 nl=$'\n'
@@ -321,6 +324,31 @@ while [ $# -gt 0 ]; do
 	*) die "unexpected argument '$1'$nl$usage" ;;
 	esac
 done
+
+# Before the first command runs, PATH also loses its entries inside the work
+# tree -C names, found by walking up to the nearest .git with builtins only,
+# since git, which finds it properly below, could itself be one of them (a
+# direnv PATH_add in the checkout, say). rpath, below, drops the rest once git
+# has named the repository. (Hardening: PATH is the calling environment.)
+wt=$(cd "$repo" 2>/dev/null && pwd -P) || wt=''
+while [ -n "$wt" ] && [ "$wt" != / ] && [ ! -e "$wt/.git" ]; do wt=${wt%/*}; done
+case $wt in '' | /) wt='' ;; esac
+if [ -n "$wt" ]; then
+	pre_path=''
+	old_ifs=$IFS
+	IFS=:
+	set -f
+	for e in $PATH; do
+		er=$(cd "$e" 2>/dev/null && pwd -P) || er=$e
+		case $e/ in "$wt"/*) continue ;; esac
+		case $er/ in "$wt"/*) continue ;; esac
+		pre_path="${pre_path:+$pre_path:}$e"
+	done
+	set +f
+	IFS=$old_ifs
+	PATH=$pre_path
+	export PATH
+fi
 
 if [ "$focus" = - ]; then
 	focus=$(cat) || die "can't read --focus from stdin"
@@ -477,6 +505,12 @@ resolve() { # resolve <path>: the file it finally names, every link followed, or
 linked=$(resolve "$found") || refuse "can't follow the links of '$found', so can't tell whether they lead into the repository under review"
 ! in_repo "$linked" || refuse "the $reviewer to run ('$found') links into the repository under review ('$linked')"
 [ -f "$found" ] || unavailable "$reviewer is not a file here ('$found')"
+# Nor one in a shared temporary directory, as spelled or after its links,
+# where one review's sandboxed terminal could rewrite the binary the next
+# review runs, outside its sandbox. (Hardening: the reviewer's install is the
+# calling environment.)
+! shared_tmp "$found" && ! shared_tmp "$linked" ||
+	unavailable "won't run the $reviewer at '$found', in or linked into a shared temporary directory, which Antigravity's sandboxed terminal can write"
 # Canonical paths (no ., .. or symlinked directory), so the guard below
 # compares like with like.
 bindir=$(cd "$(dirname "$found")" && pwd -P) || unavailable "can't resolve the directory of '$found'"
@@ -885,7 +919,7 @@ agy_global_check() { # unavailable while agy's global config holds hooks, rules 
 	# GEMINI.md and an AGENTS.md in ~/.gemini itself. Tested live on agy
 	# 1.5.20 (#400): each of the four rule files, and rules/AGENTS.md, put its
 	# rule into a headless run (a plain .md in rules/ didn't). The rest is from
-	# its docs, and other places it may read are #400's follow-up. They are
+	# its docs, and other places it may read are #443. They are
 	# refused not because the owner's own config is hostile (the threat model
 	# below trusts the calling environment) but because agy has no per-run
 	# switch to keep them out of a run that reads untrusted PR content, the
@@ -893,6 +927,12 @@ agy_global_check() { # unavailable while agy's global config holds hooks, rules 
 	# judged here. Its owner can remove them, or accept that the agy pass is
 	# skipped on that machine.
 	local e what=''
+	# Its config root, as spelled or through any link on the way, must not be
+	# in a shared temporary directory, with or without a plugin: a review's
+	# terminal could plant a plugin, hooks or rules there for every later agy
+	# run. (Hardening: the home and its links are the calling environment.)
+	! shared_tmp "$home/.gemini/config" ||
+		unavailable "agy's config ($home/.gemini/config) is in, or reached through, a shared temporary directory, where a review's sandboxed terminal could plant what later agy runs load outside the sandbox"
 	for e in .gemini/GEMINI.md .gemini/AGENTS.md .gemini/config/hooks.json .gemini/config/rules \
 		.gemini/config/GEMINI.md .gemini/config/AGENTS.md .gemini/config/skills .gemini/config/skills.json; do
 		[ ! -e "$home/$e" ] && [ ! -L "$home/$e" ] || what="${what:+$what, }~/$e"
@@ -1010,6 +1050,28 @@ if shared_tmp "$out"; then
 	[ -z "$made" ] || rmdir "$out" 2>/dev/null
 	die "--out '$out' is in a shared temporary directory, which agy's sandbox can write; leave --out out, or give a private directory"
 fi
+# Nor one that holds a PATH entry: the reviewer's workspace is inside it and
+# writable to Antigravity's terminal, and agy finds its hooks' commands
+# through PATH, outside the sandbox. (Hardening: PATH is the calling
+# environment.)
+old_ifs=$IFS
+IFS=:
+set -f
+for e in $rpath; do
+	er=$(cd "$e" 2>/dev/null && pwd -P) || er=$e
+	case $e/ in "$out"/*)
+		[ -z "$made" ] || rmdir "$out" 2>/dev/null
+		die "--out '$out' holds a PATH entry ('$e'), and the reviewer can write its workspace there; give another --out"
+		;;
+	esac
+	case $er/ in "$out"/*)
+		[ -z "$made" ] || rmdir "$out" 2>/dev/null
+		die "--out '$out' holds a PATH entry ('$e'), and the reviewer can write its workspace there; give another --out"
+		;;
+	esac
+done
+set +f
+IFS=$old_ifs
 chmod 700 "$out" 2>/dev/null
 bundle="$out/bundle"
 mkdir -p "$bundle/files" || refuse "can't make $bundle"

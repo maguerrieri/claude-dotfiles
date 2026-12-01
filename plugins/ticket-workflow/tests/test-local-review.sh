@@ -56,7 +56,7 @@ export XDG_CACHE_HOME="$priv/cache"
 export HOME="$priv/home"
 mkdir -p "$HOME"
 cleanup() {
-	[ -f "$tmp/stub/child.pid" ] && kill "$(cat "$tmp/stub/child.pid")" 2>/dev/null
+	[ -f "$priv/stub/child.pid" ] && kill "$(cat "$priv/stub/child.pid")" 2>/dev/null
 	rm -rf "$tmp" "$priv"
 }
 trap cleanup EXIT
@@ -93,7 +93,7 @@ printf 'echo uncommitted\n' >"$repo/a.sh" # must never reach the reviewer
 
 # --- the stubs ------------------------------------------------------------------
 
-stub=$tmp/stub
+stub=$priv/stub # out of the shared temporary directories, where a reviewer binary is refused
 mkdir -p "$stub"
 export STUB_DIR=$stub
 cat >"$stub/codex" <<'STUB_EOF'
@@ -285,9 +285,9 @@ ln -s "$stub" "$tmp/homelink"
 record 6 "a home reached through a symlink is still refused" "$(HOME="$tmp/homelink" run codex --base "$base")"
 record 6 "a reviewer path with a dot segment is still refused" \
 	"$(HOME="$stub" LOCAL_REVIEW_CODEX="$stub/./codex" run codex --base "$base")"
-record 6 "codex installed inside the home directory is refused" "$(HOME="$tmp" run codex --base "$base")"
+record 6 "codex installed inside the home directory is refused" "$(HOME="$priv" run codex --base "$base")"
 record 1 "codex inside the home directory: the message says where" "$(grep -c 'inside the home directory' "$tmp/stderr")"
-record 0 "agy installed inside the home directory is no reason to refuse" "$(HOME="$tmp" run agy --base "$base")"
+record 0 "agy installed inside the home directory is no reason to refuse" "$(HOME="$priv" run agy --base "$base")"
 
 # The prompt: the charter's rules first, then the task.
 rules=$(awk '/<!-- reviewer-rules:end -->/ { f = 0 } f { print } /<!-- reviewer-rules:start -->/ { f = 1 }' "$charter")
@@ -934,7 +934,7 @@ thome=$tmp/thome
 install_at "$p1" "$thome/.gemini/config/plugins/ticket-workflow"
 record 6 "an install in a shared temporary directory is refused" \
 	"$(HOME="$thome" STUB_PLUGINS_JSON="$(tw_json 9.0.0 local "$thome/.gemini/config/plugins/ticket-workflow")" run agy --base "$base")"
-record 1 "the shared directory's refusal says why" "$(last | grep -c 'in a shared temporary directory')"
+record 1 "the shared directory's refusal says why" "$(last | grep -c 'shared temporary directory')"
 
 # Any other plugin, alone or beside it, and every MCP server, is refused.
 install_at "$p1"
@@ -1096,7 +1096,46 @@ ln -s "$tmp/dots2/gemini" "$thome2/.gemini"
 install_at "$p1" "$tmp/dots2/gemini/config/plugins/ticket-workflow"
 record 6 "a .gemini linked into a temporary directory is refused" \
 	"$(HOME="$thome2" script="$selfscript" STUB_PLUGINS_JSON="$(tw_json 9.0.0 local "$thome2/.gemini/config/plugins/ticket-workflow")" run agy --base "$base")"
+# The same with no plugin at all: a review's terminal could still plant one, or
+# hooks or rules, in a config root it can write.
+record 6 "a .gemini linked into a temporary directory is refused with no plugin" \
+	"$(HOME="$thome2" script="$selfscript" run agy --base "$base")"
+record 1 "that refusal names the config root" "$(last | grep -c "agy's config ($thome2/.gemini/config) is in, or reached through, a shared temporary directory")"
 rm -rf "$inst"
+
+# A git planted in an absolute PATH entry inside the checkout (a direnv
+# PATH_add) never runs: PATH loses the work tree's entries before git first
+# runs, found by walking up to .git with builtins.
+# A checkout outside the temporary directories, whose entries the first pass
+# would drop anyway.
+prepo=$priv/prepo
+git init -q "$prepo"
+printf 'x\n' >"$prepo/x.txt"
+git -C "$prepo" add x.txt
+git -C "$prepo" -c user.name=t -c user.email=t@example.com commit -q -m x
+real_git=$(command -v git)
+mkdir -p "$prepo/bin" "$prepo/sub"
+printf '#!/bin/sh\n: >"%s/planted-git-ran"\nexec "%s" "$@"\n' "$stub" "$real_git" >"$prepo/bin/git"
+chmod +x "$prepo/bin/git"
+rm -f "$stub/planted-git-ran"
+(cd "$prepo/sub" && PATH="$prepo/bin:$PATH" bash "$script" agy -C "$prepo/sub" --file x.txt >"$tmp/stdout" 2>"$tmp/stderr")
+record 0 "a git planted inside the checkout, behind an absolute PATH entry" "$?"
+record no "the planted git never ran, even with -C a subdirectory" "$([ -e "$stub/planted-git-ran" ] && echo yes || echo no)"
+
+# A reviewer binary in, or linked into, a shared temporary directory is
+# unavailable: one review's terminal could rewrite what the next one runs.
+cp "$stub/agy" "$tmp/agy-in-tmp"
+record 6 "an agy in a shared temporary directory is refused" "$(LOCAL_REVIEW_AGY="$tmp/agy-in-tmp" run agy --base "$base")"
+record 1 "that refusal says why" "$(last | grep -c "^local-review: unavailable: won't run the agy at '$tmp/agy-in-tmp', in or linked into a shared temporary directory")"
+ln -s "$tmp/agy-in-tmp" "$priv/agy-link"
+record 6 "an agy linked into one is refused too" "$(LOCAL_REVIEW_AGY="$priv/agy-link" run agy --base "$base")"
+rm -f "$priv/agy-link" "$tmp/agy-in-tmp"
+
+# An --out that holds a PATH entry is a usage error: the reviewer can write its
+# workspace there, and agy finds its hooks' commands through PATH.
+record 2 "an --out holding a PATH entry is refused" "$(PATH="$priv/rv/bundle/files/bin:$PATH" run agy --base "$base" --out "$priv/rv")"
+record 1 "that refusal names the entry" "$(grep -c "holds a PATH entry ('$priv/rv/bundle/files/bin')" "$tmp/stderr")"
+record no "the refused --out is removed" "$([ -e "$priv/rv" ] && echo yes || echo no)"
 
 # --- the default --out ------------------------------------------------------------------
 
