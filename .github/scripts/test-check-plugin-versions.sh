@@ -249,6 +249,20 @@ commit "child: a below the parent"
 both parent-collide child-below "stacked child below its parent's version" 1 \
 	'^FAIL a: head version 0\.2\.5 is below base.s 0\.3\.0'
 
+# A file moved from one plugin into another changes both: the one it left
+# needs a bump too, though git's rename detection names only the new path.
+branch move main
+printf 'line %s\n' 1 2 3 4 5 6 7 8 >"$r/plugins/a/skill.md"
+g add -A
+setver a 0.1.1
+commit "add a skill to a"
+branch move-out
+g mv plugins/a/skill.md plugins/b/skill.md
+setver b 0.2.0
+commit "move a's skill into b, bump b only"
+both move move-out "file moved out of a plugin with no bump" 1 \
+	'^ok   b: 0\.1\.0 -> 0\.2\.0$' '^FAIL a: head version 0\.1\.1 equals base.s'
+
 # --- The external entry (AGENTS.md, Releasing) --------------------------------
 branch repin main
 market v1.1.0 "$c2"
