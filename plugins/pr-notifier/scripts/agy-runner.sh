@@ -178,22 +178,41 @@ check_plugin() { # check_plugin <handle>: records the installed ticket-workflow'
 	# hooks in every turn, so a stale one runs old text: the record says so.
 	# current is the copy the spawner ran (its CLAUDE_TICKET_WORKFLOW_ROOT, or
 	# --plugin-root), else the launch directory's own checkout of it.
-	local h=$1 dir installed= current= root st
+	# It reads the folder itself, never `agy plugin list`, which doesn't list
+	# all agy loads: a copy registered through a plugins.json in the plugins
+	# directory is loaded but not listed (#400's live run). That copy reads
+	# not-installed here, so the record notes the plugins.json. And match
+	# means provably the current copy's scripts: the versions agree, and every
+	# script the install has is byte-identical to the current copy's of that
+	# name. A version alone can't say so (a folder placed by hand, an install
+	# from a branch that didn't bump it): that is modified, and only match
+	# earns the install's scripts their allow rules (script_rules).
+	local h=$1 dir installed= current= root st f differs= pj=false
 	dir=$agy_config/plugins/ticket-workflow
 	if [ -d "$dir" ]; then
 		installed=$(plugin_version "$dir/plugin.json")
 		[ -n "$installed" ] || installed=$(plugin_version "$dir/.claude-plugin/plugin.json")
 		[ -n "$installed" ] || installed=unknown
 	fi
+	[ ! -e "$agy_config/plugins/plugins.json" ] || pj=true
 	root=$(jq -r '.plugin_root // empty' "$(record "$h")")
 	[ -z "$root" ] || current=$(plugin_version "$root/.claude-plugin/plugin.json")
 	if [ -z "$installed" ]; then st=not-installed
 	elif [ "$installed" = unknown ] || [ "$installed" = '?' ] || [ -z "$current" ] || [ "$current" = '?' ]; then st=unknown
-	elif [ "$installed" = "$current" ]; then st=match
+	elif [ "$installed" = "$current" ]; then
+		for f in "$dir"/scripts/*.sh; do
+			[ -e "$f" ] || continue
+			[ -f "$f" ] && [ ! -L "$f" ] && cmp -s "$f" "$root/scripts/${f##*/}" || differs="$differs${f##*/}
+"
+		done
+		if [ -z "$differs" ]; then st=match; else st=modified; fi
 	else st=mismatch; fi
 	edit_record "$h" --arg i "$installed" --arg c "$current" --arg s "$st" --arg at "$(now_iso)" \
+		--arg d "$differs" --argjson pj "$pj" \
 		'.plugin = {name: "ticket-workflow", installed: (if $i == "" then null else $i end),
-		            current: (if $c == "" then null else $c end), state: $s, checked_at: $at}'
+		            current: (if $c == "" then null else $c end), state: $s, checked_at: $at,
+		            plugins_json: $pj}
+		 + (if $d == "" then {} else {differs: ($d | split("\n") | map(select(. != "")) | .[0:20])} end)'
 }
 
 script_rules() { # script_rules <handle>: an allow rule per ticket-workflow script the child may run, one a line
@@ -415,10 +434,14 @@ cmd_launch() {
 	case $st in
 	match) ;;
 	not-installed)
-		echo "pr-notifier: $h: agy has no ticket-workflow installed, so its turns load the workflow only from a workspace copy, whose scripts get no allow rule: a call to one goes to agy's reviewers" >&2
+		if jq -e '.plugin.plugins_json == true' "$(record "$h")" >/dev/null; then
+			echo "pr-notifier: $h: agy has no ticket-workflow in its plugins folder, but a plugins.json there may register one elsewhere, which agy loads and this check can't see; no copy but the spawner's gets script allow rules, so a call to another goes to agy's reviewers" >&2
+		else
+			echo "pr-notifier: $h: agy has no ticket-workflow installed, so its turns load the workflow only from a workspace copy, whose scripts get no allow rule: a call to one goes to agy's reviewers" >&2
+		fi
 		;;
 	*)
-		echo "pr-notifier: $h: agy's installed ticket-workflow is $(jq -r '.plugin.installed' "$(record "$h")"), the current one $(jq -r '.plugin.current // "unknown"' "$(record "$h")") ($st), so its turns run that install's skills and hooks, and its scripts get no allow rule: a call to one goes to agy's reviewers" >&2
+		echo "pr-notifier: $h: agy's installed ticket-workflow is $(jq -r '.plugin.installed' "$(record "$h")"), the current one $(jq -r '.plugin.current // "unknown"' "$(record "$h")") ($st$(jq -r 'if .plugin.differs then ": its scripts differ" else "" end' "$(record "$h")")), so its turns run that install's skills and hooks, and its scripts get no allow rule: a call to one goes to agy's reviewers" >&2
 		;;
 	esac
 	pid=$(detach_turn "$h") || fail "can't start its runner"

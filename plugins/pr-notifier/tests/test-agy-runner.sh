@@ -533,7 +533,8 @@ record no 'and still no message content kept' "$(grep -rq -e SECRET-RESPONSE-TEX
 
 reset
 mkdir -p "$PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/scripts" "$ws/.agents/plugins/ticket-workflow/scripts" "$tmp/tw2/scripts"
-: >"$PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/scripts/role-marker.sh"
+echo 'echo role-marker' >"$PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/scripts/role-marker.sh"
+echo 'echo role-marker' >"$tmp/tw2/scripts/role-marker.sh"
 : >"$ws/.agents/plugins/ticket-workflow/scripts/pr-wait.sh"
 : >"$tmp/tw2/scripts/owner-review.sh"
 : >"$tmp/tw2/scripts/README.md"
@@ -564,9 +565,26 @@ settled "$h" 3
 rm -f "$PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/plugin.json"
 printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
 record no "nor does one with no version: unknown isn't current" \
-	"$(sed 's/.*--settings //' "$STUB/agy.args.4" | jq -r 'any(.permissions.allow[]; test("role-marker"))' | sed 's/true/yes/;s/false/no/')"
+	"$(sed 's/.*--settings //' "$STUB/agy.args.4" | jq -r --arg r "command(bash $PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/scripts/role-marker.sh)" '.permissions.allow | index($r) != null' | sed 's/true/yes/;s/false/no/')"
 release 4
 settled "$h" 4
+# The current version, but a script that isn't the current copy's (a folder
+# placed by hand, an install from a branch that didn't bump it): modified,
+# never provably the current copy, so no rules.
+echo '{"version":"0.49.0"}' >"$PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/plugin.json"
+echo 'echo something else' >"$PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/scripts/role-marker.sh"
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+record 'modified|["role-marker.sh"]|no' "the current version with a script that differs: modified, the script named, and no rules" \
+	"$(rec "$h" '"\(.plugin.state)|\(.plugin.differs | tojson)"')|$(sed 's/.*--settings //' "$STUB/agy.args.5" | jq -r --arg r "command(bash $PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/scripts/role-marker.sh)" '.permissions.allow | index($r) != null' | sed 's/true/yes/;s/false/no/')"
+release 5
+settled "$h" 5
+echo 'echo role-marker' >"$PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/scripts/role-marker.sh"
+: >"$PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/scripts/extra.sh"
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+record 'modified|["extra.sh"]|no' "and one with a script the current copy has no such file for: modified too" \
+	"$(rec "$h" '"\(.plugin.state)|\(.plugin.differs | tojson)"')|$(sed 's/.*--settings //' "$STUB/agy.args.6" | jq -r --arg r "command(bash $PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/scripts/role-marker.sh)" '.permissions.allow | index($r) != null' | sed 's/true/yes/;s/false/no/')"
+release 6
+settled "$h" 6
 # A copy under the launch directory (its own checkout, plugin_root's
 # fallback) is the agent's to write: no rules, however it is named.
 reset
@@ -615,9 +633,20 @@ settled "$h" 2
 record 'unknown|unknown' 'an install with no version anywhere: unknown' "$(rec "$h" '"\(.plugin.state)|\(.plugin.installed)"')"
 echo '{"name":"ticket-workflow","version":"0.48.0"}' >"$PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/plugin.json"
 h=$(CLAUDE_TICKET_WORKFLOW_ROOT=$tmp/tw launch)
-record 'mismatch|yes' "a launch with an older install goes ahead, and says what that install still does and what it loses" \
-	"$(rec "$h" '.plugin.state')|$(grep -q "installed ticket-workflow is 0.48.0, the current one 0.49.0 (mismatch), so its turns run that install's skills and hooks, and its scripts get no allow rule" "$tmp/launch.err" && echo yes || echo no)"
+record 'mismatch|false|yes' "a launch with an older install goes ahead, and says what that install still does and what it loses; no plugins.json" \
+	"$(rec "$h" '"\(.plugin.state)|\(.plugin.plugins_json)"')|$(grep -q "installed ticket-workflow is 0.48.0, the current one 0.49.0 (mismatch), so its turns run that install's skills and hooks, and its scripts get no allow rule" "$tmp/launch.err" && echo yes || echo no)"
 release 5
+settled "$h" 1
+# A copy registered through a plugins.json in agy's plugins directory is
+# loaded but neither listed nor in the folder this check reads (#400's live
+# run): not-installed, with the plugins.json noted in the record and the
+# warning, and no rules for anything but the spawner's copy.
+rm -rf "$PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow"
+echo '{}' >"$PR_NOTIFIER_AGY_CONFIG/plugins/plugins.json"
+h=$(CLAUDE_TICKET_WORKFLOW_ROOT=$tmp/tw launch)
+record 'not-installed|true|yes' "a plugins.json and no folder: not-installed, the plugins.json noted, and the launch says what it may load" \
+	"$(rec "$h" '"\(.plugin.state)|\(.plugin.plugins_json)"')|$(grep -q "a plugins.json there may register one elsewhere, which agy loads and this check can't see" "$tmp/launch.err" && echo yes || echo no)"
+release 6
 settled "$h" 1
 
 # --- pr-notifier wake, end to end ------------------------------------------------------
