@@ -7,6 +7,11 @@
 #   $quote   --argjson: whether the owner's text is quoted (owner_text)
 #   $cap     --argjson: characters of one item's quoted text, at most
 #   $budget  --argjson: characters of quoted text in the whole wake, at most
+#   $relayed --argjson: whether a relay delivers this wake. A relayed wake
+#            quotes nothing: an owner's item whose text a resume would quote
+#            says text=withheld instead (the owner's decision on #354). The
+#            relay's model must copy the wake verbatim, and free text is what
+#            it would alter; the session reads the item from GitHub anyway.
 #
 # Every value here came from GitHub, by way of lib/examine.jq, and each one
 # is checked as it enters the prompt: a URL must be on the PR's own page, and
@@ -104,8 +109,11 @@ def defang: gsub("(?<![A-Za-z0-9/])/(?=[A-Za-z])"; "\u2215") | gsub("@"; "\uff20
 # notifier couldn't vouch for says so (text=unverified), with no quote.
 def unit($line; $ind; $d):
   (($d | type) == "object") as $o
-  | {line: (if $quote and $o and $d.text_unverified == true then "\($line) text=unverified" else $line end), ind: $ind,
-     text: (if $quote and $o and ($d.text | type) == "string" then {raw: $d.text, cut: ($d.text_cut == true)} else null end)};
+  | ($quote and $o and ($d.text | type) == "string") as $has
+  | {line: (if $quote and $o and $d.text_unverified == true then "\($line) text=unverified"
+            elif $has and $relayed then "\($line) text=withheld"
+            else $line end), ind: $ind,
+     text: (if $has and ($relayed | not) then {raw: $d.text, cut: ($d.text_cut == true)} else null end)};
 
 .prs as $prs
 | [ (.pending[$s].events // []) | group_by(.pr)[]

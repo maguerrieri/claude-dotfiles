@@ -954,9 +954,11 @@ drop_notice() { # drop_notice <session id> <minutes>: a comment on each PR it's 
 	done <"$run_tmp/notice"
 }
 
-wake_prompt() { # wake_prompt <session id>: the fixed template, carrying URLs and checked details (lib/wake.jq)
+wake_prompt() { # wake_prompt <session id> [relayed]: the fixed template, carrying URLs and checked details (lib/wake.jq); a relayed one quotes nothing
+	local relayed=false
+	[ "${2:-}" != relayed ] || relayed=true
 	jq -r --arg s "$1" --argjson quote "$owner_text" --argjson cap "$owner_text_cap" --argjson budget "$owner_text_budget" \
-		-f "$wake_jq" "$work_state"
+		--argjson relayed "$relayed" -f "$wake_jq" "$work_state"
 }
 
 resume_path() { # resume_path <session id>: its recorded PATH, then any of wake_path's entries it lacks
@@ -1020,7 +1022,10 @@ wake() { # wake <session id> <config dir> <how>: resumes it with the wake prompt
 		return 1
 		;;
 	esac
-	out=$(claude_env "$cfg" "$(resume_path "$sid")" --bg --resume "$sid" "$text" </dev/null 2>&1)
+	# The prompt goes on stdin, which a --bg --resume with no prompt argument
+	# reads (2.1.332), so the owner's quoted text never sits in the process's
+	# arguments, where any local account can read it with ps.
+	out=$(claude_env "$cfg" "$(resume_path "$sid")" --bg --resume "$sid" <<<"$text" 2>&1)
 	rc=$?
 	if [ "$rc" -ne 0 ]; then
 		# A refused resume keeps its events for the next wake, and retries
@@ -1180,7 +1185,9 @@ relay() { # relay <session id> <config dir> <pid>: 0 once the wake is a turn in 
 		relay_failed "$sid" unknown "no socket for pid $pid"
 		return 1
 	}
-	text=$(wake_prompt "$sid")
+	# A relayed wake quotes nothing (lib/wake.jq's $relayed): its model must
+	# copy the text verbatim, and the session reads each item from GitHub.
+	text=$(wake_prompt "$sid" relayed)
 	case $text in
 	"pr-notifier wake v1:"*) ;;
 	*)

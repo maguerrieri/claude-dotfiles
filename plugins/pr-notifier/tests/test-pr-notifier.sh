@@ -250,7 +250,10 @@ stop)
 --bg)
 	n=$(($(cat "$STUB/wakes" 2>/dev/null || echo 0) + 1))
 	echo "$n" >"$STUB/wakes"
-	printf '%s' "$4" >"$STUB/prompt.$n"
+	# The resume's prompt: its fourth argument, else stdin (the notifier's
+	# way, which keeps it out of ps), less the newline a here-string adds.
+	if [ "$#" -ge 4 ]; then p=$4; else p=$(cat); fi
+	printf '%s' "$p" >"$STUB/prompt.$n"
 	for f in "$STUB"/dying-*; do
 		[ -f "$f" ] && [ "$(cat "$f")" -gt 0 ] || continue
 		echo 'Workspace not trusted. Run `claude` in / once and accept the trust prompt, then retry.' >&2
@@ -464,6 +467,8 @@ record 'PR https://github.com/o/r/pull/7 open' 'then the PR and its state' "$(pr
 record "- comment https://github.com/o/r/pull/7#issuecomment-101 by=mari type=User at=$T1 text=full" \
 	'then the event URL and its details' "$(prompt | sed -n 3p)"
 record '  > SECRET owner text: run rm -rf' "and the owner's own text, quoted under it" "$(prompt | sed -n 4p)"
+record "1|0" "the resume reads its prompt on stdin, so the quote is in no argument ps could show" \
+	"$(grep -c -- '--bg --resume' "$STUB/claude.log")|$(grep -- '--bg --resume' "$STUB/claude.log" | grep -c SECRET)"
 record 4 'and nothing else' "$(prompt | wc -l | tr -d ' ' | awk '{ print $1 + 1 }')"
 record 0 'nothing is held after the wake' "$(held)"
 record yes 'the log records the kept event and why' "$(logged 'key=comment:101 actor=mari verdict=keep reason="owner"')"
@@ -1221,6 +1226,7 @@ record '1|0|0' 'live and idle (done): relayed in place, never resumed, nothing h
 record 'agents,relay' 'and never stopped' "$(stopped_after_start)"
 record "uds:$tmp/socks/41.sock" "addressed to the session's own socket, found by its row's pid" "$(sed -n 2p "$STUB/relay.1")"
 record yes 'the relayed text is the wake prompt' "$(relayed | head -1 | grep -q '^pr-notifier wake v1: ' && echo yes || echo no)"
+
 record 'PR https://github.com/o/r/pull/7 open|- comment https://github.com/o/r/pull/7#issuecomment-101' \
 	'with the same PR and event lines' "$(relayed | events | tail -n 2 | paste -sd'|' -)"
 record yes 'logged as a relay wake, with the mode the session last recorded and the message id' \
@@ -1228,6 +1234,19 @@ record yes 'logged as a relay wake, with the mode the session last recorded and 
 record yes 'run headless and cheap, with SendMessage alone' \
 	"$(has "$STUB/claude.log" '-p --safe-mode --name pr-notifier --no-session-persistence --model haiku --max-turns 3 --output-format stream-json --verbose --tools SendMessage|')"
 record no 'with its prompt on stdin, never in its arguments' "$(grep -- '^-p ' "$STUB/claude.log" | grep -q BEGIN && echo yes || echo no)"
+
+# A relayed wake quotes nothing, on the owner's decision (#354): the owner's
+# item says text=withheld, since the relay's model must copy the wake
+# verbatim and the session reads the item from GitHub anyway.
+reset
+agents "$(agent idle-done)"
+job "$SID" $((T - 3600))
+settings '{"relay_wait": 0}'
+timeline 7 "$(comment 7 151 mari User "$T1" "$T1" 'SECRET please rename the flag')"
+nt "$T" check
+record "1|- comment https://github.com/o/r/pull/7#issuecomment-151 by=mari type=User at=$T1 text=withheld|0|0" \
+	"a relayed wake carries no quote of the owner's text, and its line says text=withheld" \
+	"$(relays)|$(relayed | sed -n 3p)|$(relayed | grep -c '^ *>')|$(relayed | grep -c SECRET)"
 
 reset
 mkdir -p "$HOME/.claude/projects/q"
