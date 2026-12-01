@@ -219,6 +219,19 @@ fails, and the script dies with `unexpected EOF` when it reaches that line.
 Keep defaults apostrophe-free. Found while writing `owner-comment.sh` (#301),
 on bash 5.3.
 
+## Bash scripts: check a value for a newline with a shell pattern, before any `$(…)`
+
+A tool that reads line by line, such as `grep`, never sees a newline:
+`printf 'a\nb' | grep -q '[[:cntrl:]]'` finds nothing. So a check for control
+characters in a caller-supplied value must be a shell pattern on the value
+itself, `case $v in *[[:cntrl:]]*) …`, which sees every character (bash 5
+and 3.2 alike). A regex with `.` under `=~` matches a newline too; an anchored
+one built only from character classes doesn't. And command substitution
+drops trailing newlines, so `$(lc "$v")`, `$(basename "$v")` or `$(cd -P "$v"
+&& pwd -P)` can turn a value ending in one into another that passes. Check a
+value as given, before any `$(…)` touches it. pr-notifier's `agy-runner.sh`
+has the helper, `one_line`. Found in its `--name` and `--allow` checks (#437).
+
 ## Cross-session messages: `from-name`, not `from`
 
 A SendMessage delivery arrives wrapped as `<cross-session-message
