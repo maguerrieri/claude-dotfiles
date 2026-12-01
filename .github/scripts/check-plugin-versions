@@ -3,18 +3,27 @@
 
 Installs are version-gated (AGENTS.md -> Releasing): a plugin's new files reach
 installs only when `version` in `plugins/<name>/.claude-plugin/plugin.json`
-increases. This check enforces that for every plugin with any file differing
-between BASE and HEAD: head's version must be a strictly greater valid semver
-than base's. It catches a missing bump, a bump that now merely equals the base
-branch's (the silent collision from #58), a bump rebased below the base branch,
-and an unparseable version. New plugins only need a valid version. Stdlib only,
-no dependencies.
+increases. This check enforces that for every plugin the PR changes: head's
+version must be a strictly greater valid semver than base's. It catches a
+missing bump, a bump that now merely equals the base branch's (the silent
+collision from #58), a bump rebased below the base branch, and an unparseable
+version. New plugins only need a valid version. Stdlib only, no dependencies.
+
+The PR's change is its own, judged against the base as it is now (#436): a file
+counts when HEAD changed it since it forked from BASE (their merge base) and it
+still differs from BASE, which is what merging HEAD into BASE would change. A
+plugin the base branch moved on since the fork, and HEAD left alone, isn't the
+PR's to bump, even on a stacked PR whose parent branch gained commits in
+another plugin. Versions are read at BASE and HEAD themselves, so a stacked PR
+must go above its parent's version as it is now, not as it was at the fork.
+On GitHub's merge commit (--merge, below) the fork is BASE itself, and the
+change is the plain BASE..HEAD diff of what the merge would land.
 
 Marketplace entries get the same rule. An entry whose `source` is an object
 (provenance: a `github` source pinned to a release by `ref` and `sha`) has no
 files under ./plugins/ to diff; its version lives in the other repo's
-plugin.json. So for each entry whose source changes between BASE and HEAD
-(added, re-pinned, repointed to another directory, or moved into or out of
+plugin.json. So for each entry whose source the PR changes (added, re-pinned,
+repointed to another directory, or moved into or out of
 ./plugins/), the check reads the version the entry installs at each side, from
 ./plugins/ here or by fetching the pinned commit, and compares them as above:
 - a re-pin that still installs the same commit (a `ref` label fixed, a `sha`
@@ -33,8 +42,18 @@ read fails, as does an entry without a string `name` and a string or object
 `source`, or a repeated name (`claude plugin validate` checks the rest); at
 BASE these are ignored, since the PR can't fix its base.
 
-Usage (from the repo root; CI passes the PR's base SHA and the merge commit):
+Usage (from the repo root):
   python3 .github/scripts/check-plugin-versions <base-ref> <head-ref>
+  python3 .github/scripts/check-plugin-versions --merge <merge-commit> <pr-head>
+A session checks its branch before pushing with the first form, as
+`origin/<base branch> HEAD`. CI uses the second on the pull_request event's
+merge ref (refs/pull/<n>/merge), which GitHub builds with the base's tip as its
+first parent and the PR head as its second: BASE is that first parent, the
+commit the merge ref was built on, and HEAD the merge. It refuses a commit that
+isn't such a merge of <pr-head>, so a checkout of anything else fails loudly
+instead of checking the wrong range. (The event payload's base sha is no
+substitute: on a stacked PR it can be an older merge base than the merge
+ref's, and the parent's own newer commits then read as the PR's, #436.)
 Exit 0 if every touched plugin bumped; 1 (with FAIL lines) otherwise.
 """
 import json
@@ -117,6 +136,41 @@ def version_at(ref, plugin):
 def exists_at(ref, plugin):
     """True if plugins/<plugin>/ has any tracked file at <ref>."""
     return bool(git("ls-tree", "-r", "--name-only", ref, "--", f"plugins/{plugin}/").strip())
+
+
+def commit_of(ref):
+    """Full SHA of the commit <ref> names; None if it names no commit here."""
+    result = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+                            capture_output=True, text=True)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def merge_parents(merge, pr_head):
+    """(base, head) on GitHub's merge commit of a PR: its first parent, the base's tip
+    the merge ref was built on, and the merge itself. None unless <merge> is a
+    two-parent merge whose second parent is <pr_head>."""
+    merge_sha, head_sha = commit_of(merge), commit_of(pr_head)
+    if merge_sha is None or head_sha is None:
+        return None
+    parents = git("rev-list", "--parents", "-n", "1", merge_sha).split()[1:]
+    if len(parents) != 2 or parents[1] != head_sha:
+        return None
+    return parents[0], merge_sha
+
+
+def merge_base(base, head):
+    """The commit <head> forked from <base> at; None if they share no history."""
+    result = subprocess.run(["git", "merge-base", base, head], capture_output=True, text=True)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def changed_files(base, head, fork):
+    """Files under plugins/ the PR changes: those <head> changed since <fork> that
+    still differ from <base>, which is what merging <head> into <base> changes."""
+    def diff(old):
+        return set(git("diff", "--name-only", old, head, "--", "plugins/").split())
+    own = diff(fork)
+    return own if fork == base else own & diff(base)
 
 
 def marketplace_sources(ref):
@@ -253,27 +307,48 @@ def gate(name, old, new, failures, unread=None):
 
 
 def main(argv):
-    if len(argv) != 3:
+    if len(argv) == 4 and argv[1] == "--merge":
+        pair = merge_parents(argv[2], argv[3])
+        if pair is None:
+            print(f"FAIL {argv[2]} isn't GitHub's merge of PR head {argv[3]}: run the check on"
+                  " the pull_request event's merge ref, refs/pull/<n>/merge, which"
+                  " actions/checkout checks out by default")
+            return 1
+        base, head = pair
+        print(f"base {base[:12]}: the tip GitHub merged PR head {argv[3][:12]} into")
+    elif len(argv) == 3 and not argv[1].startswith("-"):
+        base, head = commit_of(argv[1]), commit_of(argv[2])
+        if base is None or head is None:
+            sys.exit(f"not a commit here: {argv[1] if base is None else argv[2]}")
+    else:
         sys.exit(__doc__)
-    base, head = argv[1], argv[2]
-    changed = git("diff", "--name-only", base, head, "--", "plugins/").split()
+    fork = merge_base(base, head)
+    if fork is None:
+        print(f"note: {base[:12]} and {head[:12]} share no history; comparing them directly")
+        fork = base
+    # The PR's own change, against the base as it is now (#436). On GitHub's
+    # merge commit, and on a branch up to date with its base, fork is base.
+    changed = changed_files(base, head, fork)
     # Base problems are the base branch's to fix, not this PR's: read what parses.
     (old_sources, _), (new_sources, problems) = marketplace_sources(base), marketplace_sources(head)
+    fork_sources = old_sources if fork == base else marketplace_sources(fork)[0]
     failures = [f"{problem} (see `claude plugin validate .`)" for problem in problems]
     # What to gate, as (label, base source, head source). An entry whose source
-    # changed is gated, by its name, from wherever it pointed at base. Every
-    # changed directory under plugins/ reads its own plugin.json on both sides,
+    # the PR changed (head's differs from both the fork's and the base's) is
+    # gated, by its name, from wherever it points at base. Every changed
+    # directory under plugins/ reads its own plugin.json on both sides,
     # unless its same-named entry now points at it: that entry's base (the old
     # pin, or none for a new entry) is what installs had.
     entries = {name: (old_sources.get(name), source) for name, source in new_sources.items()
-               if old_sources.get(name) != source}
+               if fork_sources.get(name) != source and old_sources.get(name) != source}
     dirs = {f.split("/")[1] for f in changed if f.count("/") >= 2}
     items = sorted([(name, *pair) for name, pair in entries.items()]
                    + [(d, f"{LOCAL}{d}", f"{LOCAL}{d}") for d in dirs
                       if d not in entries or local_dir(entries[d][1]) != d],
                    key=lambda item: item[0])
     removed = sorted(name for name, source in old_sources.items()
-                     if isinstance(source, dict) and name not in new_sources)
+                     if isinstance(source, dict) and name not in new_sources
+                     and name in fork_sources)
     for label, old_source, new_source in items:
         try:
             new_commit, new = pinned(head, new_source, check_ref=True)
