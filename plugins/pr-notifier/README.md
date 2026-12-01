@@ -1139,9 +1139,14 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   children* has the steps.
 - **`agy` on `PATH`**, the spawner's and the launchd job's, signed in as the user the
   notifier runs as.
-- **ticket-workflow installed in `agy`'s global config.** The prompt SPAWN and EPIC write
-  names the global `agy plugin install`'s `SKILL.md`, and each turn's script rules cover
-  that copy's scripts. A copy in the launch directory's `.agents/plugins/ticket-workflow/`
+- **ticket-workflow installed in `agy`'s global config, at the spawner's version.** The
+  prompt SPAWN and EPIC write names the global `agy plugin install`'s `SKILL.md`, and each
+  turn's script rules cover that copy's scripts when it reads `match` (*The installed
+  plugin*, above). An install at any other version, an import from Claude Code's own
+  plugins among them, reads `mismatch`: the launch goes ahead with a warning, and its
+  script calls go to `agy`'s reviewers. Never install or uninstall over an install that is
+  already there, imported or not ([INSTALL.md](INSTALL.md), *Antigravity children*, step
+  4). A copy in the launch directory's `.agents/plugins/ticket-workflow/`
   also loads, with its skills and hooks, but only a launch written by hand can name it, and
   its script calls get no rule, so every one goes to `agy`'s reviewers. #397's run 1 used
   such a copy, before the script rules existed, and run 2 the global install. `agy`'s own
@@ -1180,12 +1185,16 @@ Three things read wrong unless you know them:
   running `check` as one of its own background tasks, which kept a turn-end wake held for
   25 minutes in #397's run 1. An in-turn `pr-wait.sh` run with `run_in_background` holds
   them the same way.
-- **An idle spawner can be held as well** (#429). In #397's run 2 a turn-end wake to a
+- **An idle spawner could be held as well** (#429). In #397's run 2 a turn-end wake to a
   spawner whose row read `status=idle state=working` was held as `reason=busy` for over two
-  hours, relayed only then through `stale-state`, where in run 1 the same state relayed
-  that way within about two minutes. Until that is fixed, a spawner watching a child reads its
-  launch record (`pr-notifier antigravity status <handle>`) rather than waiting only on
-  the wake.
+  hours, where in run 1 the same state relayed through `stale-state` within about two
+  minutes. The spawner had taken a background task's completion notification, which left
+  a queued count in its job state. PR #434 (pr-notifier 0.8.1) settles such a count as
+  *Delivery* above says, so the wake is relayed about two minutes after the spawner goes
+  quiet, and the hold line now names the `in-flight` and `tempo` it read. With relays off,
+  or once they have given up, the count still holds wakes until it clears, so a spawner
+  watching a child can always read its launch record (`pr-notifier antigravity status
+  <handle>`) rather than wait only on the wake.
 
 ## The usage-limit reset wake (#367)
 
