@@ -243,6 +243,20 @@ record 1 'launch: a --spawner that is not a session id' "$(printf x | bash "$run
 record 1 'launch: an --allow that is not a rule' "$(printf x | bash "$runner" launch --dir "$ws" --allow 'rm -rf' >/dev/null; echo $?)"
 record 1 'launch: a print timeout under a minute' "$(printf x | bash "$runner" launch --dir "$ws" --print-timeout 5 >/dev/null; echo $?)"
 record 2 'launch: no --dir' "$(printf x | bash "$runner" launch 2>/dev/null >/dev/null; echo $?)"
+# A value with a newline in it, which grep reads past (#437), and which a
+# $(…) would cut from its end: refused, every one, and nothing launched.
+nl=$'\n'
+mkdir -p "$tmp/ws${nl}x" "$tmp/tw${nl}x"
+n0=$(ls "$state" 2>/dev/null | grep -c '^agy-')
+record 1 'launch: a --name with a newline in it' "$(printf x | bash "$runner" launch --dir "$ws" --name "a${nl}b" >/dev/null; echo $?)"
+record 1 'launch: a --name ending in a newline' "$(printf x | bash "$runner" launch --dir "$ws" --name "a${nl}" >/dev/null; echo $?)"
+record 1 'launch: an --allow rule with a newline in it' "$(printf x | bash "$runner" launch --dir "$ws" --allow "command(npm${nl}test)" >/dev/null; echo $?)"
+record 1 'launch: a --dir with a newline in it' "$(printf x | bash "$runner" launch --dir "$tmp/ws${nl}x" >/dev/null; echo $?)"
+record 1 'launch: a --dir ending in a newline' "$(printf x | bash "$runner" launch --dir "$ws${nl}" >/dev/null; echo $?)"
+record 1 'launch: a --plugin-root with a newline in it' "$(printf x | bash "$runner" launch --dir "$ws" --plugin-root "$tmp/tw${nl}x" >/dev/null; echo $?)"
+record 1 'launch: a --spawner ending in a newline' "$(printf x | bash "$runner" launch --dir "$ws" --spawner "$SID${nl}" >/dev/null; echo $?)"
+record 1 'launch: a --print-timeout ending in a newline' "$(printf x | bash "$runner" launch --dir "$ws" --print-timeout "60${nl}" >/dev/null; echo $?)"
+record "$n0" 'and none of them made a session' "$(ls "$state" 2>/dev/null | grep -c '^agy-')"
 out=$(printf x | PR_NOTIFIER_AGY_TMP_OK= PR_NOTIFIER_AGY_HOME=/tmp/pr-notifier-agy-test-$$ bash "$runner" launch --dir "$ws")
 record "1|no" 'a state directory under /tmp is refused, and not made' \
 	"$?|$([ -e "/tmp/pr-notifier-agy-test-$$" ] && echo yes || echo no)"
@@ -449,6 +463,12 @@ record "0|$h|$SID2|$tmp/root2" 'adopt: the calling session, with its root, becom
 	"$?|$out|$(rec "$h" '"\(.spawner.session_id)|\(.spawner.config_dir)"')"
 record 1 'adopt: a --spawner that is not a session id' "$(bash "$runner" adopt "$h" --spawner nope >/dev/null; echo $?)"
 record 1 'adopt: an unknown handle' "$(bash "$runner" adopt agy-00000000 --spawner "$SID" >/dev/null; echo $?)"
+record "1|$SID2" 'adopt: a --spawner ending in a newline, and the spawner kept' \
+	"$(bash "$runner" adopt "$h" --spawner "$SID"$'\n' >/dev/null; echo $?)|$(rec "$h" '.spawner.session_id')"
+record 1 'adopt: a handle ending in a newline' "$(bash "$runner" adopt "$h"$'\n' --spawner "$SID" >/dev/null; echo $?)"
+record 1 'known: a handle ending in a newline' "$(bash "$runner" known "$h"$'\n'; echo $?)"
+record 69 'deliver: a handle ending in a newline is no handle (69)' "$(printf x | bash "$runner" deliver "$h"$'\n' >/dev/null; echo $?)"
+record 1 'status: a handle ending in a newline' "$(bash "$runner" status "$h"$'\n' >/dev/null 2>&1; echo $?)"
 : >"$STUB/cli.log"
 printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
 release 2

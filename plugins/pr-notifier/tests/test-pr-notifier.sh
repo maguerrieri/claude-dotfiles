@@ -4269,6 +4269,12 @@ record "1|failed: 'nope' isn't a full session id" 'wake: a handle its harness re
 record "1|failed: no delivery for harness 'nope' here" 'wake: a harness with no delivery' "$(out=$(nt "$T" wake nope x); echo "$?|$out")"
 record "1|failed: 'o/r#x' isn't <owner>/<repo>#<n>" 'wake: a --pr that is not a ref, named' "$(out=$(nt "$T" wake claude "$SID" --pr 'o/r#x'); echo "$?|$out")"
 record 1 'wake: a --result that is not ok, timeout or failed' "$(nt "$T" wake claude "$SID" --turn-ended fake:child-1 --result maybe >/dev/null; echo $?)"
+# A newline, which a grep check reads past (#437): every value refuses it.
+record 1 'wake: a handle ending in a newline' "$(nt "$T" wake claude "$SID"$'\n' >/dev/null; echo $?)"
+record 1 'wake: a harness with a newline in it' "$(nt "$T" wake $'claude\nx' "$SID" >/dev/null; echo $?)"
+record 1 'wake: a --pr ending in a newline' "$(nt "$T" wake claude "$SID" --pr $'o/r#7\n' >/dev/null; echo $?)"
+record 1 'wake: a --turn-ended ending in a newline' "$(nt "$T" wake claude "$SID" --turn-ended $'fake:child-1\n' >/dev/null; echo $?)"
+record 1 'wake: a --result ending in a newline' "$(nt "$T" wake claude "$SID" --turn-ended fake:child-1 --result $'ok\n' >/dev/null; echo $?)"
 record '' 'and nothing is queued for a refused one' "$(wake_held "$SID")"
 
 # A stopped background session: resumed with a mailbox wake, naming its PR
