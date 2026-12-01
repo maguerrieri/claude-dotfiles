@@ -160,13 +160,23 @@ list in Claude Code and in Antigravity alike: on Antigravity, asking for it by
 name gets "not available" (#395's test), and an agent can still read the file
 by its path. So a foreign launch's prompt tells the child to read the skill's
 `SKILL.md` whole by that path (`messaging.md`, *A child on another harness*).
+agy's converter keeps each skill's name and turns each command into a
+`<plugin>-cmd-<name>` skill (as an install of 0.53.0 shows), so since #326
+made the entry points skills, an Antigravity session lists `start-ticket`,
+`role` and the rest under their own names, with their Claude Code triggers,
+where it used to list `ticket-workflow-cmd-start-ticket` and so on. Each
+still hands off to the `ticket-workflow` skill, whose description sends a
+session on another harness to this one.
 A test can hold the install, and with it
 the block on PR #388's reviewer, to seconds: install, copy the
 converted plugin (`~/.gemini/config/plugins/ticket-workflow`) into a scratch
 folder's `.agents/plugins/ticket-workflow/`, uninstall at once (and delete the
 `import_manifest.json` the install leaves), then run `agy -p` from that folder.
 The copy loads there, and `agy plugin list` run there reports no plugins (both
-tested on agy 1.5.20, #393).
+tested on agy 1.5.20, #393). Run it only while `agy plugin list` shows no
+`ticket-workflow` already, such as one imported from Claude Code (`Source:
+claude-code`): its uninstall would remove that install, and the manifest is
+shared with every other import.
 
 ## Development workflow
 
