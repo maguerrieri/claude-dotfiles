@@ -43,7 +43,9 @@ entry, or one whose directory this PR deleted). Other source types get a `skip` 
 are read, and a removed entry needs no gate. A head marketplace.json it can't
 read fails, as does an entry without a string `name` and a string or object
 `source`, or a repeated name (`claude plugin validate` checks the rest); at
-BASE these are ignored, since the PR can't fix its base.
+BASE these are ignored, since the PR can't fix its base. HEAD is the merge,
+though, which carries the base's file when the PR leaves it alone, so a base
+whose marketplace.json has such a problem fails every PR on it until it's fixed.
 
 Usage (from the repo root):
   python3 .github/scripts/check-plugin-versions <base-ref> <head-ref>
@@ -164,12 +166,16 @@ def merge_parents(merge, pr_head):
 
 
 def merged_tree(base, head):
-    """The tree merging <head> into <base> makes, as GitHub's merge ref holds it;
-    None when they conflict, share no history, or this git can't merge in memory
-    (`merge-tree --write-tree` needs git 2.38)."""
+    """(tree, why): the tree merging <head> into <base> makes, as GitHub's merge
+    ref holds it, or None and why not: "conflict", or git's own error (no shared
+    history, or a git too old to merge in memory: `--write-tree` needs 2.38)."""
     result = subprocess.run(["git", "merge-tree", "--write-tree", base, head],
                             capture_output=True, text=True)
-    return result.stdout.split("\n")[0].strip() if result.returncode == 0 else None
+    if result.returncode == 0:
+        return result.stdout.split("\n")[0].strip(), None
+    if result.returncode == 1:
+        return None, "conflict"
+    return None, (result.stderr.strip().splitlines() or [f"exit {result.returncode}"])[0]
 
 
 def merge_base(base, head):
@@ -187,7 +193,8 @@ def changed_files(base, head, fork):
     --no-renames lists both sides of a move, so a file moved from one plugin into
     another counts against both; rename detection would name only its new path."""
     def diff(old):
-        return set(git("diff", "--no-renames", "--name-only", old, head, "--", "plugins/").split())
+        listed = git("diff", "-z", "--no-renames", "--name-only", old, head, "--", "plugins/")
+        return {name for name in listed.split("\0") if name}
     own = diff(fork)
     return own if fork == base else own & diff(base)
 
@@ -345,21 +352,28 @@ def main(argv):
             return 1
         # Judge what merging the branch into its base would land, as CI judges
         # GitHub's merge of it, so the two forms agree wherever CI can run.
-        head, fork = merged_tree(base, branch), base
+        (head, why), fork = merged_tree(base, branch), base
         if head is None:
             head, fork = branch, merge_base(base, branch)
             if fork is None:
                 print(f"note: {base[:12]} and {branch[:12]} share no history;"
                       " comparing them directly")
                 fork = base
-            else:
+            elif why == "conflict":
                 print(f"note: {branch[:12]} doesn't merge cleanly into {base[:12]}: judging"
                       f" what it changed since they forked at {fork[:12]}")
+            else:
+                print(f"note: this git can't merge {branch[:12]} into {base[:12]} in memory"
+                      f" ({why}; `git merge-tree --write-tree` needs git 2.38): judging what it"
+                      f" changed since they forked at {fork[:12]}, which can fail a plugin"
+                      " CI passes")
     else:
         sys.exit(__doc__)
     # The PR's own change, against the base as it is now (#436).
     changed = changed_files(base, head, fork)
     # Base problems are the base branch's to fix, not this PR's: read what parses.
+    # Head's are always the PR's, even one it inherits: the merge carries a base's
+    # unreadable marketplace.json, so every PR on that base fails until it's fixed.
     (old_sources, _), (new_sources, problems) = marketplace_sources(base), marketplace_sources(head)
     fork_sources = old_sources if fork == base else marketplace_sources(fork)[0]
     failures = [f"{problem} (see `claude plugin validate .`)" for problem in problems]
