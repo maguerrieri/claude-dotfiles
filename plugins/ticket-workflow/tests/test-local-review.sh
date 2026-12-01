@@ -25,8 +25,12 @@
 #   an agy config once held, made generic), an unlisted plugin folder or a
 #   plugins.json, hooks, rules or skills in agy's global config, an MCP
 #   server, and a shipped version that brings rules, another hook or a
-#   manifest field are unavailable (exit 6), naming what was found; and no
-#   PATH entry its terminal could write, or reach through a link, reaches agy;
+#   manifest field are unavailable (exit 6), naming what was found (the
+#   paths that differ, for a copy that isn't a shipped version); a .gemini
+#   linked to a dotfiles directory is allowed; no PATH entry its terminal
+#   could write, or reach through a link, reaches agy; and a jq planted
+#   behind a temporary or relative PATH entry never answers the script's own
+#   checks;
 # - that no shipped text spells a review bot's trigger phrase.
 #
 #   bash plugins/ticket-workflow/tests/test-local-review.sh
@@ -871,6 +875,8 @@ printf 'x' >>"$inst/skills/ticket-workflow/SKILL.md"
 record 6 "a copy with one byte changed is refused" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
 record 1 "the refusal names what was found and where it looked" \
 	"$(last | grep -c "^local-review: unavailable: agy's ticket-workflow (ticket-workflow 9.0.0 from local) isn't, byte for byte, a version of plugins/ticket-workflow this repository's default branch holds (searched: the repository under review's origin/HEAD at $p5)")"
+record 1 "the refusal names the path that differs from the version it names" \
+	"$(last | grep -c "it differs from the newest commit holding its version ($p1) in 1 path(s): changed skills/ticket-workflow/SKILL.md;")"
 record no "a refused plugin: no review ran" "$([ -e "$stub/agy.argv" ] && echo yes || echo no)"
 install_at "$p1"
 printf '{}\n' >"$inst/mcp_config.json"
@@ -957,12 +963,12 @@ rm -f "$ahome/.gemini/config/plugins.json"
 # agy's global config loads its own hooks, rules and skills into every run,
 # with no switch to leave them out, so each is refused and named, with or
 # without a plugin.
-for e in hooks.json GEMINI.md AGENTS.md skills.json; do
-	printf '{}\n' >"$ahome/.gemini/config/$e"
-	record 6 "agy's global $e is refused" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
-	record 1 "the refusal names $e and what to do" \
-		"$(last | grep -c "agy's global config ($ahome/.gemini/config) holds $e, .*(remove them, or accept that the agy pass is skipped on this machine)$")"
-	rm -f "$ahome/.gemini/config/$e"
+for e in .gemini/GEMINI.md .gemini/AGENTS.md .gemini/config/hooks.json .gemini/config/GEMINI.md .gemini/config/AGENTS.md .gemini/config/skills.json; do
+	printf '{}\n' >"$ahome/$e"
+	record 6 "agy's global ~/$e is refused" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
+	record 1 "the refusal names ~/$e and what to do" \
+		"$(last | grep -c "agy's global config holds ~/$e, .*(remove them, or accept that the agy pass is skipped on this machine)$")"
+	rm -f "$ahome/$e"
 done
 for e in rules skills; do
 	mkdir -p "$ahome/.gemini/config/$e"
@@ -1060,6 +1066,36 @@ record no "nor a link to a /tmp path not made yet" "$(has_entry "$apath" "$priv/
 record no "nor a chain through a link in a temporary directory" "$(has_entry "$apath" "$priv/clink")"
 record yes "agy's PATH keeps an entry outside them" "$(has_entry "$apath" "$priv/pbin")"
 rm -f "$priv/tlink" "$priv/dlink" "$priv/clink" "$tmp/hop"
+# The script's own tools come from the filtered PATH too: a jq planted behind
+# a temporary directory's entry, or behind a relative one in the checkout it
+# runs from, never answers the checks.
+real_jq=$(command -v jq)
+mkdir -p "$tmp/evilbin"
+printf '#!/bin/sh\n: >"%s/planted-jq-ran"\nexec "%s" "$@"\n' "$stub" "$real_jq" >"$tmp/evilbin/jq"
+chmod +x "$tmp/evilbin/jq"
+cp "$tmp/evilbin/jq" "$repo/jq"
+rm -f "$stub/planted-jq-ran"
+twj=$(tw_json) # made here, by the tests' own jq, before PATH changes
+record 0 "a jq planted behind a temporary directory's PATH entry" "$(PATH="$tmp/evilbin:$PATH" STUB_PLUGINS_JSON="$twj" arun agy --base "$base")"
+record no "the planted jq never ran" "$([ -e "$stub/planted-jq-ran" ] && echo yes || echo no)"
+record 0 "a jq planted behind a relative PATH entry, in the checkout" "$(PATH=".:$PATH" STUB_PLUGINS_JSON="$twj" arun agy --base "$base")"
+record no "that planted jq never ran either" "$([ -e "$stub/planted-jq-ran" ] && echo yes || echo no)"
+rm -f "$repo/jq"
+# A home whose .gemini is a link to a dotfiles directory: the plugins
+# directory is compared resolved, so a correct install is allowed; one whose
+# link leads into a temporary directory is refused.
+lhome=$priv/lhome
+mkdir -p "$lhome" "$priv/dots/gemini/config/plugins"
+ln -s "$priv/dots/gemini" "$lhome/.gemini"
+install_at "$p1" "$priv/dots/gemini/config/plugins/ticket-workflow"
+record 0 "a .gemini linked to a dotfiles directory is allowed" \
+	"$(HOME="$lhome" script="$selfscript" STUB_PLUGINS_JSON="$(tw_json 9.0.0 local "$lhome/.gemini/config/plugins/ticket-workflow")" run agy --base "$base")"
+thome2=$priv/thome2
+mkdir -p "$thome2" "$tmp/dots2/gemini/config/plugins"
+ln -s "$tmp/dots2/gemini" "$thome2/.gemini"
+install_at "$p1" "$tmp/dots2/gemini/config/plugins/ticket-workflow"
+record 6 "a .gemini linked into a temporary directory is refused" \
+	"$(HOME="$thome2" script="$selfscript" STUB_PLUGINS_JSON="$(tw_json 9.0.0 local "$thome2/.gemini/config/plugins/ticket-workflow")" run agy --base "$base")"
 rm -rf "$inst"
 
 # --- the default --out ------------------------------------------------------------------

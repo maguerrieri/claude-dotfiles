@@ -227,8 +227,10 @@ takes any version there, the one the install came from, so a release doesn't
 stale the install while this repository is the one under review. Reviewing
 another repository, the install has to match the tip Claude Code last
 fetched. An import from Claude Code is never a match, since agy converts it.
-Hooks, rules or skills of agy's own in `~/.gemini/config` make the reviewer
-unavailable too. A test needs no install: copy
+Hooks, rules or skills of agy's own in `~/.gemini/config`, or a `GEMINI.md`
+or `AGENTS.md` in `~/.gemini` (each loads into every run, tested on 1.5.20),
+make the reviewer unavailable too; other places agy may read are #443, and
+revoking a shipped version is #442. A test needs no install: copy
 `plugins/ticket-workflow/` into a scratch folder's
 `.agents/plugins/ticket-workflow/` and run `agy -p` from that folder. Antigravity
 loads a workspace plugin's skills and runs its hooks there with no trust step,
