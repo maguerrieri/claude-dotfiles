@@ -660,7 +660,9 @@ pr 7 closed "$(iso $((T0 + 90)))"
 nt "$T" check
 record "- closed $U at=$(iso $((T0 + 90)))" 'a close, when' "$(prompt | sed -n 3p)"
 
-# Whose text rides: the author's, and the last editor's when it was edited.
+# Whose text rides: only an item never edited. One someone else edited, or
+# the owner edited, or an editor GraphQL can't name edited, is unverified,
+# since the read names only the last editor (#354).
 reset
 editor 801 wes
 editor 802 mari
@@ -670,12 +672,11 @@ timeline 7 "$(comment 7 801 mari User "$T1" "$up" 'SECRET edited by wes')" "$(co
 	"$(comment 7 803 mari User "$T1" "$up" 'SECRET edited by a ghost')" "$(comment 7 804 mari User "$T1" "$up" 'updated, never edited')"
 nt "$T" check
 record "- comment $U#issuecomment-801 by=mari type=User at=$T1 updated=$up text=unverified
-- comment $U#issuecomment-802 by=mari type=User at=$T1 updated=$up text=full
-  > edited by mari
+- comment $U#issuecomment-802 by=mari type=User at=$T1 updated=$up text=unverified
 - comment $U#issuecomment-803 by=mari type=User at=$T1 updated=2026-11-01T00:00:00Z text=unverified
 - comment $U#issuecomment-804 by=mari type=User at=$T1 updated=$up text=full
   > updated, never edited" \
-	"the owner's comment carries its text unless someone else, or an editor GraphQL can't name, last edited it, which it marks unverified" \
+	"an owner's comment ever edited, by another login, by the owner or by an editor GraphQL can't name, is unverified with no quote; one never edited is quoted" \
 	"$(prompt | tail -n +3)"
 
 reset
@@ -688,8 +689,7 @@ up=$(iso $((T + 100)))
 timeline 7 "$(comment 7 811 eve User "$pre" "$up" 'SECRET stranger text, edited')" "$(comment 7 812 mari User "$pre" "$up" 'new words')"
 nt $((T + 400)) check
 record "- edited $U#issuecomment-811 by=mari type=User at=$pre updated=$up
-- edited $U#issuecomment-812 by=mari type=User at=$pre updated=$up text=full
-  > new words" "the owner's edit names its editor, and quotes only the owner's own comment" "$(prompt | tail -n +3)"
+- edited $U#issuecomment-812 by=mari type=User at=$pre updated=$up text=unverified" "the owner's edit names its editor and quotes nothing, since an edited item is never quoted" "$(prompt | tail -n +3)"
 
 reset
 touch "$STUB/graphql.fail"
@@ -712,9 +712,9 @@ timeline 7 "$(comment 7 822 mari User "$T1" "$T1" 'SECRET unreturned')" \
 	"$(comment 7 824 mari User "$(iso $((T0 + 80)))" "$(iso $((T0 + 80)))" 'SECRET before the edit')" \
 	"$(comment 7 825 mari User "$(iso $((T0 + 85)))" "$(iso $((T0 + 85)))" 'SECRET the older words')"
 nt "$T" check
-record "4|3|no|  > the newer words" \
-	"GraphQL's read decides: an item it doesn't return, or someone else edited since REST's, is unverified, and the owner's newer edit is what's quoted" \
-	"$(prompt | grep -c '^- ')|$(prompt | grep -c 'text=unverified$')|$(prompt | grep -q 'SECRET\|wes since' && echo yes || echo no)|$(prompt | tail -n 1)"
+record "4|4|no|0" \
+	"GraphQL's read decides: an item it doesn't return, or one GraphQL shows edited since REST's, by anyone, is unverified with no quote" \
+	"$(prompt | grep -c '^- ')|$(prompt | grep -c 'text=unverified$')|$(prompt | grep -q 'SECRET\|wes since\|newer words' && echo yes || echo no)|$(prompt | grep -c '^  >')"
 
 # GitHub reads at most 100 ids a query: a review with more line comments is
 # read in batches, and only the owner's items are read for their text.
@@ -755,7 +755,7 @@ nt "$T" check
 record "text=truncated|0" 'a cut text that cleans to nothing says truncated, not empty' \
 	"$(prompt | sed -n 3p | awk '{ print $NF }')|$(prompt | grep -c '^  >')"
 
-# An owner's edit by the owner is read with its body, and quoted.
+# An owner's edit by the owner is read with its body, and still not quoted.
 reset
 timeline 7 "$(comment 7 893 mari User "$pre" "$pre" 'before')"
 nt "$T" check
@@ -763,8 +763,8 @@ editor 893 mari
 timeline 7 "$(comment 7 893 mari User "$pre" "$(iso $((T + 100)))" 'after')"
 : >"$STUB/editors.sizes"
 nt $((T + 400)) check
-record "1:no,1:body|  > after" "the owner's own edit is read once without its body, then once with it, and quoted" \
-	"$(paste -sd, - <"$STUB/editors.sizes")|$(prompt | tail -n 1)"
+record "1:no,1:body|text=unverified" "the owner's own edit is read once without its body, then once with it, and is still unverified, since it was edited" \
+	"$(paste -sd, - <"$STUB/editors.sizes")|$(prompt | tail -n 1 | awk '{ print $NF }')"
 
 # A review's REST times can trail an edit of its body; GraphQL's lastEditedAt,
 # when the notifier read one, is the wake's updated.

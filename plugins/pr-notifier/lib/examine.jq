@@ -187,12 +187,13 @@ def unquoted:
     if ($owner_text | not) or (owner_ok($i) | not) then {}
     else ($texts[$i.node_id // ""] // null) as $ed
       | if $ed == null or ($ed.body | type) != "string" then {text_unverified: true}
-        elif $ed.edited_at != null and (($ed.login // "") == "" or (owner_ok({actor: $ed.login, type: ($ed.type // "")}) | not))
-        then {text_unverified: true}
-        # The author, and an edit's editor, must pass an owner check made on
-        # this read, never owner_ttl's cached yes (texts_fresh).
-        elif (fresh_ok($i.actor) | not) or ($ed.edited_at != null and (fresh_ok($ed.login) | not))
-        then {text_unverified: true}
+        # An item ever edited is never quoted, whoever edited it: the read
+        # names only the last editor, so earlier editors' words could ride
+        # as the owner's (#354). The session reads it from GitHub instead.
+        elif $ed.edited_at != null or ($ed.login // "") != "" then {text_unverified: true}
+        # Its author must pass an owner check made after the text was read,
+        # never owner_ttl's cached yes or the run's memo (texts_fresh).
+        elif (fresh_ok($i.actor) | not) then {text_unverified: true}
         else ($ed.body | unquoted) as $u
           | {text: $u.text[0:$text_store], text_cut: ($u.dropped or ($u.text | length) > $text_store)} end
     end;
@@ -266,9 +267,10 @@ def unquoted:
     [ text_candidates | .node_id | select(type == "string" and . != "") ] | unique | .[]
   elif $phase == "texts_fresh" then
     # Whose owner check a quote needs made afresh: the author of each item
-    # whose text was read, and the editor the texts read named for it.
-    [ text_candidates | .node_id as $n | ($texts[$n // ""] // null) as $ed | select($ed != null)
-      | .actor, (if $ed.edited_at != null then ($ed.login // empty) else empty end) ]
+    # whose text was read and that was never edited (an edited one is never
+    # quoted, so its check would decide nothing).
+    [ text_candidates | .node_id as $n | ($texts[$n // ""] // null) as $ed
+      | select($ed != null and $ed.edited_at == null and ($ed.login // "") == "") | .actor ]
     | map(select(. != "")) | unique_by(lc) | .[]
   elif $phase == "texts_need" then
     # Every editor the texts read named that needs a check, whoever the
