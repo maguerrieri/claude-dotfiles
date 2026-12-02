@@ -597,6 +597,9 @@ cwds, stop-then-resume), which are all `deliver_claude`'s; a check pass calls it
 session, and anything else that delivers to one session (#374's `wake`) takes the lock,
 loads the files, runs `prepare_delivery`, and calls it the same way. The wake text is the
 one `lib/wake.jq` renders for every harness, and an event with no PR renders no PR block.
+It quotes none of the owner's text, as a relayed wake doesn't (`text=withheld`): only a
+Claude session's resume carries it (#354), and another harness's session reads each item
+from GitHub.
 
 **An event no wake renders stays held.** A wake renders a held event with a PR ref
 (`<owner>/<repo>#<n>`) and a `usage-reset` (`rendered_def` in `bin/pr-notifier`, one
