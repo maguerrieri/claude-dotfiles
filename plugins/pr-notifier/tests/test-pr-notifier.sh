@@ -4189,6 +4189,14 @@ record '3|null' 'delivered (0): its events go' "$(cat "$STUB/fakes")|$(jq -c '.p
 nt "$T" subscribe o/r#7 --harness fake --session child-1 >/dev/null
 record 'fake:child-1|fake|null' 'subscribe takes --harness too' \
 	"$(jq -r '.subscriptions[0] | "\(.session_id)|\(.harness)|\(.path)"' "$PR_NOTIFIER_HOME/registry.json")"
+# Its wake quotes nothing, as a relay's doesn't (#354): only a Claude
+# session's resume carries the owner's text.
+settings '{}'
+timeline 7 "$(comment 7 152 mari User "$(iso $((T + 410)))" "$(iso $((T + 410)))" 'SECRET please rename the flag')"
+nt $((T + 415)) check
+record "4|yes|0" "another harness's wake quotes nothing: the owner's item says text=withheld" \
+	"$(cat "$STUB/fakes")|$(grep -q 'issuecomment-152 by=mari type=User .*text=withheld' "$STUB/fake.4" 2>/dev/null && echo yes || echo no)|$(grep -c SECRET "$STUB/fake.4" 2>/dev/null)"
+rm -f "$PR_NOTIFIER_HOME/config.json"
 unset PR_NOTIFIER_HARNESS_DIR
 
 # An event with no PR (a kind #374 adds later) renders no PR block.
@@ -4196,7 +4204,7 @@ wreset
 jq --arg s "$SID" '.pending[$s] = {first_at: 1, events: [{kind: "future", key: "future:1", at: "2026-11-01T00:00:00Z"}]}' \
 	"$PR_NOTIFIER_HOME/state.json" >"$tmp/st" && mv "$tmp/st" "$PR_NOTIFIER_HOME/state.json"
 record 1 'an event without a PR: the header alone' \
-	"$(jq -r --arg s "$SID" --argjson quote true --argjson cap 500 --argjson budget 4000 -f "$plugin/lib/wake.jq" "$PR_NOTIFIER_HOME/state.json" | wc -l | tr -d ' ')"
+	"$(jq -r --arg s "$SID" --argjson quote true --argjson cap 500 --argjson budget 4000 --argjson relayed false -f "$plugin/lib/wake.jq" "$PR_NOTIFIER_HOME/state.json" | wc -l | tr -d ' ')"
 
 # The real pr-wait.sh, vendored, reads a green head through the gh stub.
 unset PR_NOTIFIER_PR_WAIT

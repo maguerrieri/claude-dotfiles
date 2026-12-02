@@ -1971,11 +1971,13 @@ deliver_harness() { # deliver_harness <key>: another harness's session, through 
 		hold "$key" "wake-backoff until $(iso "$next")"
 		return
 	fi
-	# The wake text goes as a file, never an argument: it can be long, and
-	# its quoted text is data. One lib/wake.jq didn't render (a missing file,
-	# a jq error) goes to no one, as wake() and relay() refuse it: delivered,
-	# it would drop the events it never carried.
-	wake_prompt "$key" >"$run_tmp/wake.txt" 2>/dev/null
+	# The wake text goes as a file, never an argument: it can be long. It
+	# quotes nothing (lib/wake.jq's $relayed), as a relay's doesn't: only a
+	# Claude session's resume carries the owner's text (#354), and another
+	# harness's session reads each item from GitHub. One lib/wake.jq didn't
+	# render (a missing file, a jq error) goes to no one, as wake() and
+	# relay() refuse it: delivered, it would drop the events it never carried.
+	wake_prompt "$key" relayed >"$run_tmp/wake.txt" 2>/dev/null
 	case $(head -c 20 "$run_tmp/wake.txt" 2>/dev/null) in
 	"pr-notifier wake v1:") ;;
 	*)
