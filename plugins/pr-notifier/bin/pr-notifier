@@ -619,14 +619,16 @@ read_my_login() {
 	[ -n "$my_login" ]
 }
 
-owner_status() { # owner_status <owner>/<repo> <login> [fresh]: owner-check's exit code; fresh skips the owner_ttl cache
-	local key code
+owner_status() { # owner_status <owner>/<repo> <login> [fresh]: owner-check's exit code; fresh skips the owner_ttl cache and the run's memo, so it always calls GitHub
+	local key code=
 	key="$1:$(lc "$2")"
 	if [ "${3:-}" != fresh ] && [ $((now - $(jq -r --arg k "$key" '.owners[$k] // 0' "$work_state"))) -lt "$owner_ttl" ]; then
 		echo 0
 		return
 	fi
-	code=$(awk -v k="$key" '$1 == k { print $2; exit }' "$run_tmp/owner-memo" 2>/dev/null)
+	# A fresh check vouches for text read just before it, so it can't take an
+	# answer recorded earlier in the run, before that read (#354).
+	[ "${3:-}" = fresh ] || code=$(awk -v k="$key" '$1 == k { print $2; exit }' "$run_tmp/owner-memo" 2>/dev/null)
 	if [ -z "$code" ]; then
 		OWNER_CHECK_GH=$gh_bin bash "$owner_check" -R "$1" "$2" </dev/null >/dev/null 2>>"$run_tmp/owner-check.err"
 		code=$?
