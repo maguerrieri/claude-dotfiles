@@ -1218,10 +1218,20 @@ finish_wake() { # finish_wake <session id> <how> [log detail] [event ids, a JSON
 	done <"$run_tmp/final"
 	# A session whose last subscription that ended was done with its issue's
 	# work, so its usage watch goes with it, as its own unsubscribe would
-	# drop it, and nothing reads its transcript for good.
+	# drop it, and nothing reads its transcript for good. All but an auto
+	# watch signed at or after the wake reached the session: the hook signed
+	# it up for a cut-off in the turn this wake started, or a later one, and
+	# a relay confirmed a check late is confirmed after this pass took that
+	# sign-up in, which keep-signup alone wouldn't keep (#368's Codex review
+	# of 8ec9cba). It retires as any auto watch does.
 	if [ -s "$run_tmp/final" ] &&
 		! jq -e --arg s "$sid" 'any(.subscriptions[]; .session_id == $s)' "$work_registry" >/dev/null; then
-		usage_unwatch "$sid" pr-final-wake keep-signup
+		if jq -e --arg s "$sid" --argjson at "$reached" \
+			'any((.usage_watches // [])[]; .session_id == $s and .auto == true and (.signed_at // 0) >= $at)' "$work_registry" >/dev/null; then
+			log "usage-watch kept session=$(short "$sid") reason=pr-final-wake signed-after=$(iso "$reached")"
+		else
+			usage_unwatch "$sid" pr-final-wake keep-signup
+		fi
 	fi
 	# The wake landed: relay's caller reads this status, so a session with
 	# no watch to drop mustn't make it look like a relay that wasn't sent.
