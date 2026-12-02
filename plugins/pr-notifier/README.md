@@ -444,7 +444,15 @@ woken session can go straight to what it must answer: who acted and when, a revi
 state, commit and line-comment count, each line comment's file and line (a review's
 listed under it), and the PR's head and base. Each is a closed-set word, a number, a
 sha, a timestamp, or a login, path or branch checked against a strict pattern, and one
-that fails renders as `?`. The owner's own text is quoted too: an item's whose author
+that fails renders as `?`.
+
+**Quoting the owner's own text is off by default, and experimental.** With `owner_text`
+off, an event line carries its details and no text, and the notifier reads no body for
+a quote at all. Don't turn it on where anyone but the owner can comment on or edit the
+repo's PRs until #444 lands: text that isn't the owner's can still reach the quote there
+(a quote nested in a list item or written in HTML, text an app or agent posts with the
+owner's own token, any admin's text, a partial GraphQL reply), and #444 lists how. When it
+is on, the owner's own text is quoted: an item's whose author
 `owner-check.sh` accepted with exit 0 in a check made on that read, and that GraphQL
 shows was never edited. An item edited by anyone, the owner included, is never quoted
 (`text=unverified`), since the read names only its last editor and an earlier editor's
@@ -502,7 +510,7 @@ budget of its own.
 | `relay_wait` | `30` | Seconds a relay waits for its message to show as a turn |
 | `hold_bound` | `1800` | Seconds before a held session is reported stale, and before one with no row is unsubscribed |
 | `drop_comment` | `true` | `false` unsubscribes a session with no row without commenting on its PRs |
-| `owner_text` | `true` | `false` quotes no comment text in the wake, the owner's included |
+| `owner_text` | `false` | `true` quotes the owner's own text in a resume's wake. Experimental: don't turn it on where anyone but the owner can comment or edit until #444 lands |
 | `owner_text_cap` | `500` | Characters of one item's quoted text (at least 20, at most 100000); a longer one is cut and marked `text=truncated` |
 | `owner_text_budget` | `4000` | Characters of quoted text in one wake (at most 100000); an item that doesn't fit in what is left of it is marked `text=omitted` |
 | `wake_path` | the notifier's own `PATH` | The `PATH` every `claude` call gets, and the one a resume merges behind the session's own |

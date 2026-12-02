@@ -115,11 +115,14 @@ load_settings() {
 	local model_re='^[]A-Za-z0-9._[-]+$' # "]" first: inside brackets, a backslash doesn't escape it
 	[[ $relay_model =~ $model_re ]] || relay_model=haiku
 	case $(lc "$(setting relay true)") in false | 0 | no | off) relay_on=false ;; *) relay_on=true ;; esac
-	# The owner's own comment text in the wake (#353): each item's at most
+	# The owner's own comment text in the wake (#353): off by default, and
+	# experimental, since text that isn't the owner's can still reach the
+	# quote on a repo where others comment or edit (#444). Off, no body is
+	# read for a quote: the texts read never runs. On, each item's at most
 	# owner_text_cap characters, and the wake's at most owner_text_budget,
 	# each held to 100000 before any arithmetic or test, by its length first,
 	# since a digit string past int64 is an error to [ and wraps in $(( )).
-	case $(lc "$(setting owner_text true)") in false | 0 | no | off) owner_text=false ;; *) owner_text=true ;; esac
+	case $(lc "$(setting owner_text false)") in true | 1 | yes | on) owner_text=true ;; *) owner_text=false ;; esac
 	owner_text_cap=$(number_setting owner_text_cap 500)
 	[ "${#owner_text_cap}" -le 6 ] && [ "$owner_text_cap" -le 100000 ] || owner_text_cap=100000
 	[ "$owner_text_cap" -ge 20 ] || owner_text_cap=20
