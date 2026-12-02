@@ -177,6 +177,9 @@ repos/*/collaborators/*/permission)
 	login=$(printf '%s' "${login##*/}" | tr '[:upper:]' '[:lower:]')
 	[ ! -f "$STUB/perm-$login.fail" ] || { echo 'gh: HTTP 500' >&2; exit 1; }
 	out=$(jq -n --arg p "$(cat "$STUB/perm-$login" 2>/dev/null || echo read)" '{permission: $p}')
+	# A permission that changes right after this read: $STUB/perm-<login>.then
+	# becomes the answer from the next read on (admin removed mid-run).
+	[ ! -f "$STUB/perm-$login.then" ] || mv "$STUB/perm-$login.then" "$STUB/perm-$login"
 	;;
 repos/*/pulls/*)
 	out=$(cat "$STUB/pr-${ep##*/}.json")
@@ -1059,6 +1062,18 @@ nt $((T + 120)) check
 record "2|- comment https://github.com/o/r/pull/7#issuecomment-103 by=mari type=User at=$(iso $((T + 60))) text=unverified|0" \
 	"within owner_ttl a stale yes still wakes, but the text is checked afresh: unverified, with no quote" \
 	"$(wakes)|$(prompt 2 | sed -n 3p)|$(prompt 2 | grep -c SECRET)"
+
+# Nor does a check from earlier in the same run vouch for a quote: the
+# login's admin goes between the wake's check and the text's, so the text
+# check calls GitHub again and finds it gone (the run's memo is skipped).
+reset
+echo read >"$STUB/perm-mari.then"
+timeline 7 "$(comment 7 104 mari User "$T1" "$T1" 'SECRET written as admin was removed')"
+: >"$STUB/gh.log"
+nt "$T" check
+record "1|- comment https://github.com/o/r/pull/7#issuecomment-104 by=mari type=User at=$T1 text=unverified|0|2" \
+	"a login checked earlier in the run and demoted before its text is read isn't quoted, since the text's check is a call of its own" \
+	"$(wakes)|$(prompt | sed -n 3p)|$(prompt | grep -c SECRET)|$(grep -c 'collaborators/mari/permission' "$STUB/gh.log")"
 
 # An edit is its editor's, not its author's.
 reset
