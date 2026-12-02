@@ -396,12 +396,17 @@ reset() {
 	mkdir -p "$HOME/.claude/projects/p"
 	printf '%s\n' '{"type":"permission-mode","permissionMode":"auto","sessionId":"x"}' >"$HOME/.claude/projects/p/$SID.jsonl"
 	CLAUDE_CODE_SESSION_ID=$SID nt "$T0" subscribe o/r#7 --session "$SID" --name 'r #7: x' >/dev/null
+	settings '{}'
 }
 wakes() { cat "$STUB/wakes" 2>/dev/null || echo 0; }
 relays() { cat "$STUB/relays" 2>/dev/null || echo 0; }
 prompt() { cat "$STUB/prompt.${1:-1}" 2>/dev/null; }
 relayed() { cat "$STUB/relayed.${1:-1}" 2>/dev/null; }
-settings() { printf '%s\n' "$1" >"$PR_NOTIFIER_HOME/config.json"; } # settings <config.json>
+# settings <config.json>: these tests quote the owner's text (owner_text)
+# unless a test says otherwise, though the notifier's default is off (#444);
+# rawsettings writes the file as given, for the default itself.
+settings() { jq -c '{owner_text: true} + .' <<<"$1" >"$PR_NOTIFIER_HOME/config.json"; }
+rawsettings() { printf '%s\n' "$1" >"$PR_NOTIFIER_HOME/config.json"; }
 dedup() { printf '%s' "$1" | awk -v RS=: '/^\// && !seen[$0]++' | paste -sd: -; } # a PATH's absolute entries, each once
 subs() { jq -r '[.subscriptions[] | "\(.pr)@\(.session_id[0:8])"] | join(",")' "$PR_NOTIFIER_HOME/registry.json"; }
 held() { jq -r --arg s "$SID" '.pending[$s].events // [] | length' "$PR_NOTIFIER_HOME/state.json"; }
@@ -929,6 +934,24 @@ settings '{"owner_text": false}'
 timeline 7 "$(comment 7 851 mari User "$T1" "$T1" 'SECRET')"
 nt "$T" check
 record "- comment $U#issuecomment-851 by=mari type=User at=$T1" 'owner_text false quotes nothing' "$(prompt | tail -n +3)"
+
+# The notifier's default is off (#444): with no owner_text in config.json,
+# an owner's item carries its details and no text at all, and no body is
+# ever read for a quote, since the texts read doesn't run.
+for cfg in absent empty; do
+	reset
+	if [ "$cfg" = absent ]; then rm -f "$PR_NOTIFIER_HOME/config.json"; else rawsettings '{}'; fi
+	timeline 7 "$(comment 7 852 mari User "$T1" "$T1" 'SECRET by default')" \
+		"$(rv 7 607 mari User "$(iso $((T0 + 70)))" changes_requested "$H" 'SECRET review body')" \
+		"$(thread "$(lcm 731 607 mari User "$(iso $((T0 + 70)))" '{"body": "SECRET line comment"}')")"
+	: >"$STUB/editors.sizes"
+	nt "$T" check
+	record "1|- comment $U#issuecomment-852 by=mari type=User at=$T1|0|0|0" \
+		"with config.json $cfg, owner_text is off: an owner's comment, review and line comment carry no text and no text= token" \
+		"$(wakes)|$(prompt | sed -n 3p)|$(prompt | grep -c 'text=')|$(prompt | grep -c SECRET)|$(prompt | grep -c '^ *>')"
+	record 0 "with config.json $cfg, no body is read for a quote: the texts read never runs" \
+		"$(grep -c ':body' "$STUB/editors.sizes")"
+done
 
 # Hostile values: each detail is checked where it enters the prompt.
 reset
