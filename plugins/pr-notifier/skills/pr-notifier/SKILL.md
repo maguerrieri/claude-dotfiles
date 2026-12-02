@@ -124,14 +124,17 @@ PR https://github.com/<owner>/<repo>/pull/<n> <open|merged|closed>[ head=<sha>][
   comes after the place tokens, not before them. A line comment whose
   review isn't on the PR's timeline (a reply in a thread, say) is an event of its own.
 - **The owner's own text.** An item whose author the vendored `owner-check.sh` accepted
-  (exit 0) in a check made after the notifier read its text, and, when GraphQL shows it
-  was edited, whose last editor that check accepted too, has its text quoted under its
-  line. That check calls GitHub every time: the yes the notifier caches for `owner_ttl`
+  (exit 0) in a check made after the notifier read its text, and that GraphQL shows was
+  never edited, has its text quoted under its line. **An item ever edited is never
+  quoted**, by whomever (another login, the owner, an editor GraphQL can't name), and is
+  `text=unverified`: GitHub's read names only the last editor, so the words of an earlier
+  one could otherwise ride as the owner's. This holds for comments, reviews and line
+  comments alike, whose read shows an edit for each. That check calls GitHub every time: the yes the notifier caches for `owner_ttl`
   (an hour), and a check from earlier in the same run, can wake a session but never let
   a quote ride, so a login no longer an admin when its text is read is `text=unverified`. Each
   quoted line is prefixed `> ` (indented two spaces under an event, four under a line comment). The text is the
-  body GraphQL returned in the same read as the item's last edit and editor, never REST's,
-  so the quote and the editor it was checked against can't come from different moments.
+  body GraphQL returned in the same read that shows the item was never edited, never
+  REST's, so the quote and that read can't come from different moments.
   `text=full` says the quote is the whole text, `truncated` that it was cut (at
   `owner_text_cap` characters, 500 by default, or 30 lines) or that lines the owner
   quoted from someone else were left out (below), `omitted` that it didn't
@@ -141,8 +144,8 @@ PR https://github.com/<owner>/<repo>/pull/<n> <open|merged|closed>[ head=<sha>][
   live session) carries no quote at all, and an owner's item whose text a resume would
   quote says `text=withheld` there, so read it from GitHub. The relay's model must copy
   the wake exactly, and free text is what it would alter. `text=unverified`, with no quote, marks an owner's item whose text the notifier
-  couldn't vouch for: GraphQL didn't return it, or someone else, or an editor GraphQL
-  can't name, last edited it. Nothing else is ever quoted: not a bot's text, not a
+  couldn't vouch for: GraphQL didn't return it, it was ever edited, or its author no
+  longer passes the owner check. Nothing else is ever quoted: not a bot's text, not a
   stranger's, not the sessions' own login's (owner-check exit 3), and no token marks
   them. Nor is what the owner quotes from someone else: the check vouches for a
   comment's author, not for whom it quotes, so a markdown blockquote line in the owner's

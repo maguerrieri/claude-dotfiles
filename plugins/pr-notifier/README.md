@@ -445,8 +445,11 @@ state, commit and line-comment count, each line comment's file and line (a revie
 listed under it), and the PR's head and base. Each is a closed-set word, a number, a
 sha, a timestamp, or a login, path or branch checked against a strict pattern, and one
 that fails renders as `?`. The owner's own text is quoted too: an item's whose author
-`owner-check.sh` accepted with exit 0 in a check made on that read, and, when GraphQL
-shows an edit, whose last editor it accepted as well. The yes cached for `owner_ttl`
+`owner-check.sh` accepted with exit 0 in a check made on that read, and that GraphQL
+shows was never edited. An item edited by anyone, the owner included, is never quoted
+(`text=unverified`), since the read names only its last editor and an earlier editor's
+words could ride as the owner's; the woken session reads it from GitHub, where
+`owner-comment.sh` applies the last-editor rule. The yes cached for `owner_ttl`
 decides a wake, never a quote, so once the text is read those logins are checked
 again, one call each to GitHub, reusing no earlier answer (neither the cache nor a check
 from earlier in the run), and one that is no longer an admin is marked `text=unverified`. Each item's text is capped (`owner_text_cap`),
@@ -460,9 +463,9 @@ Code attaches the file that an at sign followed by a path names to a prompt that
 mentions it, and a wake is a prompt.
 
 The quoted text is GraphQL's, never REST's: the body returned in the same read as the
-item's `lastEditedAt` and `editor`, so the text and the editor it was checked against
-come from one moment. An owner's item GraphQL doesn't return, or that someone else last
-edited, is marked `text=unverified` with no quote.
+item's `lastEditedAt` and `editor`, which must show no edit at all, so the text and the
+check that it was never edited come from one moment. An owner's item GraphQL doesn't
+return, or that anyone edited, is marked `text=unverified` with no quote.
 
 What that costs: the details come from the PR and timeline reads examine already makes.
 The text takes one more GraphQL query per examined PR on which the owner posted
