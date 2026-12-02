@@ -555,8 +555,10 @@ sessions), never by spending an allowance to cause one:
   along with its session (no row for `hold_bound`, or a stopped one whose cwd is gone:
   *Delivery*), a usage hold notwithstanding: each read checks a watched session's row,
   whatever its cut-off, and a row seen again ends that clock. It also drops one with its
-  last subscription when a PR's final wake ends that, and when the session's transcript
-  stays missing for `hold_bound`.
+  last subscription when a PR's final wake ends that, unless the hook signed it up at or
+  after the time that wake reached the session: a cut-off in the turn the wake started,
+  which a check confirming a late relay has already taken in. It drops one, too, when the
+  session's transcript stays missing for `hold_bound`.
 - **Reading.** Each check reads each watched session's newest transcript file, at most
   once a `usage_interval`: its last megabyte, for the last `user` or `assistant` entry not
   on a sidechain. A cut-off (the entry above, with a numeric `resetsAt`) is recorded with

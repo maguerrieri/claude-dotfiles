@@ -2724,6 +2724,29 @@ record "1|yes|yes" "the final wake retires the watch, and the sign-up the woken 
 	"$(wakes)|$(logged 'usage-unwatch session=aaaaaaaa reason=pr-final-wake')|$([ -f "$PR_NOTIFIER_HOME/signups/$SID.json" ] && echo yes || echo no)"
 nt $((T + 60)) check
 record aaaaaaaa 'so the next check watches it again' "$(watches)"
+# And a final wake relayed a check late keeps the watch its own turn's
+# cut-off signed up, which the check confirming that receipt has already
+# taken in, so the reset still wakes the session (#368's Codex review of
+# 8ec9cba).
+reset
+settings '{"relay_wait":0}'
+agents "$(agent idle-blocked)"
+echo held >"$STUB/relay.mode"
+pr 7 merged "$T1"
+nt "$T" check
+record 1 'a merge wake is relayed, unconfirmed' "$(relays)"
+jq -cn --arg t "$(iso $((T + 2)))" '{type: "user", origin: {kind: "peer", msg_id: "m-1"}, timestamp: $t,
+	isSidechain: false, message: {content: "the merge wake"}}' >>"$HOME/.claude/projects/p/$SID.jsonl"
+cutoff "$SID" $((T + 3)) $((T + 3600))
+hookrun $((T + 3)) "$SID" rate_limit
+agents "$(agent stopped)"
+nt $((T + 60)) check
+record "yes||aaaaaaaa|yes" "a late final relay ends the subscription, but keeps the watch its turn's cut-off signed up" \
+	"$(logged 'wake session=aaaaaaaa how=relay-late')|$(subs)|$(watches)|$(logged 'usage-watch kept session=aaaaaaaa reason=pr-final-wake')"
+nt $((T + 3660)) check
+record 1 'so the reset wakes it' "$(wakes)"
+record "pr-notifier wake v1: the usage limit that cut this session off appears to have reset." 'with the usage wake' \
+	"$(prompt | head -1 | sed 's/\. .*/./')"
 
 # The hook's PATH is the claude process's, a fallback only: it never
 # replaces the tool PATH a subscribe recorded (the final self-review of dbd543b).
