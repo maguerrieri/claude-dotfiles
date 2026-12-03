@@ -101,7 +101,7 @@
 # left running is killed before the check, however the run ended. An
 # interrupted run leaves only the .unscanned names.
 #
-# Threat model, a draft for the owner to accept or change. The script defends
+# Threat model, accepted by the owner on 2026-12-03. The script defends
 # against everything in the change under review: its files, their names and
 # attributes, any config directory or hooks file it adds, and any text a
 # reviewer's run prints. None of that may make the reviewer read or run what it
