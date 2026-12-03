@@ -945,7 +945,7 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     followed. Codex's install can't sit inside the home directory, whose files its profile would
     then expose. Each CLI still runs as this user, with its own login, and PR content can still
     steer what it says, so the answer stays data.
-  - **Threat model (a draft for the owner to accept or change).** The script defends against
+  - **Threat model (accepted by the owner on 2026-12-03).** The script defends against
     everything in the change under review: its files, their names and attributes, any config
     directory or hooks file it adds, and any text a reviewer's run prints. None of that may
     make the reviewer read or run what it shouldn't, hide part of the change from it, or end a

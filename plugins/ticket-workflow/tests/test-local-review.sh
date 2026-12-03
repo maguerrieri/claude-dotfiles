@@ -567,9 +567,9 @@ record 1 "a relative directory's refusal says why" "$(last | grep -c '^local-rev
 
 # The threat model is written down, in the script and in the profile, with
 # the environment checks named as hardening, not a boundary.
-record 1 "the header drafts the threat model" "$(grep -c '^# Threat model, a draft for the owner' "$script")"
-record 1 "the profile drafts the threat model" \
-	"$(grep -c '^  - \*\*Threat model (a draft for the owner to accept or change)\.\*\*' "$plugin/skills/ticket-workflow/profiles/default.md")"
+record 1 "the header states the accepted threat model" "$(grep -c '^# Threat model, accepted by the owner on 2026-12-03\.' "$script")"
+record 1 "the profile states the accepted threat model" \
+	"$(grep -c '^  - \*\*Threat model (accepted by the owner on 2026-12-03)\.\*\*' "$plugin/skills/ticket-workflow/profiles/default.md")"
 record 1 "the header calls the environment checks hardening" "$(grep -c '^# are hardening, not that$\|are hardening, not that' "$script")"
 
 # A rejected --out that the script made is removed again.
