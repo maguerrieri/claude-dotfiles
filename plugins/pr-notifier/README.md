@@ -852,7 +852,12 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   session (`setsid`), with none of a Claude session's variables (`CLAUDE_CODE_SESSION_ID`,
   `CLAUDE_SESSION_ID`, the messaging socket and token, and the rest the notifier strips
   from its own `claude` calls), so neither a `pr-notifier wait` with no `--session` nor a
-  ticket-workflow script the child runs takes it for its spawner. The print timeout is an
+  ticket-workflow script the child runs takes it for its spawner. Nor does it get a GitHub
+  Enterprise token (`GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`; Codex's security
+  review of ddf9b7d): `gh` sends one to any host that isn't github.com, so an allowed `gh
+  pr view -R <host>/…` or `gh-rest-list.sh --hostname <host>` would hand it to a host the
+  child names. A child on an Enterprise host signs in through `gh`'s own store (`gh auth
+  login --hostname`), whose token `gh` sends to that host alone. The print timeout is an
   hour by default (at most six), since `agy`'s default waits forever; a hard stop five
   minutes past it covers an `agy` that hangs. The allow list is `command(git)` and the
   named `gh` subcommands a ticket-workflow child runs (*What the rules approve*, below),
@@ -1068,13 +1073,18 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   register a plugin kept elsewhere (the hooks of a plugin it registers aren't followed, so
   writing one is the change that counts). It records every other file under `.agents/`
   as well, any of which a hook's command can run (#449): a hook body beside `hooks.json`
-  or under `hooks/` or `scripts/`, and, for a workspace plugin that is itself a symlink to
-  a directory elsewhere, its `hooks.json`, `hooks/` and `scripts/` through the link. A
-  symlink is hashed by the file it names, or, naming no regular file (a directory, or
-  nothing), by its target's text, so repointing one is a change too, and it is never
-  walked, so one naming `/` can't hold a turn's start. Each is a path and a SHA-256 (`.hooks.files`), and each turn compares them
-  before `agy` starts; a comparison that fails (a record it can't read) refuses the turn
-  too. A
+  or under `hooks/` or `scripts/`, and a skill or a rule alike, so a child that edits
+  anything there has its next turn refused until `trust`. A workspace plugin that is
+  itself a symlink to a directory elsewhere (or every plugin, when `.agents/plugins` is
+  one) is read whole through the link, as `agy` loads it, and so is `.agents` when it is a
+  symlink. Any other symlink is hashed by the file it names, or, naming no regular file (a
+  directory, or nothing), by its target's text, so repointing one is a change too, and it
+  is never walked. Each is a path and a SHA-256 (`.hooks.files`), and each turn compares
+  them before `agy` starts. A listing that can't be trusted is no listing: more than 2000
+  files (a symlink to `/` or a home directory, say, whose walk would hold a turn's start),
+  a name with a control character (which the record can't carry), or a file or directory
+  this user can't read refuses the turn, as a comparison that fails (a record it can't
+  read) does, and `trust` won't record one, nor `launch` start on one. A
   turn whose files differ (one added, removed or changed) is **refused**: it counts, with
   result `refused` and the change in `.last.error`, `agy` never starts, the deliver fails
   with the reason (the notifier retries it after its backoff and in time reports it
@@ -1089,8 +1099,10 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
 
   **What a spawner does on `result=refused`**: read what changed (`antigravity status
   <handle>`: `.last.error` names each file, and the files are in the launch directory's
-  `.agents/`), and treat it as a possible plant: the child's own work never needs to
-  touch them. If the change is legitimate (the repo's own hooks updated by a pull, say),
+  `.agents/`; one that couldn't be checked says why), and treat it as a possible plant:
+  the child's own work touches `.agents/` only when its issue is about a skill, a rule or
+  a hook there. If the change is legitimate (that edit, or the repo's own hooks updated by
+  a pull, say),
   run `"$HOME/.local/bin/pr-notifier" antigravity trust <handle>` **on the owner's word**,
   then wake the child; otherwise put it to the owner and leave the child refused. `trust`
   records the files as they are now and prints what changed and each file's hash. Only the
