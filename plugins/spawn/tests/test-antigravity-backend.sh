@@ -159,6 +159,12 @@ for sh in $shells; do
 		"$sh: check: a shim with no plugin behind it isn't called old" "$(extra_path="$tmp/agybin:" in_env "$sh" "$check")"
 	real_cli
 	record "agy isn't on PATH" "$sh: check: no agy" "$(in_env "$sh" "$check")"
+	# The runner, a bash script, runs agy by name from PATH: an alias or a
+	# function in the spawner's shell profile isn't one it can find.
+	record "agy isn't on PATH" "$sh: check: an agy function, not on PATH" "$(in_env "$sh" "agy() { :; }
+$check")"
+	record "agy isn't on PATH" "$sh: check: an agy alias, not on PATH" "$(in_env "$sh" "alias agy=/usr/bin/true
+$check")"
 	record ok "$sh: check: notifier with the runner, and agy" "$(extra_path="$tmp/agybin:" in_env "$sh" "$check")"
 	# A launch record the runner can't read fails the whole listing (exit 1),
 	# wherever it sorts, and is named: not called old either.
@@ -215,7 +221,7 @@ mkdir "$agy_home/agy-00000001/lock"
 echo "$runner_pid" >"$agy_home/agy-00000001/lock/pid"
 
 lookup_raw=$(extract_block "$md" 'antigravity status > "$records"')
-record "read -r -d '' launch_dir <<'LAUNCH_DIR_EOF_<suffix>'|<launch dir>|LAUNCH_DIR_EOF_<suffix>|read -r -d '' prefix <<'LAUNCH_NAME_EOF'|<prefix>|LAUNCH_NAME_EOF" \
+record "IFS= read -r launch_dir <<'LAUNCH_DIR_EOF_<suffix>'|<launch dir>|LAUNCH_DIR_EOF_<suffix>|read -r -d '' prefix <<'LAUNCH_NAME_EOF'|<prefix>|LAUNCH_NAME_EOF" \
 	"the lookup reads its launch dir and its prefix from heredocs, first" \
 	"$(printf '%s\n' "$lookup_raw" | head -n 6 | tr '\n' '|' | sed 's/|$//')"
 record 1 "the lookup passes the prefix only as a variable, after --" "$(printf '%s\n' "$lookup_raw" | grep -c -- '--args -- "\$prefix"$')"
@@ -235,6 +241,10 @@ record yes "the doc says a running match wins over a resumable one beside it" \
 record 0 "the lookup's placeholders were filled" "$(printf '%s' "$lookup" | grep -cE '<prefix>|<launch dir>|<suffix>')"
 # A launch dir with an apostrophe and a space in its name, linked to the real one.
 ln -s "$tmp/launch/real" "$tmp/launch/it's \$HOME here"
+# One whose name ends in a space, beside a directory at the trimmed path, so a
+# read that trims the line looks up, and launches, somewhere else.
+ln -s "$tmp/launch/real" "$tmp/launch/trail "
+mkdir "$tmp/launch/trail"
 printf '#!/usr/bin/env bash\necho "not json"\n' >"$tmp/not-json"
 printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp/empty"
 printf '#!/usr/bin/env bash\necho "{}"\n' >"$tmp/object"
@@ -253,6 +263,8 @@ for sh in $shells; do
 	done
 	got=$(in_env "$sh" "$(lookup_at "$tmp/launch/it's \$HOME here")" | jq -c '[.[] | {handle, class}]')
 	record "$expected" "$sh: lookup from a launch dir with an apostrophe and a space in its path: the same matches" "$got"
+	got=$(in_env "$sh" "$(lookup_at "$tmp/launch/trail ")" | jq -c '[.[] | {handle, class}]')
+	record "$expected" "$sh: lookup from a launch dir whose name ends in a space: the same matches, not the trimmed path's" "$got"
 	# A cd that prints (CDPATH, and under zsh a chpwd hook) leaves dir the path alone.
 	hook=
 	[ "$sh" != zsh ] || hook='chpwd() { echo noise; }'
@@ -265,9 +277,10 @@ $(lookup_at real)" | jq -c '[.[] | {handle, class}]')
 	got=$(in_env "$sh" "cd '$tmp/launch/real'
 $(lookup_at '')" 2>/dev/null)
 	record "lookup failed: no launch dir" "$sh: lookup: an empty launch dir is a failure, not the current directory" "$got"
+	# A line of spaces is taken as written, so it names no directory here.
 	got=$(in_env "$sh" "cd '$tmp/launch/real'
 $(lookup_at '   ')" 2>/dev/null)
-	record "lookup failed: no launch dir" "$sh: lookup: a launch dir line of spaces is a failure" "$got"
+	record "lookup failed: the launch dir doesn't resolve" "$sh: lookup: a launch dir line of spaces is a failure" "$got"
 	# Unset (the read left out), under set -u, where a bare $launch_dir would abort.
 	got=$(in_env "$sh" "set -u; unset launch_dir; cd '$tmp/launch/real'
 $(lookup_at "$tmp/launch/real" | sed '1,3d')" 2>/dev/null)
@@ -389,6 +402,9 @@ for sh in $shells; do
 	record same "$sh: launch: the prompt arrives on stdin byte for byte, planted lines and all" \
 		"$(cmp -s "$tmp/prompt" "$STUB_DIR/pn-stdin" && echo same || echo differs)"
 	record no "$sh: launch: nothing in the name or the prompt runs" "$([ -e "$tmp/pwned" ] && echo ran || echo no)"
+	in_env "$sh" "$(launch_at "$tmp/launch/trail ")" >/dev/null
+	record "[--dir][$tmp/launch/trail ]" "$sh: launch: a dir whose name ends in a space reaches the runner whole" \
+		"$(sed -n '3,4p' "$STUB_DIR/pn-args" | tr -d '\n')"
 done
 
 # The adopt line against the real runner: the calling session becomes the
