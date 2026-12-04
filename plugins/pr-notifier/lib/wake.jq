@@ -157,7 +157,7 @@ def direct_line($e):
   ($e.details | if type == "object" then . else {} end) as $d
   | [ $e.kind,
       (if $e.kind == "turn-ended"
-       then tok("session"; $d.session; key_ok), tok("result"; $d.result; in_set(["ok", "timeout", "failed", "cutoff"]))
+       then tok("session"; $d.session; key_ok), tok("result"; $d.result; in_set(["ok", "timeout", "failed", "cutoff", "refused"]))
        else empty end),
       (if $d.pr == null then empty elif ($d.pr | ref_ok) then "pr=\(pr_url($d.pr))" else "pr=?" end),
       tok("at"; $e.at; time_ok) ] | join(" ");

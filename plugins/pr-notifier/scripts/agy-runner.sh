@@ -14,6 +14,10 @@
 #   pr-notifier antigravity adopt <handle> [--spawner <session id> [--spawner-root <dir>]]
 #       a new spawner takes the session over: its turn ends wake that one
 #       (the calling session, with its root, unless --spawner)
+#   pr-notifier antigravity trust <handle>
+#       records the workspace's hooks as they are now, after a review, so a
+#       turn refused for changed hooks can run again (the spawner on the
+#       owner's word, or the owner; never on the child's ask)
 #   The spawner's root is the caller's only when the spawner is the calling
 #   session; another named by --spawner is looked up in --spawner-root, or
 #   in the default root.
@@ -67,6 +71,18 @@ start_wait=${PR_NOTIFIER_AGY_START_WAIT:-60}
 case $start_wait in '' | *[!0-9]*) start_wait=60 ;; esac
 wake_retry=${PR_NOTIFIER_AGY_WAKE_RETRY:-20} # seconds between tries of a failed turn-end wake
 case $wake_retry in '' | *[!0-9]*) wake_retry=20 ;; esac
+# Every turn's allow list, before --allow's and the script rules (the
+# owner's decision on #408): git, and the gh subcommands a ticket-workflow
+# child runs (the README's *What the rules approve* names the step each
+# serves). Never gh pr merge, close or reopen, gh issue close, gh pr review,
+# or a bare command(gh). gh api is added per turn only while the guard is
+# current (gh_guard).
+default_allow=('command(git)'
+	'command(gh pr view)' 'command(gh pr list)' 'command(gh pr create)' 'command(gh pr edit)'
+	'command(gh pr comment)' 'command(gh pr checks)' 'command(gh pr diff)'
+	'command(gh issue view)' 'command(gh issue list)' 'command(gh issue comment)'
+	'command(gh issue edit)' 'command(gh issue create)'
+	'command(gh repo view)' 'command(gh run list)' 'command(gh run view)')
 
 handle_re='^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
 session_re='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
@@ -259,11 +275,33 @@ check_plugin() { # check_plugin <handle>: records the installed ticket-workflow'
 		if [ -z "$differs" ]; then st=match; else st=modified; fi
 	else st=mismatch; fi
 	edit_record "$h" --arg i "$installed" --arg c "$current" --arg s "$st" --arg at "$(now_iso)" \
-		--arg d "$differs" --argjson pj "$pj" \
+		--arg d "$differs" --argjson pj "$pj" --arg g "$(gh_guard "$dir" "$st" "$root")" \
 		'.plugin = {name: "ticket-workflow", installed: (if $i == "" then null else $i end),
 		            current: (if $c == "" then null else $c end), state: $s, checked_at: $at,
-		            plugins_json: $pj}
+		            plugins_json: $pj, gh_guard: $g}
 		 + (if $d == "" then {} else {differs: ($d | split("\n") | map(select(. != "")) | .[0:20])} end)'
+}
+
+gh_guard() { # gh_guard <installed dir> <plugin state> <current root>: whether the gh api guard is installed and current
+	# The contract #447's guard meets (the owner's decision on #408): a turn
+	# gets command(gh api) only when agy's installed ticket-workflow reads
+	# match, its root hooks.json (agy's format) parses, carries a top-level
+	# "gh-api-guard" object that isn't disabled and has PreToolUse handlers,
+	# and is byte-identical to the current copy's root hooks.json. The guard
+	# denies every gh api call but the review loop's own; without it, gh api
+	# goes to agy's confirmation like any unlisted command. Prints current,
+	# or the first condition that failed: no-install, not-match, unparsed,
+	# no-guard or stale.
+	local dir=$1 st=$2 root=$3 hj=$1/hooks.json
+	if [ ! -d "$dir" ]; then echo no-install
+	elif [ "$st" != match ]; then echo not-match
+	elif [ ! -f "$hj" ]; then echo no-guard
+	elif ! jq -e 'type == "object"' "$hj" >/dev/null 2>&1; then echo unparsed
+	elif ! jq -e '.["gh-api-guard"] | type == "object" and .enabled != false
+		and ((.PreToolUse // null) | type == "array" and length > 0)' "$hj" >/dev/null 2>&1; then echo no-guard
+	elif [ -z "$root" ] || [ ! -f "$root/hooks.json" ] || ! cmp -s "$hj" "$root/hooks.json"; then echo stale
+	else echo current
+	fi
 }
 
 note_rules() { # note_rules <handle>: records which of agy's global rule files exist, by path only
@@ -283,7 +321,7 @@ note_rules() { # note_rules <handle>: records which of agy's global rule files e
 
 script_rules() { # script_rules <handle>: an allow rule per ticket-workflow script the child may run, one a line
 	# START runs the workflow's own scripts as `bash <root>/scripts/<name>.sh`,
-	# which `command(git)` and `command(gh)` don't match, so each went to
+	# which the git and gh rules don't match, so each went to
 	# agy's reviewers, whose refusal cuts the turn off (#417). A rule matches
 	# a call's leading tokens, a quoted path included (tested), but a token is
 	# a whole path, so each script gets a rule of its own, from the copies
@@ -339,8 +377,8 @@ refuse_in_turn() { # refuse_in_turn <what>: a command an Antigravity turn's own 
 	# (harness-antigravity.sh), since their prompt is a rendered wake. It
 	# stops a child's mistakes, not a hostile child: while the bare
 	# command(git) rule stands, an approved `git -c alias.x='!…' x` runs any
-	# shell command unreviewed, this mark's removal included (the README's
-	# allow-list question).
+	# shell command unreviewed, this mark's removal included (it stays, under
+	# #374's standing rule; the README's *What the rules approve*).
 	[ -z "${PR_NOTIFIER_AGY_TURN:-}" ] || fail "$1 refused inside an Antigravity turn"
 }
 
@@ -381,6 +419,10 @@ wait_start() { # wait_start <handle> <turns before> <runner pid>: 0 once its tur
 				and ((.turn.init_at // null) != null
 				     or (.turn == null and ((.last.init_at // null) != null or .last.rc == 0 or .last.rc == 3)))' <<<"$rec" >/dev/null; then
 				return 0
+			fi
+			if jq -e '.turn == null and .last.result == "refused"' <<<"$rec" >/dev/null; then
+				echo "its turn was refused: $(jq -r '.last.error // "no reason recorded"' <<<"$rec")"
+				return 1
 			fi
 			if [ "$first" = true ] && jq -e '(.turn.init_at // null) != null and .conversation_id == null' <<<"$rec" >/dev/null; then
 				kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
@@ -470,11 +512,12 @@ cmd_launch() {
 	spawner=$(lc "$spawner")
 	[ -z "$spawner" ] || [[ $spawner =~ $session_re ]] || fail "--spawner '$spawner' isn't a Claude Code session's full id"
 	[ "$pt" -ge 60 ] && [ "$pt" -le 21600 ] || fail "--print-timeout must be from 1m to 6h"
-	# The allow list a headless agy needs to run START's commands at all: git
-	# and gh, which its print mode otherwise sends to its reviewers (and
-	# refuses `gh pr create` outright, #383), plus what --allow adds, such as
-	# the repo's test runner. No deny list: a foreign child is held as a
-	# Claude one is, by its briefing.
+	# The allow list a headless agy needs to run START's commands at all
+	# (default_allow: git, and the gh subcommands a ticket-workflow child
+	# runs), which its print mode otherwise sends to its confirmation and
+	# soft-denies, ending the turn (#383, #408's live probes), plus what
+	# --allow adds, such as the repo's test runner. No deny list: a foreign
+	# child is held as a Claude one is, by its briefing.
 	for rule in ${rules[@]+"${rules[@]}"}; do
 		one_line "$rule" || fail "an --allow rule must be one line"
 		[[ $rule =~ $rule_re ]] ||
@@ -499,11 +542,14 @@ cmd_launch() {
 	(umask 077 && mkdir "$state/$h") || fail "can't make $state/$h"
 	jq -n --arg h "$h" --arg name "$name" --arg dir "$dir" --arg sp "$spawner" --arg cfg "$cfg" \
 		--arg pr "$plugin_root" --argjson pt "$pt" --arg at "$(now_iso)" \
+		--argjson d "$(printf '%s\n' "${default_allow[@]}" | jq -Rsc 'split("\n") | map(select(. != ""))')" \
+		--argjson hk "$(hooks_files "$dir")" \
 		--args '{handle: $h, name: $name, dir: $dir, conversation_id: null,
 		         spawner: (if $sp == "" then null else {session_id: $sp, config_dir: (if $cfg == "" then null else $cfg end)} end),
-		         allow: (["command(git)", "command(gh)"] + $ARGS.positional | unique),
+		         allow: ($d + $ARGS.positional | unique),
 		         print_timeout: $pt, plugin_root: (if $pr == "" then null else $pr end),
-		         launched_at: $at, turns: 0, turn: null, last: null, plugin: null}' \
+		         launched_at: $at, turns: 0, turn: null, last: null, plugin: null,
+		         hooks: {files: $hk, recorded_at: $at}}' \
 		${rules[@]+"${rules[@]}"} >"$(record "$h")" || fail "can't write its launch record"
 	log "$h" "launch dir=$dir spawner=${spawner:-none}"
 	# The plugin check runs each turn; here too, so the spawner hears of an
@@ -588,7 +634,7 @@ cmd_deliver() {
 }
 
 cmd_turn() {
-	local h=${1:-} d prompt conv settings pt dir args rc result err sp cfg out wrc word pending=no started n input tries
+	local h=${1:-} d prompt conv settings pt dir args rc result err sp cfg out wrc word pending=no started n input tries cur changes
 	refuse_in_turn turn
 	[ $# -eq 1 ] && known "$h" || exit 1
 	d=$state/$h
@@ -597,6 +643,22 @@ cmd_turn() {
 	[ -n "$prompt" ] || { log "$h" "turn-refused reason=empty-prompt"; exit 1; }
 	take_lock "$h" || { log "$h" "turn-refused reason=locked"; exit 75; }
 	trap 'release_lock "$h"' EXIT
+	# The workspace's hooks as recorded at launch or by the last trust (the
+	# planner's disposition on #408): agy runs a workspace hook unsandboxed
+	# and with no review at its next start, and the agent writes its
+	# workspace without review, so one it planted in turn N would run in
+	# turn N+1. A turn whose hooks differ is refused before agy starts. A
+	# record from before this check takes its hooks as they are now.
+	dir=$(jq -r '.dir' "$(record "$h")")
+	cur=$(hooks_files "$dir")
+	if jq -e '.hooks == null' "$(record "$h")" >/dev/null 2>&1; then
+		edit_record "$h" --argjson c "$cur" --arg at "$(now_iso)" '.hooks = {files: $c, recorded_at: $at}'
+	fi
+	changes=$(hooks_changes "$h" "$cur")
+	if [ -n "$changes" ]; then
+		refuse_hooks "$h" "$changes"
+		exit 1
+	fi
 	check_plugin "$h"
 	note_rules "$h"
 	conv=$(jq -r '.conversation_id // empty' "$(record "$h")")
@@ -616,10 +678,13 @@ Session handle: $h"
 	# size. A turn never starts without it.
 	input=$(printf '%s' "$prompt" | jq -Rsc '{event: "user", message: {role: "user", content: .}}') && [ -n "$input" ] ||
 		{ log "$h" "turn-refused reason=unserializable-prompt"; exit 1; }
-	dir=$(jq -r '.dir' "$(record "$h")")
 	pt=$(jq -r '.print_timeout // 3600' "$(record "$h")")
+	# gh api only while #447's guard is installed and current (gh_guard, the
+	# owner's decision on #408): the guard denies every gh api call but the
+	# review loop's own, and a rule can't tell those apart by prefix.
 	settings=$(script_rules "$h" | jq -ncR --slurpfile r "$(record "$h")" \
-		'[inputs] as $s | {permissions: {allow: ($r[0].allow + $s | unique)}}')
+		'[inputs] as $s | {permissions: {allow: ($r[0].allow + $s
+			+ (if $r[0].plugin.gh_guard == "current" then ["command(gh api)"] else [] end) | unique)}}')
 	started=$(now_iso)
 	edit_record "$h" --arg at "$started" '.turns = ((.turns // 0) + 1) | .turn = {n: .turns, started_at: $at, init_at: null}'
 	n=$(jq -r '.turn.n' "$(record "$h")")
@@ -679,26 +744,9 @@ Session handle: $h"
 		pending=yes
 	fi
 	sp=$(jq -r '.spawner.session_id // empty' "$(record "$h")")
-	cfg=$(jq -r '.spawner.config_dir // empty' "$(record "$h")")
 	word=none
 	if [ -n "$sp" ]; then
-		# The turn-end wake, which also delivers what this conversation holds
-		# (pending). Its answer is its exit code. A failure may have come
-		# before its event was queued (the notifier's lock never free, say),
-		# when nothing would ever retry it, so it goes again, twice at most.
-		# One that was queued and failed only coalesces with itself, and
-		# waits out any backoff the first set.
-		tries=0
-		while :; do
-			out=$(run_cli "$cfg" wake claude "$sp" --turn-ended "antigravity:$h" --result "$result" 2>&1)
-			wrc=$?
-			tries=$((tries + 1))
-			case $wrc in 0 | 75 | 69 | 2) break ;; esac
-			log "$h" "spawner-wake-failed rc=$wrc try=$tries detail=$(printf '%s' "$out" | head -n 1 | head -c 200 | jq -Rrs '@json')"
-			[ "$tries" -lt 3 ] || break
-			sleep "$wake_retry"
-		done
-		case $wrc in 0) word=delivered ;; 75) word=queued ;; 69) word=dropped ;; *) word=failed ;; esac
+		word=$(spawner_wake "$h" "$result")
 	elif [ "$pending" = yes ]; then
 		# No spawner to wake, so no turn-end wake to carry the pending one: a
 		# check delivers it (or the next one, if one is running now).
@@ -708,6 +756,73 @@ Session handle: $h"
 	# ended: the word goes on this turn's record only.
 	edit_record "$h" --arg w "$word" --argjson n "$n" '.last |= (if .n == $n then .spawner_wake = $w else . end)'
 	log "$h" "turn-end n=$n rc=$rc result=$result pending=$pending spawner-wake=$word"
+}
+
+spawner_wake() { # spawner_wake <handle> <result>: wakes the session's spawner with a turn-ended wake; prints delivered, queued, dropped or failed
+	# The turn-end wake, which also delivers what this conversation holds
+	# (pending). Its answer is its exit code. A failure may have come
+	# before its event was queued (the notifier's lock never free, say),
+	# when nothing would ever retry it, so it goes again, twice at most.
+	# One that was queued and failed only coalesces with itself, and
+	# waits out any backoff the first set.
+	local h=$1 result=$2 sp cfg out wrc tries=0
+	sp=$(jq -r '.spawner.session_id // empty' "$(record "$h")")
+	cfg=$(jq -r '.spawner.config_dir // empty' "$(record "$h")")
+	while :; do
+		out=$(run_cli "$cfg" wake claude "$sp" --turn-ended "antigravity:$h" --result "$result" 2>&1)
+		wrc=$?
+		tries=$((tries + 1))
+		case $wrc in 0 | 75 | 69 | 2) break ;; esac
+		log "$h" "spawner-wake-failed rc=$wrc try=$tries detail=$(printf '%s' "$out" | head -n 1 | head -c 200 | jq -Rrs '@json')"
+		[ "$tries" -lt 3 ] || break
+		sleep "$wake_retry"
+	done
+	case $wrc in 0) echo delivered ;; 75) echo queued ;; 69) echo dropped ;; *) echo failed ;; esac
+}
+
+hooks_files() { # hooks_files <launch dir>: every hooks.json agy may load from the workspace's .agents/, as a JSON array of {path, sha256} by path
+	# The root one and any plugin's under .agents/plugins (agy loads a
+	# workspace plugin's hooks too), symlinks followed, since agy reads
+	# through them. Only these files: a hook whose command runs another
+	# workspace file is only as safe as that file (keep a gate inline, as
+	# #388's is).
+	local a=$1/.agents
+	[ -d "$a" ] || { echo '[]'; return; }
+	(cd "$a" && find -L . -name hooks.json -type f 2>/dev/null | LC_ALL=C sort | while IFS= read -r f; do
+		printf '%s\t%s\n' "${f#./}" "$(shasum -a 256 <"$f" 2>/dev/null | cut -d' ' -f1)"
+	done) | jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {path: .[0], sha256: .[1]})'
+}
+
+refuse_hooks() { # refuse_hooks <handle> <changes>: records a turn refused for its workspace's hooks, frees the lock, and wakes the spawner the first time
+	# The turn counts, with result refused, so a deliver reads it as a
+	# failure with the reason (wait_start) and the spawner's wake says what
+	# happened. Only the first refusal since the hooks were last recorded
+	# wakes the spawner: the notifier retries a failed wake, and each retry
+	# would wake it again for the same change.
+	local h=$1 changes=$2 at first word=none n
+	at=$(now_iso)
+	first=$(jq -r '.hooks.refused_at == null' "$(record "$h")")
+	edit_record "$h" --arg at "$at" \
+		--arg why "its workspace's hooks changed since they were recorded ($changes); review them, then: pr-notifier antigravity trust $h" \
+		'.turns = ((.turns // 0) + 1)
+		 | .last = {n: .turns, started_at: $at, init_at: null, ended_at: $at, rc: null, result: "refused", error: $why}
+		 | .turn = null | .hooks.refused_at = (.hooks.refused_at // $at)'
+	n=$(jq -r '.last.n' "$(record "$h")")
+	log "$h" "turn-refused n=$n reason=hooks-changed changes=$(printf '%s' "$changes" | head -c 300 | jq -Rrs '@json')"
+	rm -rf "$state/$h/lock"
+	trap - EXIT
+	if [ "$first" = true ] && [ -n "$(jq -r '.spawner.session_id // empty' "$(record "$h")")" ]; then
+		word=$(spawner_wake "$h" refused)
+	fi
+	edit_record "$h" --arg w "$word" --argjson n "$n" '.last |= (if .n == $n then .spawner_wake = $w else . end)'
+}
+
+hooks_changes() { # hooks_changes <handle> <files, a JSON array>: what differs from the record's, as "added a, changed b, removed c"; empty for none
+	jq -r --argjson c "$2" '(.hooks.files // []) as $o
+		| [($c | map(.path)) - ($o | map(.path)) | .[] | "added \(.)"]
+		  + [$c[] as $n | $o[] | select(.path == $n.path and .sha256 != $n.sha256) | "changed \(.path)"]
+		  + [($o | map(.path)) - ($c | map(.path)) | .[] | "removed \(.)"]
+		| join(", ")' "$(record "$1")"
 }
 
 watch_init() { # watch_init <handle>: reads agy's stream-json for two structured fields, and drops the rest unread
@@ -784,6 +899,25 @@ cmd_status() {
 	return "$bad"
 }
 
+cmd_trust() { # trust <handle>: records the workspace's hooks as they are now, once someone has reviewed them
+	# A legitimate change (the repo's own hooks updated by a pull, say) needs
+	# this before the session's next turn runs. It's for the spawner on the
+	# owner's word, or the owner, never on the child's ask: a child that
+	# planted a hook would ask for exactly this. Refused inside a turn.
+	local h=${1:-} cur changes
+	[ $# -eq 1 ] || usage
+	known "$h" || fail "no Antigravity session has the handle '$h'"
+	jq -e 'type == "object"' "$(record "$h")" >/dev/null 2>&1 || fail "$h's launch record can't be read"
+	private_state || fail "$state can't be made private"
+	cur=$(hooks_files "$(jq -r '.dir' "$(record "$h")")")
+	changes=$(hooks_changes "$h" "$cur")
+	edit_record "$h" --argjson c "$cur" --arg at "$(now_iso)" '.hooks = {files: $c, recorded_at: $at}' ||
+		fail "can't write its launch record"
+	log "$h" "trust changes=$(printf '%s' "${changes:-none}" | head -c 300 | jq -Rrs '@json')"
+	echo "$h: its workspace hooks are recorded as they are now (${changes:-no change since the last record})"
+	jq -r '.[] | "  .agents/\(.path) sha256:\(.sha256)"' <<<"$cur"
+}
+
 cmd_adopt() { # adopt <handle> [--spawner <session id> [--spawner-root <dir>]]: a session takes over as the one its turn ends wake
 	# A fresh coordinator taking over an epic, say: the launch record names the
 	# session that launched the child, which may be gone, so the new one
@@ -824,6 +958,7 @@ case ${1:-} in
 launch) shift; refuse_in_turn launch; cmd_launch "$@" ;;
 status) shift; cmd_status "$@" ;;
 adopt) shift; refuse_in_turn adopt; cmd_adopt "$@" ;;
+trust) shift; refuse_in_turn trust; cmd_trust "$@" ;;
 known) shift; [ $# -eq 1 ] && known "$1" ;;
 deliver) shift; cmd_deliver "$@" ;;
 turn) shift; cmd_turn "$@" ;;

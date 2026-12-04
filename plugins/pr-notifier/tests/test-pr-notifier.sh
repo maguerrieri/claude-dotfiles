@@ -4327,6 +4327,11 @@ record yes 'the child got the mailbox wake' "$(grep -q '^mailbox pr=https://gith
 nt $((T + 35)) wake claude "$SID" --turn-ended fake:child-1 --result cutoff >/dev/null
 record "turn-ended session=fake:child-1 result=cutoff pr=https://github.com/o/r/pull/12 at=$(iso $((T + 35)))" \
 	'result=cutoff, a closed-set word of its own' "$(prompt 2 | sed -n 2p)"
+# A turn the runner refused for changed workspace hooks (#408): refused, a
+# fifth word.
+nt $((T + 36)) wake claude "$SID" --turn-ended fake:child-1 --result refused >/dev/null
+record "turn-ended session=fake:child-1 result=refused pr=https://github.com/o/r/pull/12 at=$(iso $((T + 36)))" \
+	'result=refused, a closed-set word too' "$(prompt 3 | sed -n 2p)"
 echo 1 >"$STUB/fake.rc"
 out=$(nt $((T + 40)) wake fake child-1)
 record "1|failed: wake-failed (fake) rc=1" "a harness's failure: failed (1), with the hold's reason" "$?|$out"
