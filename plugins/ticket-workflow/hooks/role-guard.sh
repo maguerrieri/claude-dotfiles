@@ -291,7 +291,7 @@ Approve to $what anyway, or run '/role none' to drop the charter for the rest of
 implementer:Bash | implementer:create_session | implementer:mcp__*__create_session)
 	printf '%s' "$input" | jq -e -f "$hook_dir/role-guard-launch.jq" >/dev/null 2>&1 || exit 0
 	decision=deny
-	reason="This session is pinned to the implementer charter, which owns exactly one issue. Launching a session that leads with /start-ticket, /start-epic, /spawn-tickets, /spawn-epic, or /make-ticket --spawn or --start, or an Antigravity launch whose prompt leads with one of those, sends a child to the foreign-implementer skill or isn't shown in the command, spawns work for an issue, and that allocation is your coordinator's call, not yours.
+	reason="This session is pinned to the implementer charter, which owns exactly one issue. Launching a session that leads with /start-ticket, /start-epic, /spawn-tickets, /spawn-epic, or /make-ticket --spawn or --start spawns work for an issue, and so does an Antigravity launch whose prompt leads with one of those or sends a child to the foreign-implementer skill (and one whose prompt isn't shown in the command counts as one): that allocation is your coordinator's call, not yours.
 
 Instead: file the work (plain /make-ticket, no --spawn or --start), ping your Notify: spawner 'filed: #<n>, suggest spawning' (or 'blocked: ...' if it blocks your acceptance criteria), or note it on your issue/PR when no Notify: is wired, then return to your own issue.
 
