@@ -137,7 +137,10 @@ record 1 'the pattern is written once in the skill' "$count"
 count=$(grep -ohF '[A-Za-z0-9][A-Za-z0-9._/-]*' "$skill/SKILL.md" | wc -l | tr -d ' ')
 record 1 'and that once is in SKILL.md' "$count"
 # The foreign-implementer skill runs START Step 2's checks as written and
-# states no pattern of its own.
+# states no pattern of its own. Check it's where the grep looks first, so a
+# moved skill can't pass as zero matches.
+[ -f "$plugin/skills/foreign-implementer/SKILL.md" ] && got=yes || got=no
+record yes 'the foreign-implementer skill is where the check looks' "$got"
 count=$(grep -rhoF '[A-Za-z0-9][A-Za-z0-9._/-]*' "$plugin/skills/foreign-implementer" --include='*.md' | wc -l | tr -d ' ')
 record 0 'the foreign-implementer skill writes no pattern' "$count"
 

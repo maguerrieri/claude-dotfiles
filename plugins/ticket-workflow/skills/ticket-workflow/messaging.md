@@ -355,7 +355,11 @@ either direction, as it doesn't reach a cloud child. Its edge works so:
   --json` shows no open wait of the child's, and its newest ping on its PR
   (or issue) isn't a `done:`, `blocked:` or `declined:` posted after its own
   newest commit on the PR (with no PR yet, isn't one of those three at all).
-  A `pushed:`, `resumed:` or `filed:` is mid-work. Its own commits are those
+  A `pushed:`, `resumed:` or `filed:` is mid-work. A ping is a comment that
+  opens with one of the shapes above: your own records (`restack:`,
+  `request:`, `Cap call:`) and the child's other comments (its disposition
+  lines, an `Owner request:` record) come from the same login and aren't
+  pings, so skip them when you find its newest one. Its own commits are those
   whose subjects carry its issue's `COMMIT_REF`, so a commit someone else put
   on its branch (an owner's applied suggestion) doesn't make a finished child
   look mid-work. Compare each ping's `created_at`, from the read above, with

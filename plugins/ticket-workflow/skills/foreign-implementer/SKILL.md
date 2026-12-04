@@ -103,10 +103,17 @@ run the rest:
   message are all written with your harness's file tool, to a file in your
   harness's own scratch or artifact directory (never a tracked path in the
   worktree), then passed by path: `gh pr comment <pr> -R <owner>/<repo>
-  --body-file <path>`, `gh pr create … --body-file <path>`, `gh pr edit <pr>
-  -R <owner>/<repo> --body-file <path>`, `git -C <worktree> commit -F <path>`.
-  That replaces every body the files pass inline, in a heredoc (on stdin or
-  in a command substitution) or with `-m`.
+  --body-file <path>`, `gh pr edit <pr> -R <owner>/<repo> --body-file
+  <path>`, `git -C <worktree> commit -F <path>`. That replaces every body the
+  files pass inline, in a heredoc (on stdin or in a command substitution) or
+  with `-m`.
+- **Opening the PR** is one command: `gh pr create -R <owner>/<repo> --head
+  <branch> --base <base_branch> --title '<title>' --body-file <path>`. It
+  names `--head`, since `gh` would otherwise take the branch from your
+  working directory, which isn't the worktree. The title is START's adapter
+  PR title, written in place of START's `read` of it into a variable: you
+  write it yourself, in single quotes, with no quote mark, backtick, `$` or
+  backslash in it, and never paste the issue's title as it stands.
 - **A command that can't name a directory** (the project's tests, a build)
   runs with your worktree as its working directory: by your harness's own
   working-directory option for the call, where it has one, or because you
@@ -160,7 +167,7 @@ never from the issue body except where START itself reads one there:
 | `/code-review high` | A manual adversarial read of the whole diff (START Step 7's fallback), recorded as `manual adversarial read` in the PR body's `## Self-review` lines. |
 | The ledger | Skip it. |
 | `pr-subscription.sh` | Waits: `pr-notifier wait` with `--harness <harness> --session <handle>`, your own, which the notifier requires inside your turn (*Waits*). Subscribe and unsubscribe: skip them. The notifier doesn't yet wake a session of another harness on its PR's activity (#398), so after your hand-back an owner's comment on the PR reaches you only when your spawner wakes you or the owner types here. Your hand-back says so. |
-| A `CronCreate` or `send_later` wake after `pr-wait.sh` exits 7 | Register the same wait with the notifier (`--harness <harness> --session <handle>`, as *Waits* shows), whose outage ladder outlasts the outage, and end the turn parked. When it refuses, or you have no handle, post `blocked: <header> — GitHub unavailable, waiting on <ci or review> for <sha12>` and end the turn: your spawner wakes you once GitHub answers it again, and you run the wait again. |
+| A `CronCreate` or `send_later` wake after `pr-wait.sh` exits 7 | Register the same wait with the notifier (`--harness <harness> --session <handle>`, as *Waits* shows), whose outage ladder outlasts the outage, and end the turn parked. When it refuses, or you have no handle, post `blocked: <header> — GitHub unavailable, waiting on <ci or review> for <sha12>` and end the turn: your spawner wakes you once GitHub answers it again, and you run the wait again. If that post fails too, put the line in your reply instead and end the turn: your spawner then sees the turn as cut off (no `blocked:` on the PR) and wakes you the same way. |
 | Helper sessions | None. You launch no session of any harness. Your harness's in-turn tools are yours to use. |
 | The Skill tool and slash commands | Read the file by its path. |
 | Claude Code's session link | None. Your pings carry no link or ID of this conversation. Your spawner adds where the owner can open it. |
@@ -190,7 +197,8 @@ Follow START in `SKILL.md`, with these differences:
   plain command per call* says for a command that can't name a directory. The
   PR's test plan says where they ran.
 - **Step 7:** the self-review is the manual read. The rest is as written: the
-  commit checks, the push, the PR body with its `## Self-review` record,
+  commit checks, the push, the PR, opened with the create command *One plain
+  command per call* shows, its body with its `## Self-review` record,
   `Review rounds:` line and your harness's footer line (above), and `gh
   stack` registration where `gh stack` is
   installed. Once the PR is open, post `pushed: <header>` on it.
