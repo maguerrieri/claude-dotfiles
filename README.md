@@ -54,7 +54,8 @@ trust prompt, and a committed SessionStart hook installs it in cloud sessions
   its turn, woken with the outcome, and waits in-turn only where the notifier
   can't hold the wait. An implementer launched on another harness (Antigravity,
   Codex) follows the plugin's `foreign-implementer` skill instead: the same
-  START, with its pings posted as comments on its PR and no merge.
+  START, with its pings sent to its spawner through the pr-notifier and no
+  merge.
   Inside a Claude Project it switches to a Projects mode that leaves branch creation,
   PR watching and fan-out to the Projects harness: the spawning commands start
   project threads instead of background sessions, each thread keeps to one issue

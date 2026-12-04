@@ -25,7 +25,7 @@ Four phases, invoked by the `/start-ticket`, `/finish-ticket`, `/spawn-tickets`,
 - **EPIC** — expand an epic into its child tickets, run each through START **dependency-aware** (parallel where independent, stacked where one child depends on another), then aggregate and hand back the resulting **stack of PRs** — optionally finishing them.
 - **FILE** *(mini-phase)* — compose an issue from the conversation context, create it via the tracker, and optionally hand the new ID straight to SPAWN (`--spawn`) or START (`--start`) in the same turn.
 
-Everything here assumes Claude Code. **On another harness** (Antigravity, Codex), an implementer follows the `foreign-implementer` skill instead (`../foreign-implementer/SKILL.md`): START for one issue without Claude Code's tools, with pings as PR comments and no merge. A spawner's side of such a child is `messaging.md`'s *A child on another harness*.
+Everything here assumes Claude Code. **On another harness** (Antigravity, Codex), an implementer follows the `foreign-implementer` skill instead (`../foreign-implementer/SKILL.md`): START for one issue without Claude Code's tools, with pings sent through the pr-notifier and no merge. A spawner's side of such a child is `messaging.md`'s *A child on another harness*.
 
 ## Invocation discipline
 

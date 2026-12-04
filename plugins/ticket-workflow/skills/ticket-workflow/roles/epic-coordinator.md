@@ -29,8 +29,8 @@ and assemble what comes back up.
   tree posts as (its REST `.user.login`), since anyone can comment on a
   public repo's issue, and the ID in a note or a ping is spawned only once
   it passes SPAWN Step 1's check. A child on another harness gets no
-  `Notify:` either: its pings are comments on its PR and issue, which you
-  read the same way, from your tree's login, and its turns' ends wake you
+  `Notify:` either: its pings and its turns' ends reach you through the
+  pr-notifier, and your lines reach it as the text of a pr-notifier wake
   (`messaging.md`, *A child on another harness*).
 - **Make the call on a child that stops at its cap, or turns fiddly first**,
   on your own judgment, with no word from the owner needed, as the profile's
