@@ -409,10 +409,11 @@ says what was tested and what wasn't.
    refused a launch whose name or prompt held "git" anywhere (`GitHub` and `digital`
    count, and every foreign launch prompt's spawn cap names GitHub) in the shape the launch
    forms in SPAWN and the spawn skill's `backends/antigravity.md` use, heredoc reads that a
-   later statement expands. It changed between versions, and #433 tracks the forms (its
-   comments and #397's record have the probes). Until #433 lands, take the name and the
-   prompt from files, each written by a call of its own, as #397's runs did for the
-   prompt.
+   later statement expands. It changed between versions, and #433 picks the form (its
+   comments and #397's record have the probes). In #397's runs the prompt came from a file
+   on stdin, and those launches ran. What a refused spawner does is
+   `backends/antigravity.md`'s to say: report the unit as not launched, with the guard's
+   message.
 
 ## Uninstall
 
