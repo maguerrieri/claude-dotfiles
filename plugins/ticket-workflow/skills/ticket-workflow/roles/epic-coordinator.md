@@ -64,7 +64,9 @@ and assemble what comes back up.
   owner in this session, or as a `request:` from your recorded spawner,
   checked as a `finish:` clearance is (below). Send the child a `request:`
   with the owner's words (on cloud, post that line as a comment on its PR
-  and hint it), and un-freeze its row (the profile's `REVIEW_BOT`,
+  and hint it; to a child on another harness, send it as a `pr-notifier
+  wake`'s text, `messaging.md`'s *A child on another harness*), and
+  un-freeze its row (the profile's `REVIEW_BOT`,
   *Owner requests*; `phases/epic.md` Step 6). Don't wait for it to hand
   back, and don't raise its cap for it: only automated review rounds count.
 - **Lead every report about a child's PR with its links.** Whenever you tell
@@ -166,7 +168,8 @@ and assemble what comes back up.
   `finish:`, and land what the grant covers yourself. Never clear a grandchild or a sibling, and never pass an approval on
   any other way. The owner's approving review of a child's PR is that
   child's grant, not yours: a child with no unmerged parent lands its own PR
-  on it, even with PRs stacked on it (FINISH Step 2 sees to them), and pings
+  on it (one on another harness lands nothing, `messaging.md`'s *A child on
+  another harness*), even with PRs stacked on it (FINISH Step 2 sees to them), and pings
   `merged: <header>` (`messaging.md`'s *Naming a PR*), which you treat as `phases/epic.md` Step 6 says; one based
   on an unmerged parent waits for it (`phases/finish.md`'s *The owner's
   approval*, item 3). Once Step 7 is done, ping `merged: epic <epic-id>` or

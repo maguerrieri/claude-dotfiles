@@ -403,6 +403,10 @@ bad=$(grep -rniE --include='*.md' -e 'mailbox' -e 'pings?,? (are|as|in|posted as
 	"$plugin/skills" "$top/AGENTS.md" "$top/README.md" | grep -vi 'file mailbox' || true)
 record '' 'no doc describes a foreign child'"'"'s pings as comments or names a comment mailbox' "$bad"
 section=$(awk '/^## A child on another harness/ { on = 1; next } on && /^## / { exit } on' "$skill/messaging.md")
+# A renamed or moved heading would leave the section empty and pass the next
+# check vacuously.
+[ -n "$section" ] && got=yes || got=no
+record yes 'messaging.md has its foreign section to check' "$got"
 printf '%s\n' "$section" | grep -qE 'issues/<[^>]*>/comments|gh api user' && got=yes || got=no
 record no 'messaging.md'"'"'s foreign section reads no comments and no login' "$got"
 grep -qF 'pr-notifier ping <kind> < <path>' "$plugin/skills/foreign-implementer/SKILL.md" && got=yes || got=no
