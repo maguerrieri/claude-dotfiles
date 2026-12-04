@@ -175,13 +175,17 @@ fi
 rm -f "$records"
 ```
 
-`running`: a runner holds the conversation's lock, so a turn is under way.
-A runner takes the lock as soon as it has read its prompt, before it starts
+`running`: the conversation's lock has a live holder, so a turn is under way.
+The holder is the runner running this unit's turn, or, when that runner was
+killed alone, the `agy` it started, which is still running the turn. A lock
+whose holder is gone (a reboot, a runner killed with its `agy`) doesn't count,
+and neither does one whose pid another process has taken since. A runner takes the lock as soon as it has read its prompt, before it starts
 `agy`, so a launch that is waiting on a slow `agy` start reads as `running` too.
 `resumable`: no turn running, and the conversation exists (its first turn
 showed its id). `unstarted`: no turn running and no conversation id, so its
 first turn ended before `agy` showed one, or its launch failed before the turn
-began, and there is nothing to resume. A record with no lock is also what a
+began, and there is nothing to resume. The record's `.launch_failed` says why
+when its launch failed. A record with no lock is also what a
 launch looks like between writing its record and its runner taking the lock,
 a window that spans the launch's plugin check and the runner's start (well
 under a second, longer on a loaded machine). No listing can tell that apart
@@ -340,8 +344,9 @@ LAUNCH_PROMPT_EOF_<suffix>
   the launch dir with the prompt. It prints the handle once the turn is seen to
   start and exits 0, or prints `failed: <why>` and exits 1. A first turn that
   ends without showing a conversation id fails the launch however `agy`
-  exited, since nothing could resume that conversation: report it, and its
-  record lists as `unstarted`. **Record the handle**: it is how you look the
+  exited, since nothing could resume that conversation, and so does one whose
+  start shows an id the runner can't use: the runner stops that turn. Report
+  it. Its record lists as `unstarted`, with `.launch_failed` saying why. **Record the handle**: it is how you look the
   unit up, wake it and inspect it.
 - **The prompt goes verbatim.** The runner itself appends two lines to the
   first prompt, `Harness: antigravity` and `Session handle: <handle>`, which
@@ -545,7 +550,7 @@ Point at the inspect path, all for a shell on this machine:
   with whether a turn is running, the last turn's result (`.last.result`: `ok`,
   `timeout`, `cutoff` or `failed`, as *How a turn ends* says), how many calls a
   `cutoff` turn had refused (`.last.denied`), `agy`'s error line when it
-  failed, whether the ticket-workflow plugin installed in `agy` is the current
+  failed, why its launch failed (`.launch_failed`), whether the ticket-workflow plugin installed in `agy` is the current
   copy (`.plugin`: its `state`, the scripts that `differs` names, and
   `plugins_json`), and which global rule files `agy` loads (`.global_rules`).
 - `~/.local/state/pr-notifier/antigravity/<handle>/runner.log` (the runner's

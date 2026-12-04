@@ -201,10 +201,16 @@ no_turn agy-00000008
 rec agy-0000000d "toolbox #26: fix it" "$launch_phys" - "$(jq -nr 'now - 90 | floor | todate')"
 no_turn agy-0000000d
 rec agy-0000000e "toolbox user's fix" "$launch_phys" conv-000e 2026-11-30T09:10:00Z
-# A live runner holds agy-00000001's lock: the runner checks the pid is alive
-# and its command line names agy-runner.
-bash -c 'sleep 120; :' agy-runner-test 2>/dev/null &
+# A live runner holds agy-00000001's lock. The runner counts a holder only
+# while its pid is alive, no younger than the pid file, and its command line
+# ends `agy-runner.sh turn <handle>`, as a detached turn's does (holder_live),
+# so the fake's arguments end that way (#446). It starts before its pid file
+# is written, as a real runner does.
+bash -c 'sleep 120; :' agy-runner.sh turn agy-00000001 2>/dev/null &
 runner_pid=$!
+# Out of the job table, so the exit trap's kill prints no `Terminated` notice
+# (bash 3.2 sometimes did).
+disown "$runner_pid" 2>/dev/null || :
 mkdir "$agy_home/agy-00000001/lock"
 echo "$runner_pid" >"$agy_home/agy-00000001/lock/pid"
 
@@ -236,6 +242,10 @@ printf '#!/usr/bin/env bash\nexit 1\n' >"$tmp/fails-silently"
 chmod +x "$tmp/not-json" "$tmp/empty" "$tmp/object" "$tmp/fails-silently"
 expected='[{"handle":"agy-00000008","class":"unstarted"},{"handle":"agy-00000003","class":"unstarted"},{"handle":"agy-00000001","class":"running"},{"handle":"agy-00000002","class":"resumable"},{"handle":"agy-0000000d","class":"unstarted"},{"handle":"agy-00000007","class":"unstarted"}]'
 real_cli
+# Said on its own, so a runner whose holder rule moves on names this as the
+# cause rather than only failing the lookups below (#446).
+record true "this repo's runner counts the fake runner as agy-00000001's lock holder" \
+	"$(in_env bash '"$HOME/.local/bin/pr-notifier" antigravity status agy-00000001' 2>/dev/null | jq -r '.running' 2>/dev/null)"
 for sh in $shells; do
 	for d in "$tmp/launch/real" "$tmp/launch/link"; do
 		got=$(in_env "$sh" "$(lookup_at "$d")" | jq -c '[.[] | {handle, class}]')
