@@ -95,7 +95,7 @@ rule_re='^[a-z_]+\(.{1,200}\)$' # a permission rule, such as command(npm test)
 # own mark (PR_NOTIFIER_AGY_TURN), which only that turn's agy gets.
 session_vars=(CLAUDE_SESSION_ID CLAUDE_CODE_SESSION_ID CLAUDE_CODE_MESSAGING_SOCKET
 	CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_BRIDGE_SESSION_ID CLAUDE_CODE_CHILD_SESSION
-	CLAUDE_CODE_SESSION_ATTENDED CLAUDE_PID CLAUDECODE CLAUDE_JOB_DIR PR_NOTIFIER_AGY_TURN)
+	CLAUDE_CODE_SESSION_ATTENDED CLAUDE_PID CLAUDECODE CLAUDE_JOB_DIR PR_NOTIFIER_AGY_TURN PR_NOTIFIER_WAKE_PATH)
 
 usage() {
 	sed -n '/^#   pr-notifier antigravity launch/,/^#   in the default root\./p' "$self" | sed 's/^#//' >&2
@@ -204,6 +204,13 @@ spawner_cfg() { # spawner_cfg <spawner id, lowercased> <--spawner-root's value o
 	case $c in '' | /*) ;; *) c=$(cd "$c" 2>/dev/null && pwd) || c= ;; esac
 	[ "${c%/}" != "$HOME/.claude" ] || c=
 	printf '%s' "$c"
+}
+
+spawner_path() { # spawner_path <spawner id, lowercased>: the spawner's own PATH to record, empty unless the spawner is the caller
+	# subscribe's rule: a session's PATH is recorded only from that session.
+	# The turn-end wake relays it (run_cli), so a spawner with no record of
+	# its own resumes with its own toolchain, not wake_path alone.
+	if [ -n "$1" ] && [ "$1" = "$(lc "${CLAUDE_CODE_SESSION_ID:-}")" ]; then printf '%s' "${PATH:-}"; fi
 }
 
 release_lock() { # release_lock <handle>: frees the conversation's lock, unless the agy its turn started still runs
@@ -555,11 +562,13 @@ cmd_launch() {
 	[[ $h =~ ^agy-[0-9a-f]{8}$ ]] || fail "can't make a handle"
 	(umask 077 && mkdir "$state/$h") || fail "can't make $state/$h"
 	jq -n --arg h "$h" --arg name "$name" --arg dir "$dir" --arg sp "$spawner" --arg cfg "$cfg" \
+		--arg sppath "$(spawner_path "$spawner")" \
 		--arg pr "$plugin_root" --argjson pt "$pt" --arg at "$(now_iso)" \
 		--argjson d "$(printf '%s\n' "${default_allow[@]}" | jq -Rsc 'split("\n") | map(select(. != ""))')" \
 		--argjson hk "$(hooks_files "$dir")" \
 		--args '{handle: $h, name: $name, dir: $dir, conversation_id: null,
-		         spawner: (if $sp == "" then null else {session_id: $sp, config_dir: (if $cfg == "" then null else $cfg end)} end),
+		         spawner: (if $sp == "" then null else {session_id: $sp, config_dir: (if $cfg == "" then null else $cfg end),
+		                                                path: (if $sppath == "" then null else $sppath end)} end),
 		         allow: ($d + $ARGS.positional | unique),
 		         print_timeout: $pt, plugin_root: (if $pr == "" then null else $pr end),
 		         launched_at: $at, turns: 0, turn: null, last: null, plugin: null, allow_version: 2,
@@ -795,7 +804,7 @@ spawner_wake() { # spawner_wake <handle> <result>: wakes the session's spawner w
 	sp=$(jq -r '.spawner.session_id // empty' "$(record "$h")")
 	cfg=$(jq -r '.spawner.config_dir // empty' "$(record "$h")")
 	while :; do
-		out=$(run_cli "$cfg" wake claude "$sp" --turn-ended "antigravity:$h" --result "$result" 2>&1)
+		out=$(cli_wake_path=$(jq -r '.spawner.path // empty' "$(record "$h")") run_cli "$cfg" wake claude "$sp" --turn-ended "antigravity:$h" --result "$result" 2>&1)
 		wrc=$?
 		tries=$((tries + 1))
 		case $wrc in 0 | 75 | 69 | 2) break ;; esac
@@ -893,6 +902,9 @@ run_cli() { # run_cli <config dir or ""> <pr-notifier args...>: as the spawner's
 	[ -f "$c" ] || c=$HOME/.local/bin/pr-notifier
 	for v in "${session_vars[@]}"; do cmd+=(-u "$v"); done
 	if [ -n "$cfg" ]; then cmd+=(CLAUDE_CONFIG_DIR="$cfg"); else cmd+=(-u CLAUDE_CONFIG_DIR); fi
+	# The spawner's own PATH, which wake records for its resume
+	# (spawner_wake sets it; empty for every other call).
+	[ -z "${cli_wake_path:-}" ] || cmd+=(PR_NOTIFIER_WAKE_PATH="$cli_wake_path")
 	"${cmd[@]}" bash "$c" "$@" </dev/null
 }
 
@@ -979,8 +991,9 @@ cmd_adopt() { # adopt <handle> [--spawner <session id> [--spawner-root <dir>]]: 
 	[[ $spawner =~ $session_re ]] || fail "--spawner '$spawner' isn't a Claude Code session's full id (none from CLAUDE_CODE_SESSION_ID either)"
 	cfg=$(spawner_cfg "$spawner" "$sroot")
 	old=$(jq -r '.spawner.session_id // "none"' "$(record "$h")")
-	edit_record "$h" --arg sp "$spawner" --arg cfg "$cfg" \
-		'.spawner = {session_id: $sp, config_dir: (if $cfg == "" then null else $cfg end)}' || fail "can't write its launch record"
+	edit_record "$h" --arg sp "$spawner" --arg cfg "$cfg" --arg sppath "$(spawner_path "$spawner")" \
+		'.spawner = {session_id: $sp, config_dir: (if $cfg == "" then null else $cfg end),
+		             path: (if $sppath == "" then null else $sppath end)}' || fail "can't write its launch record"
 	log "$h" "adopt spawner=$spawner was=$old"
 	echo "$h"
 }

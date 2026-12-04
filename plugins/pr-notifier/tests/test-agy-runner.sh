@@ -108,6 +108,7 @@ AGY_EOF
 cat >"$tmp/bin/fake-cli" <<'CLI_EOF'
 #!/usr/bin/env bash
 printf '%s|cfg=%s|sid=%s|turn=%s\n' "$*" "${CLAUDE_CONFIG_DIR-<unset>}" "${CLAUDE_CODE_SESSION_ID-<unset>}" "${PR_NOTIFIER_AGY_TURN-<unset>}" >>"$STUB/cli.log"
+printf '%s\n' "${PR_NOTIFIER_WAKE_PATH-<unset>}" >>"$STUB/cli.wpath"
 if [ -f "$STUB/cli.fail-once" ]; then rm -f "$STUB/cli.fail-once"; exit 1; fi
 exit "$(cat "$STUB/cli.rc" 2>/dev/null || echo 0)"
 CLI_EOF
@@ -238,6 +239,8 @@ record '' "agy gets none of the launching session's variables" \
 release 1
 settled "$h" 1
 record "cfg=$tmp/root2" 'and the turn-end wake runs in the spawner root' "$(sed 's/.*|\(cfg=[^|]*\)|.*/\1/' "$STUB/cli.log")"
+record "$PATH|$PATH" "the spawner's own PATH recorded at launch, and relayed to the turn-end wake for its resume" \
+	"$(rec "$h" '.spawner.path')|$(tail -n 1 "$STUB/cli.wpath")"
 h=$(CLAUDE_CONFIG_DIR=$HOME/.claude CLAUDE_CODE_SESSION_ID=$SID launch --spawner "$SID")
 record null 'the default root set explicitly counts as unset' "$(rec "$h" '.spawner.config_dir')"
 release 2
@@ -245,7 +248,7 @@ settled "$h" 1
 # A --spawner other than the caller isn't in the caller's root.
 SID3=cccccccc-1111-2222-3333-444444444444
 h=$(CLAUDE_CONFIG_DIR=$tmp/root2 CLAUDE_CODE_SESSION_ID=$SID launch --spawner "$SID3")
-record "$SID3|null" "launch --spawner naming another session: the default root, not the caller's" "$(rec "$h" '"\(.spawner.session_id)|\(.spawner.config_dir)"')"
+record "$SID3|null|null" "launch --spawner naming another session: the default root and no PATH, not the caller's" "$(rec "$h" '"\(.spawner.session_id)|\(.spawner.config_dir)|\(.spawner.path)"')"
 release 3
 settled "$h" 1
 mkdir -p "$tmp/root3"
