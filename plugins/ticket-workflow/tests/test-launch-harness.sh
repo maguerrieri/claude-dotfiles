@@ -300,7 +300,8 @@ cat >"$tmp/records.json" <<'JSON'
   {"handle": "agy-00000004", "name": "toolbox #42: retry backoff", "dir": "/w/elsewhere", "running": false, "pending": false, "launched_at": "2026-11-30T10:03:00Z"},
   {"handle": "agy-00000005", "name": "toolbox PR #42: notes", "dir": "/w/toolbox", "running": false, "pending": false, "launched_at": "2026-11-30T10:04:00Z"},
   {"handle": "agy-00000006", "name": "toolbox 42: retry backoff", "dir": "/w/toolbox", "running": false, "pending": true, "launched_at": "2026-11-30T10:05:00Z"},
-  {"handle": "agy-00000007", "name": "toolbox #42: retry backoff", "dir": "/w/toolbox", "launched_at": "2026-11-30T10:06:00Z"}
+  {"handle": "agy-00000007", "name": "toolbox #42: retry backoff", "dir": "/w/toolbox", "launched_at": "2026-11-30T10:06:00Z"},
+  {"handle": "agy-00000008", "name": "toolbox #42: retry backoff", "dir": "/w/toolbox", "running": false, "pending": false, "launch_failed": "the first turn showed no conversation id", "launched_at": "2026-11-30T10:07:00Z"}
 ]
 JSON
 # A pr-notifier at the stable path that prints the fixture for `antigravity
@@ -330,21 +331,38 @@ lookup() { # lookup <shell> [VAR=value...]: the block's output, its matches as <
 }
 for sh in "${shells[@]}"; do
 	out=$(lookup "$sh")
-	record 'antigravity status: exit 0; unreadable records: 0; on disk here: 0, unreadable: 0; stderr: ' "$sh: the lookup prints status's exit" "$(printf '%s\n' "$out" | head -n 1)"
-	record 'agy-00000001=resumable,agy-00000003=running,agy-00000006=resumable,agy-00000007=unplaced' \
-		"$sh: the runner-record lookup matches #42 by ID and launch dir, and classes each (a stale pending flag stays resumable)" \
+	record 'antigravity status: exit 0; unreadable records: 0, listed here: 7; on disk here: 0, unreadable: 0; stderr: ' "$sh: the lookup prints status's exit" "$(printf '%s\n' "$out" | head -n 1)"
+	record 'agy-00000001=resumable,agy-00000003=running,agy-00000006=resumable,agy-00000007=unplaced,agy-00000008=failed' \
+		"$sh: the runner-record lookup matches #42 by ID and launch dir, and classes each (a stale pending flag stays resumable, a failed launch is failed)" \
 		"$(printf '%s\n' "$out" | sed 1d | jq -r 'map("\(.handle)=\(.class)") | join(",")')"
-	record 'antigravity status: exit 2; unreadable records: 0; on disk here: 0, unreadable: 0; stderr: usage: pr-notifier subscribe <owner>/<repo>#<n> ...' \
+	record 'antigravity status: exit 2; unreadable records: 0, listed here: 0; on disk here: 0, unreadable: 0; stderr: usage: pr-notifier subscribe <owner>/<repo>#<n> ...' \
 		"$sh: a notifier without the runner exits 2 with its usage text" "$(lookup "$sh" STATUS_RC=2 | head -n 1)"
-	record 'antigravity status: exit 2; unreadable records: 0; on disk here: 0, unreadable: 0; stderr: agy-runner: jq not found on PATH' \
+	record 'antigravity status: exit 2; unreadable records: 0, listed here: 0; on disk here: 0, unreadable: 0; stderr: agy-runner: jq not found on PATH' \
 		"$sh: the runner's own exit 2 shows its complaint, not the usage text" "$(lookup "$sh" STATUS_RC=nojq | head -n 1)"
+	# Exit 1: the listed records' files are on disk as well, beside the one the
+	# runner couldn't read. The docs go on only when that file names another
+	# directory: no `unreadable` on disk, and `on disk here` equal to `listed here`.
+	st="$tmp/home/.local/state/pr-notifier/antigravity"
+	jq -c '.[]' "$tmp/records.json" | while IFS= read -r rec; do
+		h=$(printf '%s\n' "$rec" | jq -r .handle)
+		mkdir -p "$st/$h" && printf '%s\n' "$rec" >"$st/$h/record.json"
+	done
+	mkdir -p "$st/agy-0000000f"
+	printf '{"handle": "agy-0000000f", "dir": "/w/elsewhere", "launched_at": 3}\n' >"$st/agy-0000000f/record.json"
 	out=$(lookup "$sh" STATUS_RC=1)
-	record 'antigravity status: exit 1; unreadable records: 1; on disk here: 0, unreadable: 0; stderr: ' "$sh: an unreadable record is counted, so the run stops on it" \
+	record 'antigravity status: exit 1; unreadable records: 1, listed here: 7; on disk here: 7, unreadable: 0; stderr: ' "$sh: an unreadable record whose file names another directory leaves the counts equal, so the run goes on" \
 		"$(printf '%s\n' "$out" | head -n 1)"
-	record 'agy-00000001=resumable,agy-00000003=running,agy-00000006=resumable,agy-00000007=unplaced' \
-		"$sh: an unreadable record matches no issue, so its count is what stops the run" \
+	record 'agy-00000001=resumable,agy-00000003=running,agy-00000006=resumable,agy-00000007=unplaced,agy-00000008=failed' \
+		"$sh: an unreadable record matches no issue" \
 		"$(printf '%s\n' "$out" | sed 1d | jq -r 'map("\(.handle)=\(.class)") | join(",")')"
-	record "antigravity status: exit 3; unreadable records: ?; on disk here: 0, unreadable: 0; stderr: " "$sh: a runner that can't run counts no records" \
+	printf '{"handle": "agy-0000000f", "dir": "/w/toolbox", "launched_at": 3}\n' >"$st/agy-0000000f/record.json"
+	record 'antigravity status: exit 1; unreadable records: 1, listed here: 7; on disk here: 8, unreadable: 0; stderr: ' "$sh: an unreadable record whose file names this directory shows as one more on disk, so the run stops" \
+		"$(lookup "$sh" STATUS_RC=1 | head -n 1)"
+	printf '{not json\n' >"$st/agy-0000000f/record.json"
+	record 'antigravity status: exit 1; unreadable records: 1, listed here: 7; on disk here: 7, unreadable: 1; stderr: ' "$sh: an unreadable record nothing can read on disk either stops the run" \
+		"$(lookup "$sh" STATUS_RC=1 | head -n 1)"
+	rm -rf "$tmp/home/.local/state"
+	record "antigravity status: exit 3; unreadable records: ?, listed here: ?; on disk here: 0, unreadable: 0; stderr: " "$sh: a runner that can't run counts no records" \
 		"$(lookup "$sh" STATUS_RC=3 | head -n 1)"
 	# A runner that can't answer: the line counts the launch records on disk
 	# that this launch directory owns, apart from another repo's and an
@@ -354,25 +372,25 @@ for sh in "${shells[@]}"; do
 	printf '{"handle": "agy-0000000a", "dir": "/w/toolbox"}\n' >"$st/agy-0000000a/record.json"
 	printf '{"handle": "agy-0000000e", "dir": "/w/elsewhere"}\n' >"$st/agy-0000000e/record.json"
 	printf '{not json\n' >"$st/agy-0000000f/record.json"
-	record "antigravity status: exit 3; unreadable records: ?; on disk here: 1, unreadable: 1; stderr: " "$sh: a runner that can't answer counts this directory's state on disk" \
+	record "antigravity status: exit 3; unreadable records: ?, listed here: ?; on disk here: 1, unreadable: 1; stderr: " "$sh: a runner that can't answer counts this directory's state on disk" \
 		"$(lookup "$sh" STATUS_RC=3 | head -n 1)"
 	rm -rf "$st/agy-0000000a"
-	record "antigravity status: exit 3; unreadable records: ?; on disk here: 0, unreadable: 1; stderr: " "$sh: another repo's state and an unreadable record don't count as here" \
+	record "antigravity status: exit 3; unreadable records: ?, listed here: ?; on disk here: 0, unreadable: 1; stderr: " "$sh: another repo's state and an unreadable record don't count as here" \
 		"$(lookup "$sh" STATUS_RC=3 | head -n 1)"
 	mkdir -p "$tmp/agyhome/agy-0000000b"
 	printf '{"handle": "agy-0000000b", "dir": "/w/toolbox"}\n' >"$tmp/agyhome/agy-0000000b/record.json"
-	record "antigravity status: exit 3; unreadable records: ?; on disk here: 1, unreadable: 0; stderr: " "$sh: PR_NOTIFIER_AGY_HOME moves that state" \
+	record "antigravity status: exit 3; unreadable records: ?, listed here: ?; on disk here: 1, unreadable: 0; stderr: " "$sh: PR_NOTIFIER_AGY_HOME moves that state" \
 		"$(lookup "$sh" STATUS_RC=3 PR_NOTIFIER_AGY_HOME="$tmp/agyhome" | head -n 1)"
 	rm -rf "$tmp/home/.local/state" "$tmp/agyhome"
 	rm -rf "$tmp/nohome" && mkdir -p "$tmp/nohome"
 	out=$(lookup "$sh" HOME="$tmp/nohome")
-	record 'antigravity status: exit 127; unreadable records: 0; on disk here: 0, unreadable: 0; stderr: |' "$sh: no pr-notifier at all reads as one that can't answer, with an empty list" \
+	record 'antigravity status: exit 127; unreadable records: 0, listed here: 0; on disk here: 0, unreadable: 0; stderr: |' "$sh: no pr-notifier at all reads as one that can't answer, with an empty list" \
 		"$(printf '%s\n' "$out" | head -n 1)|$(printf '%s\n' "$out" | sed 1d | jq -r 'map(.handle) | join(",")')"
 	# With no notifier but runner state left on disk, the line shows it, so
 	# the docs' state rule stops the run rather than reading it as listed.
 	mkdir -p "$tmp/nohome/.local/state/pr-notifier/antigravity/agy-0000000d"
 	printf '{"handle": "agy-0000000d", "dir": "/w/toolbox"}\n' >"$tmp/nohome/.local/state/pr-notifier/antigravity/agy-0000000d/record.json"
-	record 'antigravity status: exit 127; unreadable records: 0; on disk here: 1, unreadable: 0; stderr: ' "$sh: no pr-notifier, but this directory's runner state on disk" \
+	record 'antigravity status: exit 127; unreadable records: 0, listed here: 0; on disk here: 1, unreadable: 0; stderr: ' "$sh: no pr-notifier, but this directory's runner state on disk" \
 		"$(lookup "$sh" HOME="$tmp/nohome" | head -n 1)"
 	leftover=$(find "$tmp" -mindepth 1 -maxdepth 1 -name 'tmp.*' | wc -l | tr -d ' ')
 	record 0 "$sh: the lookup removes its temp files" "$leftover"
