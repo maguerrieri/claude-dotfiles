@@ -319,6 +319,20 @@ to GitHub. Its edge works so:
   <handle>` instead, the names the pr-notifier knows it by (its session key
   there is `<harness>:<handle>`). The notifier resolves each side's address
   from the launch record, so the child never names or handles yours.
+- **A session that takes a child over adopts it first.** The launch record
+  names the session that launched the child as its spawner, so a
+  re-spawned coordinator, or any other session taking the child over, runs
+  this before anything else on that edge (a resumed one keeps its session
+  id, and with it the record's name):
+
+  ```bash
+  "$HOME/.local/bin/pr-notifier" antigravity adopt <handle>
+  ```
+
+  It records the calling session as the child's spawner. Until then the
+  child's pings and turn ends go to the session the record names, and your
+  lines reach the child marked `from=other`, which it never takes as a
+  request. It wakes no one: the child's next turn end wakes you.
 - **Its pings reach you as wakes.** The child runs `pr-notifier ping <kind>`
   inside its turn, with the ping's text on stdin, and the notifier delivers
   it as it delivers any wake: a cross-session message from the `pr-notifier`
@@ -354,10 +368,11 @@ to GitHub. Its edge works so:
   through the notifier as each one ends, with a `turn-ended
   session=<harness>:<handle> result=<ok|timeout|failed|cutoff|refused>
   pinged=<kind>[,<kind>...]|none last_ping=<kind>|none[
-  last_ping_at=<time>][ pr=<PR url>] at=<time>` line. `pinged=` lists the kinds of the pings the child sent in that turn,
-  in order, and `last_ping=` and `last_ping_at=` give its newest ping
-  overall, so it doesn't matter which of a ping's wake and this one reaches
-  you first. It is a pointer, like every wake (`notifier.md`): match its
+  last_ping_at=<time>][ pr=<PR url>] at=<time>` line. `pinged=` lists the
+  kinds of the pings the child sent in that turn, in order, and `last_ping=`
+  and `last_ping_at=` give its newest ping overall, so it doesn't matter
+  which of a ping's wake and this one reaches you first. It is a pointer,
+  like every wake (`notifier.md`): match its
   session to one of your launches as above, and go by `result=`, `pinged=`
   and `last_ping=`. A value outside the ones below (the notifier's
   `<key>=?` for one that failed its check, say) counts as cut off.
@@ -451,13 +466,19 @@ to GitHub. Its edge works so:
     notifier): a turn will read it. Don't send it again.
   - 73 (`failed: not queued: <why>`): the notifier couldn't queue it (its
     lock held, a record it can't read, 20 texts already waiting), so it's
-    lost unless sent again. Send it once more; if that fails too, report the
-    row stuck with what it printed.
-  - 69 (the notifier has dropped the child, which can't be woken again) or
-    2 (your mistake: an unknown handle, a bad `--pr`, a text too long):
-    none will. Report the row stuck with what it printed.
+    lost unless sent again. Those don't clear at once: send it once more
+    after the child's next turn-end wake, or a few minutes on, and if that
+    fails too, report the row stuck with what it printed.
+  - 69: the notifier has dropped the child, which can't be woken again. The
+    README's table says to re-spawn it from its pushed branch rather than
+    retry: report the row stuck with what it printed, which leaves that to
+    whoever re-enters the epic (EPIC Step 5's *Resume before spawning*).
+  - 2: your mistake (an unknown handle, a bad `--pr`, a text too long).
+    Fix the call, or report the row stuck with what it printed.
 
-  A `restack:` it hasn't met
+  After a 75, the next turn-end wake is the turn that was already running,
+  not the one your wake starts: judge what follows by the turn-end wake
+  after it. A `restack:` it hasn't met
   when the turn your wake started ends `ok`, and not cut off by the tests
   above, halts its layer, as an idle child's does in EPIC Step 7's *Restack a
   layer*. A turn cut off before then is woken again, as above.
