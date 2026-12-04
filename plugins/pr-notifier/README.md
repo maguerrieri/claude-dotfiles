@@ -77,7 +77,8 @@ macOS user and shared by all of that user's config roots:
   for a review, its timeout, `registered_at` and `deadline`, and, for a Claude session,
   whether it is `in_place`, with the root, name and `PATH` under subscribe's rules. Every
   record carries its `harness` (none means `claude`), and a session of another harness
-  is keyed `<harness>:<handle>` wherever a Claude session's id would go.
+  is keyed `<harness>:<handle>` wherever a Claude session's id would go; its subscription
+  can carry the directory it works in (`dir`, #398) in place of a root and `PATH`.
 - `state.json`: the feed's cursor (`Last-Modified`, `since`, the next poll time), the
   direct poll's pace (`pr_poll`: its next time, mode, failures, and the GraphQL budget it
   last read), each PR's cursor (timeline items seen, owner checks being retried, tracked
@@ -656,6 +657,54 @@ holding only such events isn't woken at all (`hold … reason=nothing-renders`, 
 stale like any other hold) rather than sent an empty wake on every check. A new kind
 reaches its session once `lib/wake.jq` renders it and `rendered_def` admits it.
 
+### A subscribed session of another harness (#398)
+
+`subscribe` and `unsubscribe` take `--harness <name> --session <handle>` as `wait` does, and
+`subscribe` also takes `--dir <dir>`, the absolute path of the worktree the session works on
+the PR in (an existing directory, one line, at most 1,024 characters; a Claude session's is
+refused, since its row names its cwd). Its PR's activity then wakes it as it wakes a Claude
+session: the same filter, the same events, and the same wake text, handed to its harness's
+delivery, quoting none of the owner's text (above). That wake is a pointer, carrying no text
+from GitHub: the session reads each item there. Each guard on the subscribe path that reads a
+Claude row means this for it:
+
+- **Only a background session subscribes** (ticket-workflow's `pr-subscription.sh`), since a
+  resume would bring a terminal one back in the background. Nothing resumes another harness's
+  session: its harness delivers, and an Antigravity wake is a headless turn its runner starts,
+  so there is no terminal to bring back. The runner's lock keeps its own turns one at a time;
+  the owner typing into the conversation while one runs isn't held behind it, as with any wake
+  since #392.
+- **The recorded `PATH`.** A resume passes a Claude session's own `PATH` back. Another
+  harness's subscription records none, since its turns' environment is its harness's: the
+  Antigravity runner records the launching session's `PATH` and runs every turn under it, then
+  any of its caller's entries it lacks (*Antigravity*, below). So a turn `check` starts, with
+  no spawner alive, runs as the first one did, not under `wake_path` alone.
+- **The cwd-gone drop.** A stopped Claude session whose row's cwd is gone is dropped, after a
+  fresh read of the row. Another harness's session has no row, so `--dir` records its
+  worktree. When delivery finds that directory missing, it holds the wake (`dir-missing` in
+  the hold's reason), since a turn may be removing and making it again; once it has been
+  gone for a minute (`dir_grace`), delivery unsubscribes the session from that PR, with its
+  waits and held events there (`dir-gone` in the log), and wakes nothing. A directory back
+  within the minute clears it. A subscription made without `--dir` has no such check. Its
+  harness's exit 69 still drops the whole session: for Antigravity, a launch record, launch
+  directory or conversation that is gone.
+- **No `claude agents` row.** The 30-minute hold and the drop notice on the PR are for a
+  Claude session whose row vanished. Another harness's liveness is its harness's: `subscribe`
+  refuses a handle `handle_ok_<harness>` doesn't know (for Antigravity, one with no launch
+  record), and delivery's 69 drops one that is gone, with no notice, as the cwd-gone drop
+  posts none. Both are found when there is something to deliver, as a Claude session's are,
+  so a session with nothing held keeps its subscription until its PR's next event, or the
+  final wake of its merge or close, which ends it either way.
+
+**One wake for what is held.** A session holding a wait's end and its PR's activity gets them
+in one wake, under one PR block, with any message wakes held for it beside them. While its
+turn runs, its harness answers 75 and the events wait. When the turn ends they go as the next
+turn: carried by the runner's turn-end wake of the spawner (which delivers the ended
+session's held events whether or not the spawner can be woken), or, with no spawner recorded,
+by the `check` the runner runs then, and in any case by the next check of the launchd job. So
+a child whose spawner is gone is woken by its PR's activity all the same
+(`tests/test-agy-runner.sh` runs it end to end against a stubbed `agy`).
+
 ## Wake and ping (#392)
 
 The spawn tree's edges that cross harnesses (epic #374), where SendMessage doesn't reach,
@@ -1022,12 +1071,21 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   user's and not a symlink, and never under `/tmp`, which `agy`'s sandboxed terminal can
   write to and swap a file for a symlink in. Per handle: `record.json` (the launch
   record: name, launch directory, conversation id once known, the spawner and its root,
-  the allow list, the turn count, the turn running and the last one's result, each with
-  the kinds of the pings it sent, the newest ping (`.last_ping`), the last ten pings with
-  their text (`.pings`), and the plugin check), `lock/`, `pending` and `runner.log` (a line
-  a turn, and one a ping, naming its kind). No prompt or response is stored. A ping's text
-  is, cleaned, since a spawner woken by relay reads it there (*Wake and ping*, above), and
-  never in the log.
+  the allow list, the `PATH` it was launched with, the turn count, the turn running and the
+  last one's result, each with the kinds of the pings it sent, the newest ping
+  (`.last_ping`), the last ten pings with their text (`.pings`), and the plugin check),
+  `lock/`, `pending` and `runner.log` (a line a turn, and one a ping, naming its kind). No
+  prompt or response is stored. A ping's text is, cleaned, since a spawner woken by relay
+  reads it there (*Wake and ping*, above), and never in the log.
+- **The `PATH`** (#398): launch records the launching session's `PATH`, and each turn runs
+  `agy` under it, then any absolute entries of its caller's `PATH` it lacks, each once, as
+  the notifier merges a resumed Claude session's recorded `PATH` with `wake_path`. A turn's
+  caller is the spawner for a launch or a wake it sends, and the launchd job for a turn a
+  `check` starts, so without it a child woken with no spawner alive would run under the
+  job's `PATH` alone. A launch record from before #398 has none, and its turns keep their
+  caller's. The turn-end wake and the runner's own commands keep the caller's `PATH`. This
+  is the child's own `PATH`; the record's `spawner.path` is the spawner's, recorded only
+  when the spawner launched it, for resuming the spawner.
 - **The installed plugin.** Each turn compares the ticket-workflow plugin installed in
   `agy`'s config (`~/.gemini/config/plugins/ticket-workflow`, the global install #374
   decided on) with the current one (the spawner's `CLAUDE_TICKET_WORKFLOW_ROOT`, or

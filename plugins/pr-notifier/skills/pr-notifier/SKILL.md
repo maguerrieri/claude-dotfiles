@@ -96,7 +96,11 @@ bot's review of it, or GitHub's mergeability, and end its turn:
   session key (`waits[].session_id`, `waits[].overdue`).
 - **Another harness's session** (#374) passes `--harness <name> --session <handle>` to
   `wait`, `unwait`, `subscribe` and `unsubscribe`; no environment variable is needed.
-  The plugin's README, *Harnesses*, has the two functions a harness supplies.
+  Its `subscribe` also passes `--dir <its worktree>` (#398): the notifier has no
+  `claude agents` row to read its directory from, so it unsubscribes it from that PR once
+  that directory is gone. Subscribed, it is woken by its PR's activity exactly as a Claude
+  session is, with the same wake text. The plugin's README, *Harnesses*, has the two
+  functions a harness supplies, and what each Claude-only guard means for such a session.
 
 ## Message a session directly, and ping your spawner (#392)
 

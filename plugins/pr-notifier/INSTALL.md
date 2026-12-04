@@ -304,14 +304,17 @@ says what was tested and what wasn't.
    delivers it as the next turn when this one ends, through its turn-end wake of the
    spawner. It goes to `check` only when the launch recorded no spawner, or when that
    delivery fails and is retried.)
-3. **Put `agy` on the job's `PATH`.** A turn that `check` starts (a wait's outcome, a held
-   wake it retries or that has no spawner to carry it) runs `agy` by name under the job's
-   `PATH`, which is `wake_path` (the *Checklist*'s step 1 sets it). Install `agy` and sign it in as bot first, then
+3. **Put `agy` on the job's `PATH`.** A turn that `check` starts (a wait's outcome, its
+   PR's activity once it has subscribed, a held wake it retries or that has no spawner to
+   carry it) runs `agy` by name under the `PATH` the child was launched with, then the
+   job's, which is `wake_path` (the *Checklist*'s step 1 sets it). A launch record made
+   before #398 keeps no `PATH`, so its turns get the job's alone. Install `agy` and sign it in as bot first, then
    check that `jq -r .wake_path ~/.local/state/pr-notifier/config.json` lists `agy`'s
    directory (`/opt/homebrew/bin` for Homebrew's cask), and if it doesn't, run `pni` again
-   as *After changing bot's shell `PATH`* says. Otherwise such a turn can't start, and the
-   child is never woken. #397's run didn't test this path: its stand-in for the job ran
-   from a shell.
+   as *After changing bot's shell `PATH`* says. Otherwise such a turn can depend on a
+   spawner's `PATH` that you can't see from here, or not start at all, and the child is
+   never woken. #397's run didn't test this path: its stand-in for the job ran from a
+   shell.
 
 **bot's Antigravity config** (`~/.gemini/config`, as bot):
 
