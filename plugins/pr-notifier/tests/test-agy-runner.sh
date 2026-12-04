@@ -108,7 +108,7 @@ AGY_EOF
 cat >"$tmp/bin/fake-cli" <<'CLI_EOF'
 #!/usr/bin/env bash
 printf '%s|cfg=%s|sid=%s|turn=%s\n' "$*" "${CLAUDE_CONFIG_DIR-<unset>}" "${CLAUDE_CODE_SESSION_ID-<unset>}" "${PR_NOTIFIER_AGY_TURN-<unset>}" >>"$STUB/cli.log"
-if [ -f "$STUB/cli.fail-once" ]; then rm -f "$STUB/cli.fail-once"; exit 1; fi
+if [ -f "$STUB/cli.fail-once" ]; then rm -f "$STUB/cli.fail-once"; exit 73; fi
 exit "$(cat "$STUB/cli.rc" 2>/dev/null || echo 0)"
 CLI_EOF
 
@@ -369,14 +369,14 @@ printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/
 record 0 "deliver over a dead runner's lock: 0" "$?"
 release 7
 settled "$h" 7
-# A spawner wake that fails is tried again, twice at most, then recorded,
-# not fatal.
-echo 1 >"$STUB/cli.rc"
+# A spawner wake the notifier didn't queue (73) is tried again, twice at
+# most, then recorded, not fatal.
+echo 73 >"$STUB/cli.rc"
 n0=$(grep -c -- '--turn-ended' "$STUB/cli.log")
 printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
 release 8
 settled "$h" 8
-record "failed|$((n0 + 3))" "a turn-end wake that keeps failing goes three times, and is recorded so" \
+record "failed|$((n0 + 3))" "a turn-end wake that keeps answering 73 (not queued) goes three times, and is recorded so" \
 	"$(rec "$h" '.last.spawner_wake')|$(grep -c -- '--turn-ended' "$STUB/cli.log")"
 echo 0 >"$STUB/cli.rc"
 : >"$STUB/cli.fail-once"
@@ -384,18 +384,23 @@ n0=$(grep -c -- '--turn-ended' "$STUB/cli.log")
 printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
 release 9
 settled "$h" 9
-record "delivered|$((n0 + 2))" "one that fails once (its event maybe never queued) lands on its second try" \
+record "delivered|$((n0 + 2))" "one not queued once (73) lands on its second try" \
 	"$(rec "$h" '.last.spawner_wake')|$(grep -c -- '--turn-ended' "$STUB/cli.log")"
 
 # A slow start is no failure while the turn runs, and a turn that ran (exit 0
 # or 3) counted as started even with no init seen.
 echo 2 >"$STUB/agy.slow"
+echo 1 >"$STUB/cli.rc"
+n0=$(grep -c -- '--turn-ended' "$STUB/cli.log")
 out=$(printf 'wake' | PR_NOTIFIER_AGY_START_WAIT=1 PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h")
 record "0|" 'a turn slower to show init than the wait: 0, since it is running' "$?|$out"
 rm -f "$STUB/agy.slow"
 release 10
 settled "$h" 10
 record c0ffee00-0000-4000-8000-000000000001 'and its init is still recorded' "$(rec "$h" '.conversation_id')"
+record "failed|$((n0 + 1))" "a turn-end wake the notifier holds (1) goes once: its retries are the notifier's" \
+	"$(rec "$h" '.last.spawner_wake')|$(grep -c -- '--turn-ended' "$STUB/cli.log")"
+echo 0 >"$STUB/cli.rc"
 echo 25 >"$STUB/agy.noise"
 printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
 record 0 'init after other lines: still seen' "$?"
@@ -989,6 +994,21 @@ rm -f "$ws/.agents/scripts/dangling.sh"
 ln -s "$tmp/somewhere-else" "$ws/.agents/scripts/dangling.sh"
 out=$(printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h")
 record "1|yes" "a link naming no file, pointed elsewhere: refused" "$?|$([[ $out == *'changed scripts/dangling.sh'* ]] && echo yes || echo no)"
+# A scripts/ that is itself a symlink is one entry, hashed by its target's
+# text and never walked, so one naming / can't hold a turn's start; and
+# repointing it is a change.
+rm -rf "$ws/.agents/scripts"
+mkdir -p "$tmp/elsewhere/dir"
+echo 'exit 0' >"$tmp/elsewhere/dir/inside.sh"
+ln -s "$tmp/elsewhere/dir" "$ws/.agents/scripts"
+bash "$runner" trust "$h" >/dev/null
+record "true|false" 'a symlinked scripts/: recorded as itself, not walked' \
+	"$(rec "$h" '[.hooks.files[].path] | any(. == "scripts")')|$(rec "$h" '[.hooks.files[].path] | any(startswith("scripts/"))')"
+rm -f "$ws/.agents/scripts"
+ln -s / "$ws/.agents/scripts"
+out=$(printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h")
+record "1|yes" 'repointed at /: refused, at once' "$?|$([[ $out == *'changed scripts'* ]] && echo yes || echo no)"
+rm -f "$ws/.agents/scripts"
 bash "$runner" trust "$h" >/dev/null
 # trust while a turn runs records what that turn wrote, so it's refused
 # (#449's second comment).
@@ -1038,7 +1058,7 @@ release 1
 started 2
 woke "$h" 1
 record yes 'the turn ends: its turn-end wake delivers the held wakes as the next turn, under the header for a message not all from the spawner' \
-	"$(head -n 1 "$STUB/agy.prompt.2" | grep -q '^pr-notifier wake v1: a message from another session on this machine, not the one the notifier has on record as your spawner\..*A line marked from=spawner is from the session that spawned you' && echo yes || echo no)"
+	"$(head -n 1 "$STUB/agy.prompt.2" | grep -q '^pr-notifier wake v1: a message from another session on this machine, not one the notifier knows to be your spawner\..*A line marked from=spawner is from the session that spawned you' && echo yes || echo no)"
 record "message from=other pr=https://github.com/o/r/pull/7 at=|message from=spawner at=|  > First: rebase onto main.|message from=spawner at=|  > Second: then run the tests.|  > ＠notes.txt" \
 	'two text wakes sent while a turn runs: both arrive in its next turn, in order, each quoted and timed (the at sign made fullwidth)' \
 	"$(sed -n '2,$p' "$STUB/agy.prompt.2" | sed 's/ at=[0-9TZ:-]*$/ at=/' | paste -sd'|' -)"
@@ -1111,6 +1131,10 @@ out=$(printf 'Done: \033[31mall green\033[0m, \nPR ready.' | PR_NOTIFIER_AGY_TUR
 record "0|delivered" 'a second ping in the same turn: delivered' "$?|$out"
 record '["pushed","done"]|done|1|Done: [31mall green[0m,\nPR ready.' "noted on the turn, as the newest ping, and its text kept cleaned (no control character)" \
 	"$(rec "$h" -c '.turn.pings')|$(rec "$h" '.last_ping.kind')|$(rec "$h" '.last_ping.n')|$(rec "$h" '.pings[-1].text' | jq -Rsr 'rtrimstr("\n") | gsub("\n"; "\\n")')"
+t=$(rec "$h" '.pings[-1].text')
+printf '%s' "$t" | bash "$runner" ping "$h" done >/dev/null
+record '["pushed","done"]|2' 'the same ping again in the same turn (a resend after a 73): noted once' \
+	"$(rec "$h" -c '.turn.pings')|$(rec "$h" '.pings | length')"
 record 2 'status shows the pings, each with its kind, time and text' \
 	"$(bash "$cli" antigravity status "$h" | jq '[.pings[] | select(.kind and .at and .text)] | length')"
 record yes 'and the log names the kind, never the text' \

@@ -672,7 +672,8 @@ at once, outside a check pass:
 
 A text goes on stdin (a redirect from a file, or a quoted heredoc whose delimiter carries
 a suffix the caller picks), never on a command line, and is at most 16 KiB with no NUL.
-Empty, or only white space, is no text. A woken session's prompt quotes it cleaned (line
+Empty, or only white space, is no text, and so is a text that cleans to nothing (only
+invisible characters, say). A woken session's prompt quotes it cleaned (line
 breaks made plain; control, format and other invisible characters dropped) and defanged
 (an at sign made fullwidth, a slash that starts a command name made a division slash), so
 a quote can't attach a file or run a command (the repo's `AGENTS.md`, *Prompts built from
@@ -689,7 +690,8 @@ them calls GitHub**, so a ping about an outage still goes.
     session id the woken session's harness records as its spawner
     (`spawner_of_<harness>`; for Antigravity, the launch record's spawner, the one
     `launch` or `adopt` recorded); else `from=other`, and the header says that text is
-    the other session's, never the spawner's request. The id is the one in the caller's
+    the other session's, from one the notifier doesn't know to be the spawner, to weigh
+    and never to take as the spawner's request. The id is the one in the caller's
     environment (`CLAUDE_CODE_SESSION_ID`, which Claude Code sets for every command a
     session runs). So it tells one session from another, but not from a process that sets
     the variable on purpose, and the header claims only that much: "the notifier knows the
@@ -709,11 +711,15 @@ them calls GitHub**, so a ping about an outage still goes.
   runner checks that the child has a turn running, notes the ping on the turn, keeps its
   text, and names the spawner from the launch record, with the root and `PATH` recorded for
   it. So a ping can't come from outside a turn (2), and a child pings no one but its
-  spawner. Its text is cleaned once, before anything keeps it.
+  spawner. The mark is the turn's environment, though, which the child's own commands
+  can change: like the turn's other refusals (*Antigravity*, below), it stops a child's
+  mistakes, not a hostile child, which could set a sibling's handle while that sibling
+  has a turn running and ping as it. Its text is cleaned once, before anything keeps it.
   - **Where its text is kept.** The launch record's `.pings` holds the child's last ten
     pings, each with its kind, time, count and text, and `.last_ping` the newest one's
     kind, time and count. `antigravity status <handle>` prints both. The text there is
-    the cleaned text, so `status` prints none of its control characters.
+    the cleaned text, so `status` prints none of its control characters. The same kind
+    and text again in the same turn (a resend after a 73) is noted once.
   - **A relay never carries it** (#354's rule). A live Claude session gets its wake by
     relay: a model copies the wake into a message, and a child's text there could steer
     that model into a message to any session. So a relayed ping line says
@@ -743,7 +749,10 @@ them calls GitHub**, so a ping about an outage still goes.
   check.
 
 **Its answer.** One line, and the exit code says the same. **Exit 1 means only that the
-event is held and retried**: a failure before the event is saved exits 2 or 73, never 1.
+event is held and retried**: a failure before the event is saved exits 2 or 73, never 1,
+and one after (a delivery, or the save after it), 1. The event is saved before it is
+delivered, so a delivery that landed but couldn't be recorded repeats a wake at worst,
+which every header allows, and never loses one.
 
 | Exit | Line | What happened |
 | --- | --- | --- |
@@ -990,10 +999,9 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   command line or the environment, and a turn never starts without it.
 - **The turn-end wake** runs the CLI the turn started from, or the stable path once a
   plugin update has pruned that version's directory during a turn of up to six hours. One
-  that fails goes again 20 seconds later, twice at most (`PR_NOTIFIER_AGY_WAKE_RETRY`),
-  since a failure can come before its event was queued (the notifier's lock never
-  free), when nothing else would retry it; one that was queued only coalesces with itself
-  and waits out any backoff.
+  the notifier didn't queue (73: its lock never free, say), or that ended some other way,
+  goes again 20 seconds later, twice at most (`PR_NOTIFIER_AGY_WAKE_RETRY`), since nothing
+  else would retry it. One the notifier holds (1) goes once: the notifier retries it.
 - **State**: one directory per user, `$PR_NOTIFIER_HOME/antigravity`, mode 700, this
   user's and not a symlink, and never under `/tmp`, which `agy`'s sandboxed terminal can
   write to and swap a file for a symlink in. Per handle: `record.json` (the launch
@@ -1062,7 +1070,9 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   often runs as well (#449): every file under `.agents/hooks/` and `.agents/scripts/`, and
   under each workspace plugin's `hooks/` and `scripts/`, a symlink there hashed by the
   file it names, or, naming no regular file, by its target's text, so repointing one is a
-  change too. Each is a path and a SHA-256 (`.hooks.files`), and each turn compares them
+  change too. One of those directories that is itself a symlink is one entry of that
+  kind, never walked, so one naming `/` can't hold a turn's start. Each is a path and a
+  SHA-256 (`.hooks.files`), and each turn compares them
   before `agy` starts; a comparison that fails (a record it can't read) refuses the turn
   too. A
   turn whose files differ (one added, removed or changed) is **refused**: it counts, with

@@ -818,11 +818,11 @@ Session handle: $h"
 
 spawner_wake() { # spawner_wake <handle> <result>: wakes the session's spawner with a turn-ended wake; prints delivered, queued, dropped or failed
 	# The turn-end wake, which also delivers what this conversation holds
-	# (pending). Its answer is its exit code. A failure may have come
-	# before its event was queued (the notifier's lock never free, say),
-	# when nothing would ever retry it, so it goes again, twice at most.
-	# One that was queued and failed only coalesces with itself, and
-	# waits out any backoff the first set.
+	# (pending). Its answer is its exit code. One the notifier didn't queue
+	# (73: its lock never free, say), or that ended some other way, goes
+	# again, twice at most, since nothing else would retry it. One it holds
+	# (1: held, and retried after a backoff), delivered, queued, dropped, or
+	# refused as a usage error (2), goes once.
 	# It says which pings the turn sent (pinged=, from .last.pings, which the
 	# turn's end moved from .turn) and the newest the session ever sent
 	# (.last_ping), so the spawner needn't know whether a ping's own wake
@@ -840,7 +840,7 @@ spawner_wake() { # spawner_wake <handle> <result>: wakes the session's spawner w
 			--pinged "$pinged" ${last[@]+"${last[@]}"} 2>&1)
 		wrc=$?
 		tries=$((tries + 1))
-		case $wrc in 0 | 75 | 69 | 2) break ;; esac
+		case $wrc in 0 | 75 | 1 | 69 | 2) break ;; esac
 		log "$h" "spawner-wake-failed rc=$wrc try=$tries detail=$(printf '%s' "$out" | head -n 1 | head -c 200 | jq -Rrs '@json')"
 		[ "$tries" -lt 3 ] || break
 		sleep "$wake_retry"
@@ -860,7 +860,8 @@ hooks_files() { # hooks_files <launch dir>: the workspace files that decide whic
 	# (#449): every file under .agents/hooks/ and .agents/scripts/, and
 	# under each workspace plugin's hooks/ and scripts/. A symlink there is
 	# hashed by the file it names, or, naming no regular file, by its
-	# target's text. agy wrote nothing under .agents/ in #392's probe turns
+	# target's text; so is one of those directories that is itself a
+	# symlink, which isn't walked. agy wrote nothing under .agents/ in #392's probe turns
 	# (1.5.20), so a turn doesn't trip this on its own. A hook whose command
 	# runs a file anywhere else (the repo's own scripts/, a directory a
 	# symlink there names) is only as safe as that file: keep a gate inline,
@@ -871,8 +872,13 @@ hooks_files() { # hooks_files <launch dir>: the workspace files that decide whic
 		for f in hooks.json plugins/plugins.json plugins/*/hooks.json; do
 			[ ! -f "$f" ] || printf '%s\n' "$f"
 		done
+		# A start directory that is a symlink is one entry, hashed by its
+		# target's text: never walked, so one naming / or a home directory
+		# can't hold a turn's start. Inside one, find doesn't follow links.
 		for d in hooks scripts plugins/*/hooks plugins/*/scripts; do
-			[ ! -d "$d" ] || find -H "$d" \( -type f -o -type l \)
+			if [ -L "$d" ]; then printf '%s\n' "$d"
+			elif [ -d "$d" ]; then find "$d" \( -type f -o -type l \)
+			fi
 		done
 	} | LC_ALL=C sort -u | while IFS= read -r f; do
 		if [ -f "$f" ]; then
@@ -1040,11 +1046,17 @@ cmd_ping() { # ping <handle> <kind>: the cleaned text on stdin; notes the ping o
 	f=$state/$h/ping.$$
 	(umask 077 && cat >"$f") || { rm -f "$f"; fail "can't keep its text"; }
 	at=$(now_iso)
+	# The same kind and text again in the same turn is a resend (the
+	# notifier answered 73, not queued, and the child sent it again), so
+	# it isn't noted twice.
 	edit_record "$h" --arg k "$kind" --arg at "$at" --rawfile t "$f" '
 		if .turn == null then error("no turn running") else . end
-		| .turn.pings = ((.turn.pings // []) + [$k])
-		| .last_ping = {kind: $k, at: $at, n: .turn.n}
-		| .pings = (((.pings // []) + [{kind: $k, at: $at, n: .turn.n, text: $t}]) | .[-10:])' 2>/dev/null
+		| ((.pings // []) | last) as $p
+		| if $p != null and $p.n == .turn.n and $p.kind == $k and $p.text == $t then .
+		  else .turn.pings = ((.turn.pings // []) + [$k])
+		    | .last_ping = {kind: $k, at: $at, n: .turn.n}
+		    | .pings = (((.pings // []) + [{kind: $k, at: $at, n: .turn.n, text: $t}]) | .[-10:])
+		  end' 2>/dev/null
 	rc=$?
 	rm -f "$f"
 	[ "$rc" -eq 0 ] || { echo "failed: $h has no turn running"; exit 2; }

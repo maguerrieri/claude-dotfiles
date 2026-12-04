@@ -97,13 +97,20 @@ USAGE_EOF
 }
 
 die() {
-	# wake and ping set die_code to 73 until their event is saved: a failure
-	# before then queued nothing, which their exit 1 must never claim, and
-	# they answer it on stdout in their own form (direct_unqueued's).
-	if [ -n "${die_code:-}" ]; then
+	# wake and ping answer on stdout in their own form. They set die_code to
+	# 73 until their event is saved: a failure before then queued nothing,
+	# which exit 1 must never claim. Once it is saved, 1: the event is held,
+	# and a check retries it.
+	case ${die_code:-} in
+	73)
 		echo "failed: not queued: $*"
-		exit "$die_code"
-	fi
+		exit 73
+		;;
+	1)
+		echo "failed: $*"
+		exit 1
+		;;
+	esac
 	echo "pr-notifier: $*" >&2
 	exit 1
 }
@@ -878,7 +885,10 @@ cmd_unwait() {
 #   73  failed: not queued: <why>: the notifier couldn't queue it (its lock
 #       held past five minutes, a file it couldn't write); nothing queued,
 #       so the caller may send it again
-# A failure before the event is saved exits 2 or 73, never 1 (die_code).
+# A failure before the event is saved exits 2 or 73, never 1; one after it
+# is saved, 1, since a check retries it (die_code). The event is saved before
+# delivery, so a delivery that landed but couldn't be recorded repeats a
+# wake at worst, which every wake's header allows, and never loses one.
 
 direct_usage() { echo "failed: $*"; exit 2; }
 direct_unqueued() { echo "failed: not queued: $*"; exit 73; }
@@ -903,7 +913,7 @@ direct_queue() { # direct_queue <key> <kind> <details JSON> <text file> <config 
 	load_settings
 	lock_wait=${PR_NOTIFIER_LOCK_WAIT:-300}
 	[[ $lock_wait =~ ^[0-9]{1,4}$ ]] || lock_wait=300
-	lock "$lock_wait" || direct_unqueued "another pr-notifier command has held $lock_dir for five minutes"
+	lock "$lock_wait" || direct_unqueued "another pr-notifier command has held $lock_dir for $lock_wait seconds"
 	load_files
 	if [ -z "${PR_NOTIFIER_NOW:-}" ]; then
 		now=$(date -u +%s)
@@ -938,6 +948,12 @@ direct_queue() { # direct_queue <key> <kind> <details JSON> <text file> <config 
 	# Never the text, here or anywhere in the log.
 	log "wake-queued session=$(short "$key") kind=$kind$(jq -r '[(.from // empty | " from=\(.)"), (.kind // empty | " ping=\(.)"),
 		(.result // empty | " result=\(.)"), (.pinged // empty | " pinged=\(.)")] | join("")' <<<"$details")${pr:+ pr=$pr}$([ "$about" = "$key" ] || echo " about=$(short "$about")")$([ -s "$tf" ] && echo ' text=yes')"
+	# Held on disk before delivery: from here, a failure (a delivery or the
+	# save after it) leaves the event held for a check to retry, so it
+	# answers 1. The registry is unchanged so far, and the state file is
+	# replaced at once or not at all, so a failure here queued nothing (73).
+	save "$work_state" "$state_file"
+	die_code=1
 	before=$(jq -r --arg s "$key" '.pending[$s].wake_failures // 0' "$work_state")
 	prepare_delivery
 	deliver "$key"
@@ -1050,6 +1066,9 @@ cmd_wake() {
 	load_tmp_text
 	tf=$text_file
 	[ -n "$ended" ] || direct_text "$tf"
+	# Cleaned once, here, as a ping's is: text that cleans to nothing (only
+	# invisible characters, say) is no text, and is queued as a pointer.
+	[ ! -s "$tf" ] || clean_text "$tf"
 	if [ -s "$tf" ]; then
 		# A child's turn can't send a text wake (the #374 coordinator's
 		# request): an agent there, prompt-injected or not, mustn't put words
@@ -1106,6 +1125,12 @@ ping_kind() { # ping_kind <word>: 0 for a kind a child pings its spawner with (t
 	return 1
 }
 
+clean_text() { # clean_text <file>: the text in the file cleaned in place (lib/text.jq), as a quote shows it; empty when it cleans to nothing
+	jq -Rjs -L "$root/lib" 'include "text"; clean | join("\n")' <"$1" >"$1.clean" 2>/dev/null ||
+		direct_unqueued "can't clean its text"
+	mv -f "$1.clean" "$1" || direct_unqueued "can't keep its text"
+}
+
 text_file=
 load_tmp_text() { # sets text_file: a private file for a direct wake's text, gone at exit with run_tmp's parent
 	[ -z "$text_file" ] || return 0
@@ -1119,9 +1144,13 @@ cmd_ping() { # ping <kind>: a foreign child's message to the session that spawne
 	# notes the ping on it, keeps its text in the launch record (.pings,
 	# where a spawner woken by relay reads it) and names the spawner. So the
 	# child never names its spawner, and a ping can't come from outside a
-	# turn. The kind is the argument; the text, on stdin, its body: cleaned
-	# (lib/text.jq) before anything keeps it.
-	local kind=${1:-} h out rc sp cfg path tf ctf details
+	# turn. The mark is the turn's environment, which the child's own
+	# commands can change: like refuse_in_turn's checks, it stops a child's
+	# mistakes, not a hostile child, which could set a sibling's handle while
+	# that sibling has a turn running and ping as it. The kind is the
+	# argument; the text, on stdin, its body: cleaned (lib/text.jq) before
+	# anything keeps it.
+	local kind=${1:-} h out rc sp cfg path tf details
 	die_code=73
 	[ $# -eq 1 ] || usage
 	ping_kind "$kind" || direct_usage "'$kind' isn't a ping kind: pushed, done, blocked, filed, resumed, merged or declined"
@@ -1134,10 +1163,8 @@ cmd_ping() { # ping <kind>: a foreign child's message to the session that spawne
 	[ -s "$tf" ] || direct_usage "ping needs its text on stdin (a redirect from a file, or a quoted heredoc)"
 	# Cleaned once, here: what the runner keeps and the event carries are the
 	# same lines a resume's quote would show, with no control character.
-	ctf=$tf.clean
-	jq -Rjs -L "$root/lib" 'include "text"; clean | join("\n")' <"$tf" >"$ctf" 2>/dev/null && [ -s "$ctf" ] ||
-		direct_usage "its text cleans to nothing"
-	mv -f "$ctf" "$tf"
+	clean_text "$tf"
+	[ -s "$tf" ] || direct_usage "its text cleans to nothing"
 	out=$(env -u PR_NOTIFIER_AGY_TURN PR_NOTIFIER_CLI="$root/bin/pr-notifier" bash "$root/scripts/agy-runner.sh" ping "$h" "$kind" <"$tf")
 	rc=$?
 	case $rc in
@@ -2441,7 +2468,13 @@ wait_hold_stopped() { # wait_hold_stopped <session id> <row kind>: holds a stopp
 	local sid=$1 kind=$2 why what="a wait's wake"
 	local inplace='(.kind == "wait" or .kind == "turn-ended" or .kind == "ping")'
 	jq -e --arg s "$sid" "any(.pending[\$s].events[]?; $inplace)" "$work_state" >/dev/null || return 1
-	jq -e --arg s "$sid" 'any(.pending[$s].events[]?; .kind == "wait")' "$work_state" >/dev/null || what="a turn-end wake"
+	if ! jq -e --arg s "$sid" 'any(.pending[$s].events[]?; .kind == "wait")' "$work_state" >/dev/null; then
+		if jq -e --arg s "$sid" 'any(.pending[$s].events[]?; .kind == "turn-ended")' "$work_state" >/dev/null; then
+			what="a turn-end wake"
+		else
+			what="a ping's wake"
+		fi
+	fi
 	if [ -n "$kind" ] && [ "$kind" != background ]; then
 		if [ "$relay_on" = false ]; then
 			why="stopped terminal session with relays off; $what goes only in place"
@@ -2455,7 +2488,7 @@ wait_hold_stopped() { # wait_hold_stopped <session id> <row kind>: holds a stopp
 	fi
 	if jq -e --arg s "$sid" --arg k "$kind" "any(.pending[\$s].events[]?; $inplace and (.in_place == true or \$k == \"\"))" \
 		"$work_state" >/dev/null; then
-		if [ "$what" = "a wait's wake" ]; then what="a wait is"; else what="the session is, for a turn-end wake,"; fi
+		if [ "$what" = "a wait's wake" ]; then what="a wait is"; else what="the session is, for $what,"; fi
 		hold "$sid" "stopped; $([ -n "$kind" ] && echo "a wait registered in place is" || echo "its row shows no kind, so $what") woken only by a relay, once the session is open again"
 		return 0
 	fi
