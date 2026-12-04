@@ -112,11 +112,14 @@ run the rest:
   <branch> --base <base_branch> --title '<title>' --body-file <path>`. It
   names `--head`, since `gh` would otherwise take the branch from your
   working directory, which isn't the worktree. The title is START's adapter
-  PR title, written in place of START's `read` of it into a variable: you
-  write it yourself, in single quotes, with no quote mark, backtick, `$` or
-  backslash in it, and never paste the issue's title as it stands.
-- **A command that can't name a directory** (the project's tests, a build)
-  runs with your worktree as its working directory: by your harness's own
+  PR title, written in place of START's `read` of it into a variable, which
+  would make the call a compound one: you write it yourself, in single
+  quotes, with no quote mark, backtick, `$` or backslash in it, and never
+  paste the issue's title as it stands. It is your own text, not fetched
+  text, so you compose it plain rather than escape anything.
+- **A command that can't name a directory** (the project's tests, a build,
+  `gh stack`, which takes its repo and branch from the directory it runs
+  in) runs with your worktree as its working directory: by your harness's own
   working-directory option for the call, where it has one, or because you
   were launched or resumed in the worktree. Otherwise run it as `cd
   <worktree> && <command>`, the first compound form allowed. Never run one
