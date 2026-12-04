@@ -408,13 +408,15 @@ for sh in $shells; do
 done
 
 # The adopt line against the real runner: the calling session becomes the
-# record's spawner, with its root, so the turn the wake starts ends by waking it.
+# record's spawner, with its root and its PATH, so the turn the wake starts
+# ends by waking it, and a resume that wake needs gets its own PATH back.
 real_cli
 for sh in $shells; do
 	rec agy-00000002 "toolbox #26: fix it" "$launch_phys" conv-0002 2026-11-30T10:05:00Z
 	got=$(CLAUDE_CODE_SESSION_ID=00000000-0000-4000-8000-00000000000c CLAUDE_CONFIG_DIR="$tmp/root-b" in_env "$sh" "$adopt" | tr "\n" " " | sed "s/ \$//")
-	record "agy-00000002 adopt exit 0|00000000-0000-4000-8000-00000000000c|$tmp/root-b" "$sh: adopt: the calling session and its root become the spawner" \
-		"$got|$(jq -r '"\(.spawner.session_id)|\(.spawner.config_dir)"' "$agy_home/agy-00000002/record.json")"
+	record "agy-00000002 adopt exit 0|00000000-0000-4000-8000-00000000000c|$tmp/root-b|$base_path" \
+		"$sh: adopt: the calling session, its root and its PATH become the spawner" \
+		"$got|$(jq -r '"\(.spawner.session_id)|\(.spawner.config_dir)|\(.spawner.path)"' "$agy_home/agy-00000002/record.json")"
 done
 
 # The wake line against this repo's real notifier: 69 for a unit nothing can
@@ -549,9 +551,35 @@ for s in $states; do
 	case $s in match) pat='^`match`): ' ;; *) pat="^- \`$s\`: " ;; esac
 	record yes "the doc explains plugin state $s" "$(grep -q "$pat" "$md" && echo yes || echo no)"
 done
-for field in plugins_json differs global_rules; do
+for field in plugins_json differs global_rules gh_guard; do
 	record yes "the runner records $field" "$(grep -q "$field" "$runner" && echo yes || echo no)"
 	record yes "the doc explains $field" "$(grep -q "$field" "$md" && echo yes || echo no)"
 done
+# Every gh subcommand the runner allows each turn is named in *What it may
+# run*, and no bare command(gh) is, since the runner no longer grants one
+# (the owner's decision on #408): a change to the list can't go unexplained.
+may_run=$(awk '/^- \*\*What it may run/,/^- \*\*No model/' "$md" | tr '\n' ' ' | tr -s ' ')
+ghs=$(awk '/^default_allow=\(/,/\)$/' "$runner" | grep -o 'command(gh [a-z]* [a-z]*)' | sed 's/^command(\(.*\))$/\1/')
+record yes "the runner's default list names gh subcommands" "$([ -n "$ghs" ] && echo yes || echo no)"
+while IFS= read -r g; do
+	[ -n "$g" ] || continue
+	record yes "What it may run names the allowed $g" "$(printf '%s' "$may_run" | grep -qF "\`$g\`" && echo yes || echo no)"
+done <<GH_LIST_EOF
+$ghs
+GH_LIST_EOF
+record no "the doc grants no bare command(gh)" "$(grep -qF '`command(gh)`' "$md" && echo yes || echo no)"
+# Each command the runner refuses inside a turn at its dispatch is named as
+# refusing there, so a unit can't be told it may trust its own hooks.
+for c in $(grep -o '^[a-z]*) shift; refuse_in_turn' "$runner" | cut -d')' -f1); do
+	record yes "What it may run says $c refuses inside a turn" \
+		"$(printf '%s' "$may_run" | grep -q "$c\`[^.]*refuse to run inside a turn" && echo yes || echo no)"
+done
+# A refused turn is a possible plant: trust only on the owner's word, never
+# on the unit's ask, and the lookup wakes no refused unit before that.
+record yes "the doc says to trust only on the owner's word" \
+	"$(grep -qF "Only on the owner's word" "$md" && grep -qF 'antigravity trust <handle>' "$md" && echo yes || echo no)"
+record yes "the doc says never to trust on the unit's ask" "$(grep -qF "Never trust on the unit's" "$md" && echo yes || echo no)"
+record yes "the lookup wakes no refused unit" \
+	"$(awk '/^- \*\*Else a `resumable` match\*\*/,/^- \*\*Else, only/' "$md" | grep -q '`refused`' && echo yes || echo no)"
 
 finish
