@@ -182,7 +182,9 @@ repos/*/collaborators/*/permission)
 	[ ! -f "$STUB/perm-$login.then" ] || mv "$STUB/perm-$login.then" "$STUB/perm-$login"
 	;;
 repos/*/pulls/*/comments*)
-	# A PR's review comments (#398, #451): $STUB/review-comments-<n>.json, none by default.
+	# A PR's review comments (#398, #451): $STUB/review-comments-<n>.json, none by default;
+	# $STUB/review-comments.fail makes the read fail as an outage does.
+	[ ! -f "$STUB/review-comments.fail" ] || { echo 'gh: HTTP 502: Bad Gateway' >&2; exit 1; }
 	n=${ep%/comments*}
 	n=${n##*/}
 	f=$STUB/review-comments-$n.json
@@ -619,6 +621,29 @@ timeline 7 "$(review 7 601 mari User "$T1")" "$(line_r 702 602 "$T2")"
 rcms "$(rcm 701 601 mari User "$T1")" "$(rcm 702 602 mari User "$T2" 701)"
 nt "$T" check
 record "1|2" "#451: a reply the timeline lists too is one event, not two" "$(wakes)|$(prompt | events | grep -c '^- ')"
+# A plain line comment whose review the timeline doesn't show yet (submitted
+# between the two reads, or shown late) waits for its review: one event for
+# the review once it shows, never one for the comment first.
+reset
+rcms "$(rcm 701 601 mari User "$T1" '' 'Hello!')"
+nt "$T" check
+record "0|" "#451: a plain line comment whose review isn't on the timeline yet wakes nothing" "$(wakes)|$(prompt | events | grep '^- ')"
+timeline 7 "$(review 7 601 mari User "$T1")"
+nt $((T + 400)) check
+record "1|- review https://github.com/o/r/pull/7#pullrequestreview-601|  - line-comment https://github.com/o/r/pull/7#discussion_r701" \
+	"#451: once the review shows, one event, the comment under it" "$(wakes)|$(prompt | events | grep '^- ')|$(prompt | grep '^  - ' | cut -d' ' -f1-5)"
+# A failed read of the review comments is a failed PR read: nothing is
+# queued from the timeline alone, and the PR is read again.
+reset
+timeline 7 "$(review 7 601 mari User "$T1")"
+rcms "$(rcm 701 601 mari User "$T1")" "$(rcm 702 602 mari User "$T2" 701)"
+: >"$STUB/review-comments.fail"
+nt "$T" check
+record "0|yes|0|true" "#451: the review comments' read fails: no wake, logged, nothing held, the PR still marked" \
+	"$(wakes)|$(logged 'examine pr=o/r#7 error="review comments unreadable"')|$(held)|$(jq -r '.prs["o/r#7"].dirty' "$PR_NOTIFIER_HOME/state.json")"
+rm -f "$STUB/review-comments.fail"
+nt $((T + 120)) check
+record "1|2" "#451: the next read, once it works, wakes with both" "$(wakes)|$(prompt | events | grep -c '^- ')"
 rm -f "$STUB/review-comments-7.json"
 
 reset

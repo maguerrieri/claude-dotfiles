@@ -240,7 +240,10 @@ The query's cost was measured with `rateLimit(dryRun: true)`: 1 point for 20 PRs
 sessions' own comments and pushes included, and reads it on the check it moves in and on
 the next: twice for each move, where the feed read it once for each moved thread. A PR in
 a review loop moves perhaps 20 to 60 times an hour (pushes, reviews, one review per thread
-reply, comments), about 80 to 360 REST requests; `rest_reserve` bounds the worst case. A relay wake is a short Haiku session on the user's
+reply, comments), about 80 to 360 REST requests; `rest_reserve` bounds the worst case. The
+sweep isn't held by `rest_reserve`, and since #451 it reads three things a PR (the PR, its
+review comments and its timeline, more with more pages), so past about 130 subscribed PRs the
+sweep alone uses the hourly REST budget at the default `sweep_interval`: raise it for more. A relay wake is a short Haiku session on the user's
 Claude login, $0.0003 to $0.0009 each.
 
 ## The filter
@@ -250,8 +253,11 @@ no event type (the spike's *Filter: read the PR, not the notification*), and the
 review comments (`pulls/<n>/comments`), since the timeline leaves out a review that is
 only a reply in an existing thread, and the line comments under it (#451: an owner's reply
 on PR #448, in #398's live check, was in neither its `reviewed` nor any `line-commented`
-item, and woke nobody). Each review comment the timeline lacks is added as a
-`line-commented` item of its own. For each new `commented`, `reviewed` or
+item, and woke nobody). The review comments are read first, then the timeline, and each
+reply the timeline lacks, and each other review comment whose review it does show, is added
+as a `line-commented` item of its own. A plain line comment whose review isn't on the timeline
+yet (submitted between the two reads, or shown late) waits for a read that shows the review,
+so one review never wakes twice. For each new `commented`, `reviewed` or
 `line-commented` item at or after the earliest subscription:
 
 | Actor | Verdict |

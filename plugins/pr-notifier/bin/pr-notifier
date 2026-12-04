@@ -1476,7 +1476,7 @@ poll_prs() { # marks subscribed PRs whose summary moved as dirty, at most every 
 		| [$fps[] | select(.fp != null)] as $f
 		| "\([$f[] | select($st.prs[.pr].fp != .fp) | .pr] | join(",")) \([$f[] | select($st.prs[.pr].fp == .fp and $st.prs[.pr].recheck == true) | .pr] | join(","))"' \
 		"$work_state")"
-	# Each PR it marks costs a REST read (the PR, its timeline, owner checks),
+	# Each PR it marks costs a REST read (the PR, its review comments, its timeline, owner checks),
 	# a budget of its own. The rate_limit endpoint costs none, so with
 	# rest_reserve requests or fewer left, nothing is marked and nothing
 	# recorded: the next poll marks them once the budget is back, and the feed
@@ -1649,29 +1649,37 @@ examine() { # examine <ref>: reads the PR and queues its new events; 1 if a read
 		log "examine pr=$ref error=\"PR unreadable\" detail=$(head -c 200 "$run_tmp/err" | jq -Rrs '@json')"
 		return 1
 	}
-	"$gh_bin" api "repos/$repo_path/issues/$n/timeline?per_page=100" --paginate --slurp </dev/null \
-		>"$run_tmp/tl.json" 2>"$run_tmp/err" &&
-		jq -e 'type == "array"' "$run_tmp/tl.json" >/dev/null 2>&1 || {
-		log "examine pr=$ref error=\"timeline unreadable\" detail=$(head -c 200 "$run_tmp/err" | jq -Rrs '@json')"
-		return 1
-	}
-	# The PR's review comments too (#398): the issue timeline leaves out a
-	# review that is only a reply in an existing thread, and the line
-	# comments under it (an owner's reply on PR #448 was in neither), so an
+	# The PR's review comments too (#398, #451): the issue timeline leaves out
+	# a review that is only a reply in an existing thread, and the line
+	# comment under it (an owner's reply on PR #448 was in neither), so an
 	# owner replying in a thread woke nobody. Each comment the timeline lacks
 	# goes in as a line-commented item of its own, which lib/examine.jq
 	# already reads: one whose review is on the timeline stays that review's,
-	# any other is an event of its own. A failed read is a failed PR read.
+	# any other is an event of its own. They are read before the timeline,
+	# and only a reply goes in without its review, so a review submitted
+	# between the two reads, or that the timeline shows late, can't wake
+	# once for its comments and again for itself: a plain line comment's
+	# review is always on the timeline once it shows there (PR #448's
+	# "Hello!" review was), and waits for that. A failed read is a failed PR read.
 	"$gh_bin" api "repos/$repo_path/pulls/$n/comments?per_page=100" --paginate --slurp </dev/null \
 		>"$run_tmp/rc.json" 2>"$run_tmp/err" &&
 		jq -e 'type == "array"' "$run_tmp/rc.json" >/dev/null 2>&1 || {
 		log "examine pr=$ref error=\"review comments unreadable\" detail=$(head -c 200 "$run_tmp/err" | jq -Rrs '@json')"
 		return 1
 	}
+	"$gh_bin" api "repos/$repo_path/issues/$n/timeline?per_page=100" --paginate --slurp </dev/null \
+		>"$run_tmp/tl.json" 2>"$run_tmp/err" &&
+		jq -e 'type == "array"' "$run_tmp/tl.json" >/dev/null 2>&1 || {
+		log "examine pr=$ref error=\"timeline unreadable\" detail=$(head -c 200 "$run_tmp/err" | jq -Rrs '@json')"
+		return 1
+	}
 	jq -c --slurpfile rc "$run_tmp/rc.json" '
 		([.[][]? | select(type == "object" and .event == "line-commented") | (.comments // [])[] | .id?]) as $have
+		| ([.[][]? | select(type == "object" and .event == "reviewed") | .id?]) as $reviews
 		| . + [[$rc[0] | flatten[] | select(type == "object" and (.id | type) == "number")
-		        | select(.id as $i | $have | index($i) | not) | {event: "line-commented", comments: [.]}]]' \
+		        | select(.id as $i | $have | index($i) | not)
+		        | select(.in_reply_to_id != null or (.pull_request_review_id as $r | $reviews | index($r)))
+		        | {event: "line-commented", comments: [.]}]]' \
 		"$run_tmp/tl.json" >"$run_tmp/tl.merged" && mv "$run_tmp/tl.merged" "$run_tmp/tl.json" || {
 		log "examine pr=$ref error=\"review comments unreadable\" detail=\"can't merge them into the timeline\""
 		return 1
