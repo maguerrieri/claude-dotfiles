@@ -82,7 +82,7 @@ case $start_wait in '' | *[!0-9]*) start_wait=60 ;; esac
 wake_retry=${PR_NOTIFIER_AGY_WAKE_RETRY:-20} # seconds between tries of a failed turn-end wake
 case $wake_retry in '' | *[!0-9]*) wake_retry=20 ;; esac
 hooks_max=${PR_NOTIFIER_AGY_HOOKS_MAX:-2000} # the most files hooks_files lists under .agents/
-case $hooks_max in '' | *[!0-9]*) hooks_max=2000 ;; esac
+case $hooks_max in '' | 0* | *[!0-9]* | ????????*) hooks_max=2000 ;; esac # base 10, 1 to 7 digits
 # Every turn's allow list, before --allow's and the script rules (the
 # owner's decision on #408): git, and the gh subcommands a ticket-workflow
 # child runs (the README's *What the rules approve* names the step each
@@ -113,8 +113,11 @@ session_vars=(CLAUDE_SESSION_ID CLAUDE_CODE_SESSION_ID CLAUDE_CODE_MESSAGING_SOC
 # allowed `gh pr view -R <host>/…` or `gh-rest-list.sh --hostname <host>`
 # would hand it to a host the child names. A child on an Enterprise host
 # signs in with gh's own store (`gh auth login --hostname`), whose token gh
-# sends to that host alone.
-turn_unset_vars=(GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN)
+# sends to that host alone. Nor CODESPACES, under which gh sends
+# GITHUB_TOKEN to an Enterprise host too. GH_TOKEN and GITHUB_TOKEN stay:
+# gh sends them only to github.com and to a GHE.com tenant (a *.ghe.com
+# host), which GitHub runs.
+turn_unset_vars=(GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN CODESPACES)
 
 usage() {
 	sed -n '/^#   pr-notifier antigravity launch/,/^#   in the default root\./p' "$self" | sed 's/^#//' >&2
@@ -897,21 +900,31 @@ hooks_files() ( # hooks_files <launch dir>: the workspace files that decide whic
 	[ -d "$a" ] || { echo '[]'; exit 0; }
 	err=$(mktemp "$state/.hooks-err.XXXXXX") || { echo "a scratch file in $state can't be made"; exit 1; }
 	trap 'rm -f "$err"' EXIT
+	n=$((hooks_max + 1)) || { echo "its file cap can't be read"; exit 1; }
+	# The walks never overlap, so no path is listed twice: the top one stops
+	# at every link, a symlinked plugins/ is walked once, through its link,
+	# and each plugin that is a link, through its own. A hooks.json at a
+	# path agy loads one from is among them, and a link there is hashed by
+	# the file it names. find tests each name below a start, never the
+	# start's own, so a plugin's name is tested here.
 	list=$({ cd "$a" && shopt -s dotglob && {
-		for f in hooks.json plugins/plugins.json plugins/*/hooks.json; do
-			[ ! -f "$f" ] || printf '%s\n' "$f"
-		done
 		hooks_walk . | sed 's|^\./||'
+		if [ -L plugins ] && [ -d plugins ]; then
+			hooks_walk plugins/. | sed 's|^plugins/\./|plugins/|'
+		fi
 		for f in plugins/*; do
-			if { [ -L plugins ] || [ -L "$f" ]; } && [ -d "$f" ]; then
+			[[ $f != *[[:cntrl:]]* ]] || { printf '%s\n' /cntrl; continue; }
+			if [ -L "$f" ] && [ -d "$f" ]; then
 				hooks_walk "$f/." | sed 's|/\./|/|'
 			fi
 		done
-	}; } 2>"$err" | head -n "$((hooks_max + 1))")
-	# Counted before duplicates go: past the cap the list was cut short.
+	}; } 2>"$err" | head -n "$n"; [ "${PIPESTATUS[1]}" = 0 ] || printf '%s\n' /failed)
+	# Past the cap the list was cut short.
 	[ -z "$list" ] || [ "$(grep -c '' <<<"$list")" -le "$hooks_max" ] || { echo "more than $hooks_max files under .agents/"; exit 1; }
 	case $'\n'$list$'\n' in *$'\n'/cntrl$'\n'*) echo "a name under .agents/ has a control character"; exit 1 ;; esac
+	case $'\n'$list$'\n' in *$'\n'/failed$'\n'*) echo ".agents/ couldn't be listed"; exit 1 ;; esac
 	[ ! -s "$err" ] || { echo "part of .agents/ couldn't be listed: $(head -n 1 "$err" | tr -d '[:cntrl:]' | cut -c1-200)"; exit 1; }
+	sorted=$(LC_ALL=C sort -u <<<"$list") || { echo ".agents/'s listing couldn't be sorted"; exit 1; }
 	cd "$a" || { echo ".agents/ can't be entered"; exit 1; }
 	tsv=
 	while IFS= read -r f; do
@@ -924,7 +937,7 @@ hooks_files() ( # hooks_files <launch dir>: the workspace files that decide whic
 			s=link:${s%% *}
 		fi
 		tsv=$tsv$f$'\t'$s$'\n'
-	done <<<"$(LC_ALL=C sort -u <<<"$list")"
+	done <<<"$sorted"
 	printf '%s' "$tsv" | jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {path: .[0], sha256: .[1]})'
 )
 
