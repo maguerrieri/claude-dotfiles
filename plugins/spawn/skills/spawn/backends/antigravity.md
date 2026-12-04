@@ -210,19 +210,25 @@ runner's own listing fails (exit 1) when any launch record can't be read, and
 the line names each such record: it may be the unit's own session, so it stops
 the whole run, and the owner looks at that record.
 
-- **A `running` match**: the unit is live. Launch nothing and
-  wake nothing, but adopt it (the resume's first line, below), so the running
-  turn's end wakes this session, the one now asking for the unit: its old
-  spawner may be the session this request replaces (a restart, a fresh
-  coordinator). Report it.
-- **A `resumable` match**: resume it (below), the newest when there are
+The classes decide in this order, first match wins:
+
+- **Any `running` match**, whatever else matches: the unit is live. Launch
+  nothing and wake nothing, not even a `resumable` match beside it, since that
+  wake would start a second conversation's turn on the same unit. Adopt each
+  running match (the resume's first line, below), so a running turn's end
+  wakes this session, the one now asking for the unit: its old spawner may be
+  the session this request replaces (a restart, a fresh coordinator). Report
+  it, and name the other matches.
+- **Else a `resumable` match**: resume it (below), the newest when there are
   several, and name the others in the report.
-- **Only `unstarted` matches**: launch fresh, and name their handles in the
-  report. Nothing can wake one (the notifier would drop it, as below), so a
+- **Else, only `unstarted` matches**: launch fresh, and name their handles in
+  the report. Nothing can wake one (the notifier would drop it, as below), so a
   fresh launch beside it starts no second conversation.
-- **Several units with one name**: pair them with matching rows one-to-one,
-  newest first, as on the local backend.
-- **No match**: launch fresh (next section).
+- **Else, no match**: launch fresh (next section).
+
+Several units with one name pair with the matching rows one-to-one, as on the
+local backend: `running` rows first, then the newest. Each unit then goes by
+the order above with its own row.
 
 **Resume by adopting it, then a wake**, never by a second launch:
 
@@ -358,11 +364,13 @@ LAUNCH_PROMPT_EOF_<suffix>
   sits outside the launch dir, never a copy the agent can write; and one for
   the pr-notifier's stable path, covering only `wait`, `unwait`, `subscribe`
   and `unsubscribe`, each for the unit's own session only (the pr-notifier
-  README, *Antigravity*, has the list). A unit can't launch or adopt another
-  unit, run a turn of its own, or read other sessions' records: `antigravity
-  launch` and `adopt` refuse to run inside a turn, as do the runner's internal
-  `deliver` and `turn`, each of which starts one, and none of
-  them, nor `status` nor `wake`, is on its list. Every other command runs sandboxed
+  README, *Antigravity*, has the list). A unit can't launch or adopt a unit,
+  or start a turn with a prompt of its own: `antigravity launch` and `adopt`
+  refuse to run inside a turn, as do the runner's internal `deliver` and
+  `turn` when a turn's own call runs them. `status`, which lists every
+  session's records, and `wake`, which starts another session's turn with the
+  notifier's fixed text, refuse nothing, but neither is on its list, so a call to
+  one goes to `agy`'s reviewers like any other command. Every other command runs sandboxed
   first and goes to `agy`'s own reviewers, and so does any compound command
   (`cd … &&`, a pipe, `; echo $?`), which matches no rule. A call the reviewers
   refuse ends the turn as `cutoff` (below). There is no deny list, as there is

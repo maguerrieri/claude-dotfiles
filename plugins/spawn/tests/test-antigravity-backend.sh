@@ -221,6 +221,11 @@ lookup_at() { # lookup_at <dir> [<prefix>]: the doc's lookup with its launch dir
 }
 lookup=$(lookup_at "$tmp/launch/real")
 record yes "lookup snippet found" "$([ -n "$lookup" ] && echo yes || echo no)"
+# The fixture below lists a running and a resumable record for one unit
+# (agy-00000001, agy-00000002): the doc must say the running one wins, or a
+# spawner following both bullets wakes a second conversation on the unit.
+record yes "the doc says a running match wins over a resumable one beside it" \
+	"$(grep -qF '**Any `running` match**, whatever else matches' "$md" && grep -qF 'not even a `resumable` match beside it' "$md" && echo yes || echo no)"
 record 0 "the lookup's placeholders were filled" "$(printf '%s' "$lookup" | grep -cE '<prefix>|<launch dir>|<suffix>')"
 # A launch dir with an apostrophe and a space in its name, linked to the real one.
 ln -s "$tmp/launch/real" "$tmp/launch/it's \$HOME here"
@@ -253,6 +258,10 @@ $(lookup_at '')" 2>/dev/null)
 	got=$(in_env "$sh" "cd '$tmp/launch/real'
 $(lookup_at '   ')" 2>/dev/null)
 	record "lookup failed: no launch dir" "$sh: lookup: a launch dir line of spaces is a failure" "$got"
+	# Unset (the read left out), under set -u, where a bare $launch_dir would abort.
+	got=$(in_env "$sh" "set -u; unset launch_dir; cd '$tmp/launch/real'
+$(lookup_at "$tmp/launch/real" | sed '1,3d')" 2>/dev/null)
+	record "lookup failed: no launch dir" "$sh: lookup: an unset launch dir is a failure, under set -u too" "$got"
 	# A prefix with an apostrophe stays one argument.
 	got=$(in_env "$sh" "$(lookup_at "$tmp/launch/real" "toolbox user's")" | jq -c '[.[] | .handle]')
 	record '["agy-0000000e"]' "$sh: lookup: a prefix with an apostrophe matches its unit" "$got"
