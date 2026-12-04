@@ -3,8 +3,8 @@
 A unit whose harness is `antigravity` (SKILL.md step 1) runs as an Antigravity
 conversation on this machine. The spawner is local, as on `backends/local.md`,
 but the session isn't a `claude --bg` job. `agy` has no background mode and no
-push: `agy -p --conversation <id> "<prompt>"` runs one turn in whoever calls
-it, for minutes. So the pr-notifier's runner (`pr-notifier antigravity`, the
+push: `agy -p` runs one turn of a conversation in whoever calls it, for
+minutes. So the pr-notifier's runner (`pr-notifier antigravity`, the
 pr-notifier plugin's README, *Antigravity*) runs each turn detached, one at a
 time per conversation, and wakes the session that launched it when each turn
 ends. Epic #374 settled that shape: no Antigravity daemon, and the notifier
@@ -86,16 +86,33 @@ review (*What it may run*, below). A copy loaded from the launch dir's
 `.agents/plugins/` still gives the child the skill and the hooks, but every
 script call it makes goes to `agy`'s reviewers, which can refuse it and cut the
 turn off (`cutoff`, *How a turn ends*), and the runner's plugin check, which
-reads only the global install, records `not-installed`. The check above doesn't
+reads only the global install, records `not-installed`. So does a copy
+registered through a `plugins.json` in `agy`'s plugins directory, which `agy`
+loads though neither `agy plugin list` nor the check sees it: when that file
+is there, the record's `.plugin.plugins_json` is `true`, and the launch's
+`not-installed` line says some copy may be loaded from elsewhere, at a version
+nobody checked. Report that with the unit, and leave the file alone: it is the
+owner's. The check above doesn't
 look for the install, since a unit that isn't ticket work doesn't need it, so a
 caller launching ticket work checks it, and `pr-notifier antigravity status
 <handle>`'s `.plugin.state` shows what the runner found.
 
-**Only an install at the current version counts** (`.plugin.state` `match`):
-the runner compares it with the spawning session's own copy. One at any other
-version, older or newer, reads `mismatch`, as does an install `agy` imported
-from Claude Code's own plugins once either side moves on, since an import keeps
-the version it was imported at. A launch that finds anything but `match` goes
+**Only an install that is provably the current copy counts** (`.plugin.state`
+`match`): the runner compares it with the spawning session's own copy, and
+needs the same version and every script the install has byte-identical to
+that copy's script of the same name. The other states:
+
+- `mismatch`: another version, older or newer. So does an install `agy`
+  imported from Claude Code's own plugins once either side moves on, since an
+  import keeps the version it was imported at.
+- `modified`: the same version, but a script differs or has no counterpart (a
+  folder placed by hand, an install from a branch that didn't bump the
+  version). `.plugin.differs` names those scripts, up to 20.
+- `unknown`: a version can't be read on one side (an install whose manifest
+  keeps none, or no current copy to compare with).
+- `not-installed`: nothing in `agy`'s plugins folder (above).
+
+A launch that finds anything but `match` goes
 ahead and says so on stderr: `agy` still loads that install's skills and hooks
 into every turn, so the child follows that install's skill text, while the
 runner gives its scripts no allow rule, so the calls that text makes go to
@@ -105,6 +122,16 @@ unit.
 already there**, imported or not: bringing it to the current version is the
 owner's call, and a reinstall over an import replaces what the import put
 there.
+
+**`agy`'s global rule files steer every unit too.** `agy` loads
+`~/.gemini/GEMINI.md`, `~/.gemini/AGENTS.md`, and `GEMINI.md`, `AGENTS.md` and
+`rules/AGENTS.md` under its config directory into every turn, beside the
+prompt, whoever wrote them. That is the trust a Claude session gives its
+user's own `CLAUDE.md`, so the runner neither refuses nor warns: it records
+which of those paths exist, at launch and each turn, as the record's
+`.global_rules`, by path only. When that list isn't empty, the unit follows
+those files as well as its prompt, so name them in the report. Like the plugin
+install, they are the owner's: don't edit them for a unit.
 
 ## Find and resume before you spawn
 
@@ -269,7 +296,12 @@ LAUNCH_PROMPT_EOF_<suffix>
   an apostrophe in a path, or a `$`, a backtick or a quote in a name or a
   prompt from an issue's title or body, reaches the runner as written and never
   runs. The dir and the name, one line each, go into variables the command
-  passes; the prompt goes on the runner's stdin, so it is never a shell
+  passes. The runner checks each as given and refuses one that holds a line
+  break or another control character, a dir whose real path holds one through
+  a symlink, and a name over 200 characters: it prints `failed: --name must be
+  one line of at most 200 characters` (or the `--dir` line) and exits 1, and
+  nothing launches. So drop anything after a line break in a name, and shorten
+  a long one. The prompt goes on the runner's stdin, so it is never a shell
   argument, and the runner keeps it off every command line from there on,
   `agy`'s included (it hands `agy` the prompt on stdin), so no `ps` shows it.
 - **The delimiters are yours, picked for this command.** A heredoc ends at the
@@ -300,8 +332,11 @@ LAUNCH_PROMPT_EOF_<suffix>
   digits, before the first turn (`agy` shows its conversation id only once a
   turn is under way), writes the launch record, and starts the first turn in
   the launch dir with the prompt. It prints the handle once the turn is seen to
-  start and exits 0, or prints `failed: <why>` and exits 1. **Record the
-  handle**: it is how you look the unit up, wake it and inspect it.
+  start and exits 0, or prints `failed: <why>` and exits 1. A first turn that
+  ends without showing a conversation id fails the launch however `agy`
+  exited, since nothing could resume that conversation: report it, and its
+  record lists as `unstarted`. **Record the handle**: it is how you look the
+  unit up, wake it and inspect it.
 - **The prompt goes verbatim.** The runner itself appends two lines to the
   first prompt, `Harness: antigravity` and `Session handle: <handle>`, which
   only it can write, since it issues the handle after you composed the prompt.
@@ -318,15 +353,16 @@ LAUNCH_PROMPT_EOF_<suffix>
 - **What it may run.** Each turn's allow list is `command(git)` and
   `command(gh)`, which a headless `agy` needs to commit, push and open a PR at
   all, a rule for each ticket-workflow script by its path in a copy outside the
-  launch dir: the global install above while it is at the current version, and
+  launch dir: the global install above while its state is `match`, and
   the spawning session's own copy (its `CLAUDE_TICKET_WORKFLOW_ROOT`) when that
   sits outside the launch dir, never a copy the agent can write; and one for
   the pr-notifier's stable path, covering only `wait`, `unwait`, `subscribe`
   and `unsubscribe`, each for the unit's own session only (the pr-notifier
   README, *Antigravity*, has the list). A unit can't launch or adopt another
-  unit, or read other sessions' records: `antigravity launch` and `adopt`
-  refuse to run inside a turn, and neither they nor `status` nor `wake` are on
-  its list. Every other command runs sandboxed
+  unit, run a turn of its own, or read other sessions' records: `antigravity
+  launch` and `adopt` refuse to run inside a turn, as do the runner's internal
+  `deliver` and `turn`, each of which starts one, and none of
+  them, nor `status` nor `wake`, is on its list. Every other command runs sandboxed
   first and goes to `agy`'s own reviewers, and so does any compound command
   (`cd … &&`, a pipe, `; echo $?`), which matches no rule. A call the reviewers
   refuse ends the turn as `cutoff` (below). There is no deny list, as there is
@@ -488,7 +524,12 @@ ignored a `model`. A unit that wasn't launched (the check before any lookup, a
 does a handle the where-to-look read answered `?` for. A unit found whose last
 turn ended `cutoff` or `timeout` says so too, as the reason it needed a wake,
 with `.last.denied` for a `cutoff`; a second `cutoff` in a row is reported
-stuck, not woken (*How a turn ends*).
+stuck, not woken (*How a turn ends*). For ticket work, Scope names a plugin
+state other than `match` too, with what came with it (`.plugin.differs` for
+`modified`, a `plugins.json` for `not-installed`): a launch's stderr line says
+which, and a resumed unit's record has it. And the report names the global
+rule files the record's `.global_rules` lists, once for the run, since every
+unit on this machine loads the same ones (*The pr-notifier comes first*).
 
 Point at the inspect path, all for a shell on this machine:
 
@@ -496,8 +537,9 @@ Point at the inspect path, all for a shell on this machine:
   with whether a turn is running, the last turn's result (`.last.result`: `ok`,
   `timeout`, `cutoff` or `failed`, as *How a turn ends* says), how many calls a
   `cutoff` turn had refused (`.last.denied`), `agy`'s error line when it
-  failed, and whether the ticket-workflow plugin installed in `agy` matches the
-  current one.
+  failed, whether the ticket-workflow plugin installed in `agy` is the current
+  copy (`.plugin`: its `state`, the scripts that `differs` names, and
+  `plugins_json`), and which global rule files `agy` loads (`.global_rules`).
 - `~/.local/state/pr-notifier/antigravity/<handle>/runner.log` (the runner's
   state is under `$PR_NOTIFIER_AGY_HOME` instead when that's set, else
   `$PR_NOTIFIER_HOME/antigravity`): one line per turn, its start and end and
