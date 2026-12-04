@@ -94,6 +94,31 @@ bash_case deny implementer "the skill named past the prompt's first line" \
 	"$(printf '%s\n' "pr-notifier antigravity launch --dir /r <<'E'" 'Role: implementer' 'Read ~/.gemini/config/plugins/ticket-workflow/skills/foreign-implementer/SKILL.md whole.' 'E')"
 bash_case deny implementer "the skill named in other words" \
 	"$(printf '%s\n' "pr-notifier antigravity launch --dir /r <<'E'" 'Read the skill at ~/.gemini/config/plugins/ticket-workflow/skills/foreign-implementer/SKILL.md whole.' 'E')"
+# An entry point as the prompt's lead: Antigravity lists `start-ticket` and the
+# rest as skills, which hand off to the ticket-workflow skill, and that sends a
+# session on another harness to the foreign-implementer skill.
+bash_case deny implementer "a runner launch whose prompt leads with /start-ticket" \
+	"$(printf '%s\n' "pr-notifier antigravity launch --dir /r --name x <<'E'" '/start-ticket 42' 'Role: implementer' 'E')"
+bash_case deny implementer "a runner launch whose piped prompt leads with /spawn-tickets" \
+	"printf '%s' '/spawn-tickets 3 5' | pr-notifier antigravity launch --dir /r"
+# A prompt read into a variable first, then fed as a here-string of it.
+bash_case deny implementer "a runner launch fed a here-string of a variable" \
+	"$(printf '%s\n' "read -r -d '' p <<'E'" 'Read ~/.gemini/config/plugins/ticket-workflow/skills/foreign-implementer/SKILL.md whole.' 'E' \
+		'pr-notifier antigravity launch --dir /r --name x <<< "$p"')"
+bash_case deny implementer "a runner launch fed a here-string of a substituted variable" \
+	"$(printf '%s\n' "p=\"\$(cat <<'E'" 'Read ~/.gemini/config/plugins/ticket-workflow/skills/foreign-implementer/SKILL.md whole.' 'E' ')"' \
+		'pr-notifier antigravity launch --dir /r --name x <<< "$p"')"
+bash_case deny implementer "claude -p fed a here-string of a variable" \
+	"$(printf '%s\n' "read -r -d '' p <<'E'" '/start-ticket 7' 'E' 'claude -p <<< "$p"')"
+# A pipe from a command whose words aren't the prompt (a file's cat) hides
+# stdin as a < redirect does, so it is denied as that is.
+bash_case deny implementer "a runner launch piped a file" \
+	'cat /tmp/prompt.txt | "$HOME/.local/bin/pr-notifier" antigravity launch --dir /r --name x'
+bash_case allow implementer "a runner launch piped a helper's task by printf" \
+	"printf '%s' 'Investigate the flaky build for #7; report back only.' | pr-notifier antigravity launch --dir /r"
+bash_case allow implementer "a runner launch fed a helper's task as a here-string of a variable" \
+	"$(printf '%s\n' "read -r -d '' p <<'E'" 'Investigate the flaky build for #7; report back only.' 'E' \
+		'pr-notifier antigravity launch --dir /r --name x <<< "$p"')"
 # The delimiter forms the Claude Code launch cases below loop over (#409): the
 # template's placeholder copied as written, and a suffix with a hyphen.
 for delim in 'LAUNCH_PROMPT_EOF_<suffix>' LAUNCH_PROMPT_EOF_a-9; do

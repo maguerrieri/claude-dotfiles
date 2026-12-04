@@ -145,6 +145,11 @@ def prompt_text($tokens; $i):
   | ([ $t | capture("\\A\\$\\{?(?<v>\\w+)\\}?(?<r>[\\s\\S]*)\\z") ] | first) as $m
   | if $m == null then $t else (var_value($tokens; $i; $m.v) // "") + $m.r end;
 
+# What a heredoc or here-string token on the command at token $i feeds to
+# stdin, a here-string's leading $var replaced as prompt_text does (<<< "$p").
+def stdin_prompt($tokens; $i):
+  if startswith("<<<") then sub("\\A<<<[ \\t]*"; "") | prompt_text($tokens; $i) else heredoc_body end;
+
 # Does the claude word at token $i launch a session whose prompt leads with an
 # issue spawn? With no positional prompt, a claude -p reads it from stdin: a
 # heredoc or here-string on the command, or the words of the command piped
@@ -157,7 +162,7 @@ def launch_spawns($tokens; $i):
   | if any($args[]; is_launch_flag) | not then false
     else [ $args | prompt_words ] as $ps
       | any($ps[]; prompt_text($tokens; $i) | leads)
-        or any($args[] | select(startswith("<<")); stdin_text | leads)
+        or any($args[] | select(startswith("<<")); stdin_prompt($tokens; $i) | leads)
         or (($ps | length) == 0 and $s > 0 and $tokens[$s - 1] == "|"
           and any($tokens[command_start($tokens; $s - 1) + 1:$s - 1][];
             if startswith("<<") then stdin_text else prompt_text($tokens; $i) end | leads))
@@ -166,30 +171,40 @@ def launch_spawns($tokens; $i):
 # The Antigravity runner's launch of a foreign implementer (#396): `pr-notifier
 # antigravity launch …` by the stable path or any path to it, or the runner's
 # own `agy-runner.sh launch …`. It takes its prompt on stdin, and a foreign
-# implementer's prompt sends the child to the foreign-implementer skill, so a
-# launch is an issue spawn when the prompt it can be seen to read (a heredoc
-# or here-string on the command, or the words piped in) names that skill
-# anywhere, or when its stdin is a file the command text can't show. A word
-# that begins with a redirection is never the runner, and redirections are
-# skipped when reading its subcommand (`pr-notifier 2>/dev/null antigravity
-# launch`).
+# implementer's prompt sends the child to the foreign-implementer skill, or
+# leads with an entry point, which Antigravity lists as a skill that hands off
+# to the same place. So a launch is an issue spawn when the prompt it can be
+# seen to read (a heredoc or here-string on the command, a variable's value
+# included, or the words an echo or printf pipes in, or a heredoc a piped
+# command reads) names that skill anywhere or leads with an entry point, or
+# when its stdin is one the command text can't show: a file, or a pipe from
+# any other command (`cat <file> |`). A word that begins with a redirection is
+# never the runner, and redirections are skipped when reading its subcommand
+# (`pr-notifier 2>/dev/null antigravity launch`).
 def is_notifier: test("\\A\"?(?:[^\\s\"'<>]*/)?pr-notifier\"?\\z");
 def is_runner_script: test("\\A\"?(?:[^\\s\"'<>]*/)?agy-runner\\.sh\"?\\z");
-def foreign_prompt: test("foreign-implementer/SKILL\\.md");
+def runner_spawn_prompt: test("foreign-implementer/SKILL\\.md") or leads;
 def is_input_file: test("\\A[0-9]*<(?![<(])");
+def is_redirect_word: test("\\A(?:[0-9]+|&)?[<>]");
 def runner_launch_spawns($tokens; $i):
   ($tokens[$i + 1:]) as $rest
   | ([ $rest | to_entries[] | select(.value | is_sep) | .key ] | first // ($rest | length)) as $end
   | $rest[:$end] as $args
-  | [ $args[] | select(test("\\A(?:[0-9]+|&)?[<>]") | not) | text ] as $words
+  | [ $args[] | select(is_redirect_word | not) | text ] as $words
   | command_start($tokens; $i) as $s
   | if (($tokens[$i] | is_notifier) and ($words[0] == "antigravity") and ($words[1] == "launch"))
        or (($tokens[$i] | is_runner_script) and ($words[0] == "launch"))
-    then any($args[] | select(startswith("<<")); stdin_text | foreign_prompt)
+    then any($args[] | select(startswith("<<")); stdin_prompt($tokens; $i) | runner_spawn_prompt)
       or any($args[]; is_input_file)
       or ($s > 0 and $tokens[$s - 1] == "|"
-        and any($tokens[command_start($tokens; $s - 1) + 1:$s - 1][];
-          if startswith("<<") then stdin_text else prompt_text($tokens; $i) end | foreign_prompt))
+        and ($tokens[command_start($tokens; $s - 1):$s - 1] as $piped
+          | ([ $piped[] | select(is_redirect_word | not) | text ] | first // "") as $cmd
+          | if any($piped[]; startswith("<<")) then
+              any($piped[] | select(startswith("<<")); stdin_prompt($tokens; $i) | runner_spawn_prompt)
+            elif $cmd == "echo" or $cmd == "printf" then
+              any($piped[1:][] | select(is_redirect_word | not); prompt_text($tokens; $i) | runner_spawn_prompt)
+            else true
+            end))
     else false
     end;
 
