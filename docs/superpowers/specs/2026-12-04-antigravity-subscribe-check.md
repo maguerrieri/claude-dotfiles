@@ -155,7 +155,11 @@ has the same miss for a Claude Code session: an owner replying in a review threa
 any harness. Filed as #451.
 
 The fix, `5f7084a6` on PR #441: `examine` also reads `pulls/<n>/comments` and adds each comment
-the timeline lacks as a `line-commented` item. `lib/examine.jq` already makes one whose review
+the timeline lacks as a `line-commented` item. Its self-review then narrowed it, in the commit
+after this record's, so that the comments are read before the timeline and a plain line comment
+goes in only once its review shows there, which keeps a review from waking twice when it lands
+between the two reads. A reply goes in as before, so the narrowing changes nothing this run
+relied on. `lib/examine.jq` already makes one whose review
 isn't on the timeline an event of its own, under the usual author rules, and leaves one whose
 review is there to that review. The loop that woke the probe at 20:50:38Z ran that code from the
 checking session's worktree, before it was committed. Its tests use this timeline: an owner's
