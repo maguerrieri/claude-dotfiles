@@ -358,26 +358,34 @@ to GitHub. Its edge works so:
   session to one of your launches as above, and go by `result=`, `pinged=`
   and `last_ping=`. A value outside the ones below (the notifier's
   `<key>=?` for one that failed its check, say) counts as cut off.
-  - `ok`: the child ended the turn itself. When the last kind in `pinged=` is
-    `done`, `blocked`, `declined` or `merged`, it settled: your poll decides
-    its row, as for any child. When it is `pushed`, `resumed` or `filed`, the
-    child was mid-work: the turn counts as cut off, unless `pr-notifier status
-    --json` shows an open wait of the child's (a child that parks on a wait
-    ends its turn after a `pushed`, and the wait's own wake resumes it).
+  - `ok`: the child ended the turn itself. Leave `filed` out of these tests:
+    a follow-up it filed says nothing about its own work, and a handed-back
+    child files one when the owner asks it for work on another issue. When
+    the last other kind in `pinged=` is `done`, `blocked`, `declined` or
+    `merged`, it settled: your poll decides its row, as for any child. When
+    it is `pushed` or `resumed`, the child was mid-work: the turn counts as
+    cut off, unless `pr-notifier status --json` shows an open wait of the
+    child's (a child that parks on a wait ends its turn after a `pushed`,
+    and the wait's own wake resumes it). A turn that pinged only `filed`
+    is read as a silent one, next.
   - `ok` with `pinged=none` is a **silent** turn, which also counts as cut
     off, with the same exception for an open wait, and one more, a child
-    that had settled before it: the line's `last_ping=` is `done`, `blocked`
-    or `declined`, and its `last_ping_at=` is newer than the child's own
-    newest commit on the PR. A wake
-    with nothing to do, or a reply to the owner after a hand-back, ends silent
-    that way. Its own commits are those whose subjects carry its issue's
-    `COMMIT_REF`, so a commit someone else put on its branch (an owner's
-    applied suggestion) doesn't make a settled child look mid-work. Compare
-    the ping's time with each one's committer date:
+    that had settled before it: its newest ping other than `filed` is a
+    `done`, `blocked` or `declined` newer than its own newest commit on the
+    PR. That ping is the line's `last_ping=` and `last_ping_at=`, or, when
+    `last_ping=filed`, the newest other one in its launch record's `.pings`
+    (above). A wake with nothing to do, or a reply to the owner after a
+    hand-back, ends silent that way. Its own commits are those whose
+    subjects carry its issue's `COMMIT_REF`, so a commit someone else put on
+    its branch (an owner's applied suggestion) doesn't make a settled child
+    look mid-work. Compare the ping's time with each one's author date,
+    which a rebase keeps: a registered stack's rebase of its branch, or
+    GitHub's, restamps the committer date and would make a settled child
+    look mid-work:
 
     ```bash
     gh api "repos/<owner>/<repo>/pulls/<pr>/commits?per_page=100" --paginate \
-      --jq '.[] | "\(.commit.committer.date) \(.commit.message | split("\n")[0])"'
+      --jq '.[] | "\(.commit.author.date) \(.commit.message | split("\n")[0])"'
     ```
 
   - `timeout`, `failed` and `cutoff` (Antigravity's print mode canceled the
@@ -390,10 +398,14 @@ to GitHub. Its edge works so:
     README's *What a spawner does on `result=refused`* says, which puts the
     change to the owner.
 
-  Once its PR has merged or closed, no turn is cut off: its `merged`, or a
-  `blocked` saying it closed unmerged, is its last word. A wait that ended
-  just before your read wakes the child itself, so a second wake from you is
-  only a repeat it handles. For any cut-off turn: when its PR's head still
+  Once its PR has merged or closed, its `merged` ping, or a `blocked` saying
+  it closed unmerged, is its last word, and no turn after it is cut off.
+  Until that ping, a turn that ends without it counts as cut off whatever
+  its result (`refused` aside, as above), since the cleanup it runs (FINISH
+  Step 2's restack requests, `POST_MERGE`, the worktree) isn't done. A
+  wait that ended just before your read wakes the child itself, so a second
+  wake from you is only a repeat it handles. For any cut-off turn: when its
+  PR's head still
   has CI running or a requested bot review pending, it was most likely cut
   off waiting on that (its harness can end a turn before `pr-wait.sh` does):
   wait for that to settle yourself (`pr-wait.sh` on its head), then wake it,
