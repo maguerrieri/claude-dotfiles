@@ -211,13 +211,19 @@ if [[ $input =~ $agent_re ]]; then
 	# --anti"gravity"), backslash-escaped, split by a line continuation
 	# (--anti\<newline>gravity, which the shell joins) or ending in one, and
 	# followed by a tab or a newline as much as by a space. Any other word is
-	# left as it is. (The rule itself stays the copy the ledger plugin's guard
-	# is held to.)
-	if [[ $input == *role-marker.sh* ]] &&
+	# left as it is. The rule also reads the command as written, and either
+	# reading flagging a write denies it: a word spelled --antigravity can be a
+	# redirection's target (>--antigravity unpin, > --antigravity unpin), which
+	# the shell never passes to the script and the rule drops with the
+	# redirection, but the drop above would take as the option. (The rule
+	# itself stays the copy the ledger plugin's guard is held to.)
+	if [[ $input == *role-marker.sh* ]] && {
+		printf '%s' "$input" | jq -e -f "$hook_dir/role-guard-marker-write.jq" >/dev/null 2>&1 ||
 		printf '%s' "$input" | jq -c 'if (.tool_input.command | type) == "string" then
 				.tool_input.command |= gsub("(?<![^\\s;&|()<>])(?<w>(?:\"[A-Za-z-]*\"|'"'"'[A-Za-z-]*'"'"'|\\\\[A-Za-z-]|\\\\\n|[A-Za-z-])+)(?![^\\s;&|()<>])";
 					if (.w | gsub("[\"'"'"'\\\\\n]"; "")) == "--antigravity" then "" else .w end)
-			else . end' 2>/dev/null | jq -e -f "$hook_dir/role-guard-marker-write.jq" >/dev/null 2>&1; then
+			else . end' 2>/dev/null | jq -e -f "$hook_dir/role-guard-marker-write.jq" >/dev/null 2>&1
+	}; then
 		subagent_write=yes
 	else
 		# A file edit in the roles directory.

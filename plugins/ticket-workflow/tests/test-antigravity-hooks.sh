@@ -118,6 +118,8 @@ record deny "unpinned: a Claude Code-form pin is denied" \
 	"$(decision "$(run_hook none PreToolUse "$(command_payload 'bash "/plug/scripts/role-marker.sh" pin implementer --issue 52')")")"
 record "" "unpinned: the --antigravity pin prints nothing" \
 	"$(run_hook none PreToolUse "$(command_payload 'bash "/plug/scripts/role-marker.sh" --antigravity pin implementer --issue 52')")"
+record deny "unpinned: --antigravity as a redirection's target is no option" \
+	"$(decision "$(run_hook none PreToolUse "$(command_payload 'bash "/plug/scripts/role-marker.sh" > --antigravity unpin')")")"
 record "" "unpinned: a Claude Code-form show prints nothing" \
 	"$(run_hook none PreToolUse "$(command_payload 'bash "/plug/scripts/role-marker.sh" show')")"
 record "" "unpinned: a prompt naming the script, with another command, prints nothing" \
