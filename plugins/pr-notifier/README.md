@@ -1036,8 +1036,8 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   text. The installed version is read from its `plugin.json`, else a converted install's
   `.claude-plugin/plugin.json`; `agy`'s own manifest documents no version, so a converted
   install that keeps none reads `unknown`. A real install imported from Claude Code keeps
-  its version in `plugin.json` (read on the testing machine, whose `agy` holds ticket-workflow
-  0.53.0 that way). The check reads that folder itself, never `agy plugin list`, which
+  its version in `plugin.json` (read on the testing machine, whose `agy` held ticket-workflow
+  0.53.0 that way on 2026-12-01). The check reads that folder itself, never `agy plugin list`, which
   doesn't account for all `agy` loads: a folder placed there by hand is listed with no
   source or version (and reads `unknown` here unless its manifest has one), and a copy
   registered through a `plugins.json` in the plugins directory is loaded but not listed
@@ -1146,7 +1146,7 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   version whose scripts differ reads `modified`: either way the launch goes ahead with a
   warning, and its script calls go to `agy`'s reviewers. That holds for an import from
   Claude Code's own plugins too, which reads `match` only at the same version with every
-  script byte-identical, and then with no warning, though its hooks, Claude Code's own
+  script it has byte-identical to the spawner's copy's, and then with no warning, though its hooks, Claude Code's own
   wired in unconverted, fire no role hook for the child. Never install or uninstall over an install that is
   already there, imported or not ([INSTALL.md](INSTALL.md), *Antigravity children*, step
   4). A copy in the launch directory's `.agents/plugins/ticket-workflow/`
