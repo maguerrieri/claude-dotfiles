@@ -283,7 +283,7 @@ stop)
 	if [ -f "$STUB/resume.term" ]; then
 		p=$PPID top=
 		while [ -n "$p" ] && [ "$p" -gt 1 ]; do
-			case $(ps -o command= -p "$p" 2>/dev/null) in
+			case $(ps -ww -o command= -p "$p" 2>/dev/null) in
 			*/bin/pr-notifier\ check) top=$p ;;
 			*) [ -z "$top" ] || break ;;
 			esac

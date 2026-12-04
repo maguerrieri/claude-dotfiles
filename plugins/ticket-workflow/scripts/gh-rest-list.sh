@@ -8,8 +8,9 @@
 # array field when the endpoint wraps its list in an object (check-runs:
 # --key check_runs). --pages prints an array of pages instead, the shape
 # `gh api --paginate --slurp` gives, so a jq filter written for that reads
-# this output unchanged. Any other arguments go to `gh api` as is (query
-# parameters as -f, which gh URL-encodes).
+# this output unchanged. The other arguments it takes are query parameters
+# (-f key=value, which gh URL-encodes) and --hostname; it refuses any
+# other (below).
 #
 # Why not `gh api --paginate`: it follows GitHub's Link header, whose
 # next-page URL is `repositories/<id>/…`, and the cloud proxy refuses that

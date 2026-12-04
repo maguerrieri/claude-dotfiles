@@ -931,12 +931,15 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   skills and hooks into every turn, which the runner can't choose, so the child follows the
   install's skill text, and that text's script calls get reviewed rather than run.
   The same check decides `gh api` (the owner's decision on #408; the guard is #447's):
-  a turn gets `command(gh api)` only when the install reads `match`, its root
-  `hooks.json` (agy's format) parses, has a top-level `gh-api-guard` object whose
-  `enabled` isn't `false` and whose `PreToolUse` list isn't empty, and is byte-identical
-  to the current copy's root `hooks.json`. The record's `.plugin.gh_guard` says which:
-  `current`, or the first condition that failed (`no-install`, `not-match`, `unparsed`,
-  `no-guard`, `stale`). That is the contract #447's guard meets; `main` has no root
+  a turn gets `command(gh api)` only when the install reads `match`, the current copy
+  isn't one the child can write (at or under the launch directory, as `plugin_root`'s
+  fallback is), and the install's root `hooks.json` (agy's format) parses, has a
+  top-level `gh-api-guard` object whose `enabled` isn't `false` and whose `PreToolUse`
+  list isn't empty, and is byte-identical to the current copy's root `hooks.json`, as is
+  every file under the install's `hooks/` (where a guard's logic may live; `scripts/`
+  the match already compared). The record's `.plugin.gh_guard` says which: `current`, or
+  the first condition that failed (`no-install`, `not-match`, `untrusted-root`,
+  `unparsed`, `no-guard`, `stale`). That is the contract #447's guard meets; `main` has no root
   `hooks.json` yet, so today every turn reads `no-guard` or earlier.
 - **Global rule files** steer a child too: `agy` loads `~/.gemini/GEMINI.md`,
   `~/.gemini/AGENTS.md`, and `GEMINI.md`, `AGENTS.md` and `rules/AGENTS.md` under its config
@@ -949,15 +952,21 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   `agy` gives a workspace less protection here than Claude Code does). `agy` runs a
   workspace's hooks unsandboxed and unreviewed at the start of every turn, and the agent
   writes its workspace without review, so a hook it planted in one turn would run in the
-  next. So launch records every `hooks.json` under the launch directory's `.agents/` (the
-  root one and any plugin's under `.agents/plugins/`, read through symlinks) as a path
-  and a SHA-256 each (`.hooks.files`), and each turn compares them before `agy` starts. A
+  next. So launch records the files that decide which workspace hooks `agy` runs, at the
+  paths it loads them from: `.agents/hooks.json`, each workspace plugin's root
+  `.agents/plugins/<name>/hooks.json` (read through a symlink there, as `agy` reads it),
+  and `.agents/plugins/plugins.json`, which can register a plugin kept elsewhere (the
+  hooks of a plugin it registers aren't followed, so writing one is the change that
+  counts). Each is a path and a SHA-256 (`.hooks.files`), and each turn compares them
+  before `agy` starts; a comparison that fails (a record it can't read) refuses the turn
+  too. A
   turn whose files differ (one added, removed or changed) is **refused**: it counts, with
   result `refused` and the change in `.last.error`, `agy` never starts, the deliver fails
   with the reason (the notifier retries it after its backoff and in time reports it
   stale), and the first refusal since the files were last recorded wakes the spawner with
   `--turn-ended … --result refused`. Later refusals only fail the deliver, so retries
-  don't wake the spawner again. A record from before this check takes the hooks as they
+  don't wake the spawner again; a turn that finds the files back as recorded (a reverted
+  file) clears that mark, so a later change wakes it again. A record from before this check takes the hooks as they
   are at its next turn. Only `hooks.json` files are covered: a hook whose command runs
   another workspace file is only as safe as that file, so keep a gate inline, as #388's
   is.

@@ -275,32 +275,46 @@ check_plugin() { # check_plugin <handle>: records the installed ticket-workflow'
 		if [ -z "$differs" ]; then st=match; else st=modified; fi
 	else st=mismatch; fi
 	edit_record "$h" --arg i "$installed" --arg c "$current" --arg s "$st" --arg at "$(now_iso)" \
-		--arg d "$differs" --argjson pj "$pj" --arg g "$(gh_guard "$dir" "$st" "$root")" \
+		--arg d "$differs" --argjson pj "$pj" \
+		--arg g "$(gh_guard "$dir" "$st" "$root" "$(cd -P "$(jq -r '.dir' "$(record "$h")")" 2>/dev/null && pwd -P)")" \
 		'.plugin = {name: "ticket-workflow", installed: (if $i == "" then null else $i end),
 		            current: (if $c == "" then null else $c end), state: $s, checked_at: $at,
 		            plugins_json: $pj, gh_guard: $g}
 		 + (if $d == "" then {} else {differs: ($d | split("\n") | map(select(. != "")) | .[0:20])} end)'
 }
 
-gh_guard() { # gh_guard <installed dir> <plugin state> <current root>: whether the gh api guard is installed and current
+gh_guard() { # gh_guard <installed dir> <plugin state> <current root> <launch dir>: whether the gh api guard is installed and current
 	# The contract #447's guard meets (the owner's decision on #408): a turn
 	# gets command(gh api) only when agy's installed ticket-workflow reads
 	# match, its root hooks.json (agy's format) parses, carries a top-level
 	# "gh-api-guard" object that isn't disabled and has PreToolUse handlers,
-	# and is byte-identical to the current copy's root hooks.json. The guard
+	# and is byte-identical to the current copy's root hooks.json, as is
+	# every file under the install's hooks/ (where a guard's logic may live;
+	# its scripts/ match already compared). The current copy must not be one
+	# the child can write: one at or under the launch directory (plugin_root's
+	# fallback) is no current copy here, as script_rules treats it. The guard
 	# denies every gh api call but the review loop's own; without it, gh api
 	# goes to agy's confirmation like any unlisted command. Prints current,
-	# or the first condition that failed: no-install, not-match, unparsed,
-	# no-guard or stale.
-	local dir=$1 st=$2 root=$3 hj=$1/hooks.json
+	# or the first condition that failed: no-install, not-match,
+	# untrusted-root, unparsed, no-guard or stale.
+	local dir=$1 st=$2 root=$3 ws=$4 hj=$1/hooks.json real= f
+	[ -z "$root" ] || real=$(cd -P "$root" 2>/dev/null && pwd -P) || real=
 	if [ ! -d "$dir" ]; then echo no-install
 	elif [ "$st" != match ]; then echo not-match
+	elif [ -z "$real" ]; then echo stale
+	elif [ -n "$ws" ] && case $real/ in "$ws"/*) true ;; *) false ;; esac; then echo untrusted-root
 	elif [ ! -f "$hj" ]; then echo no-guard
 	elif ! jq -e 'type == "object"' "$hj" >/dev/null 2>&1; then echo unparsed
 	elif ! jq -e '.["gh-api-guard"] | type == "object" and .enabled != false
 		and ((.PreToolUse // null) | type == "array" and length > 0)' "$hj" >/dev/null 2>&1; then echo no-guard
-	elif [ -z "$root" ] || [ ! -f "$root/hooks.json" ] || ! cmp -s "$hj" "$root/hooks.json"; then echo stale
-	else echo current
+	elif [ ! -f "$real/hooks.json" ] || ! cmp -s "$hj" "$real/hooks.json"; then echo stale
+	else
+		if [ -d "$dir/hooks" ]; then
+			while IFS= read -r f; do
+				cmp -s "$dir/hooks/$f" "$real/hooks/$f" || { echo stale; return; }
+			done < <(cd "$dir/hooks" && find . \( -type f -o -type l \) | sed 's|^\./||')
+		fi
+		echo current
 	fi
 }
 
@@ -548,7 +562,7 @@ cmd_launch() {
 		         spawner: (if $sp == "" then null else {session_id: $sp, config_dir: (if $cfg == "" then null else $cfg end)} end),
 		         allow: ($d + $ARGS.positional | unique),
 		         print_timeout: $pt, plugin_root: (if $pr == "" then null else $pr end),
-		         launched_at: $at, turns: 0, turn: null, last: null, plugin: null,
+		         launched_at: $at, turns: 0, turn: null, last: null, plugin: null, allow_version: 2,
 		         hooks: {files: $hk, recorded_at: $at}}' \
 		${rules[@]+"${rules[@]}"} >"$(record "$h")" || fail "can't write its launch record"
 	log "$h" "launch dir=$dir spawner=${spawner:-none}"
@@ -654,10 +668,17 @@ cmd_turn() {
 	if jq -e '.hooks == null' "$(record "$h")" >/dev/null 2>&1; then
 		edit_record "$h" --argjson c "$cur" --arg at "$(now_iso)" '.hooks = {files: $c, recorded_at: $at}'
 	fi
-	changes=$(hooks_changes "$h" "$cur")
+	# A comparison that fails (a record or a listing jq can't read) refuses
+	# the turn too: no check must read as no change. Hooks back as recorded
+	# (a reverted file) clear the refusal mark, so the next change wakes the
+	# spawner again.
+	changes=$(hooks_changes "$h" "$cur") || changes="its hooks record couldn't be compared"
 	if [ -n "$changes" ]; then
 		refuse_hooks "$h" "$changes"
 		exit 1
+	fi
+	if jq -e '.hooks.refused_at != null' "$(record "$h")" >/dev/null 2>&1; then
+		edit_record "$h" 'del(.hooks.refused_at)'
 	fi
 	check_plugin "$h"
 	note_rules "$h"
@@ -682,8 +703,13 @@ Session handle: $h"
 	# gh api only while #447's guard is installed and current (gh_guard, the
 	# owner's decision on #408): the guard denies every gh api call but the
 	# review loop's own, and a rule can't tell those apart by prefix.
+	# A record from before the narrowed list (no allow_version) carries the
+	# old bare command(gh), which approved gh pr merge and every gh api call:
+	# it gets the default list in its place.
 	settings=$(script_rules "$h" | jq -ncR --slurpfile r "$(record "$h")" \
-		'[inputs] as $s | {permissions: {allow: ($r[0].allow + $s
+		--argjson d "$(printf '%s\n' "${default_allow[@]}" | jq -Rsc 'split("\n") | map(select(. != ""))')" \
+		'[inputs] as $s | ($r[0].allow | if ($r[0].allow_version // 1) < 2 then map(select(. != "command(gh)")) + $d else . end) as $a
+		| {permissions: {allow: ($a + $s
 			+ (if $r[0].plugin.gh_guard == "current" then ["command(gh api)"] else [] end) | unique)}}')
 	started=$(now_iso)
 	edit_record "$h" --arg at "$started" '.turns = ((.turns // 0) + 1) | .turn = {n: .turns, started_at: $at, init_at: null}'
@@ -780,17 +806,21 @@ spawner_wake() { # spawner_wake <handle> <result>: wakes the session's spawner w
 	case $wrc in 0) echo delivered ;; 75) echo queued ;; 69) echo dropped ;; *) echo failed ;; esac
 }
 
-hooks_files() { # hooks_files <launch dir>: every hooks.json agy may load from the workspace's .agents/, as a JSON array of {path, sha256} by path
-	# The root one and any plugin's under .agents/plugins (agy loads a
-	# workspace plugin's hooks too), symlinks followed, since agy reads
-	# through them. Only these files: a hook whose command runs another
-	# workspace file is only as safe as that file (keep a gate inline, as
-	# #388's is).
-	local a=$1/.agents
+hooks_files() { # hooks_files <launch dir>: the workspace files that decide which hooks agy runs, as a JSON array of {path, sha256} by path
+	# Just the paths agy loads hooks from: .agents/hooks.json and each
+	# workspace plugin's root hooks.json (.agents/plugins/<name>/hooks.json),
+	# read through a symlink at those paths, as agy reads them. And a
+	# .agents/plugins/plugins.json, which can register a plugin kept
+	# elsewhere (as a global one can, #400's live run): writing or changing
+	# one is a change, though the hooks of a plugin it registers aren't
+	# followed. Nothing else: a hook whose command runs another workspace
+	# file is only as safe as that file (keep a gate inline, as #388's is).
+	local a=$1/.agents f
 	[ -d "$a" ] || { echo '[]'; return; }
-	(cd "$a" && find -L . -name hooks.json -type f 2>/dev/null | LC_ALL=C sort | while IFS= read -r f; do
-		printf '%s\t%s\n' "${f#./}" "$(shasum -a 256 <"$f" 2>/dev/null | cut -d' ' -f1)"
-	done) | jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {path: .[0], sha256: .[1]})'
+	(cd "$a" && for f in hooks.json plugins/plugins.json plugins/*/hooks.json; do
+		[ -f "$f" ] || continue
+		printf '%s\t%s\n' "$f" "$(shasum -a 256 <"$f" 2>/dev/null | cut -d' ' -f1)"
+	done) | LC_ALL=C sort | jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {path: .[0], sha256: .[1]})'
 }
 
 refuse_hooks() { # refuse_hooks <handle> <changes>: records a turn refused for its workspace's hooks, frees the lock, and wakes the spawner the first time
@@ -798,7 +828,9 @@ refuse_hooks() { # refuse_hooks <handle> <changes>: records a turn refused for i
 	# failure with the reason (wait_start) and the spawner's wake says what
 	# happened. Only the first refusal since the hooks were last recorded
 	# wakes the spawner: the notifier retries a failed wake, and each retry
-	# would wake it again for the same change.
+	# would wake it again for the same change. A pending flag stays: the
+	# notifier still holds the events that set it and retries them, and the
+	# next turn that runs consumes it at its end.
 	local h=$1 changes=$2 at first word=none n
 	at=$(now_iso)
 	first=$(jq -r '.hooks.refused_at == null' "$(record "$h")")
