@@ -119,7 +119,8 @@ agents) cat "$STUB/agents.json" ;;
 --bg)
 	n=$(($(cat "$STUB/wakes" 2>/dev/null || echo 0) + 1))
 	echo "$n" >"$STUB/wakes"
-	printf '%s' "$4" >"$STUB/prompt.$n"
+	# A resume's prompt comes on stdin, with no prompt argument (#354).
+	if [ $# -ge 4 ]; then printf '%s' "$4"; else cat; fi >"$STUB/prompt.$n"
 	echo "backgrounded · ${3:0:8}"
 	;;
 esac
