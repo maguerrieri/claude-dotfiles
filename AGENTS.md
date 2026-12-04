@@ -232,6 +232,16 @@ drops trailing newlines, so `$(lc "$v")`, `$(basename "$v")` or `$(cd -P "$v"
 value as given, before any `$(…)` touches it. pr-notifier's `agy-runner.sh`
 has the helper, `one_line`. Found in its `--name` and `--allow` checks (#437).
 
+## jq: a `$name` parameter also defines `name`
+
+In jq, `def f($x): …` binds `$x` and also defines a filter `x` inside `f`,
+which hides any builtin of that name. So `def f($max): [1, 7, 3] | max;
+f(5)` gives `5`, not `7`, with no error (jq 1.7.1). Never name a parameter
+after a builtin you call in its body (`max`, `min`, `length`, `keys`,
+`limit`, `first`, `last`, `test`, `split`…). Found in pr-notifier's
+`lib/wake.jq`, where `capped_to($cap; $max)` stopped cutting long texts
+(#392); its parameter is `$most` now.
+
 ## Cross-session messages: `from-name`, not `from`
 
 A SendMessage delivery arrives wrapped as `<cross-session-message

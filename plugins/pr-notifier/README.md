@@ -13,8 +13,9 @@ resets (#367, *The usage-limit reset wake*, below), since nothing else brings su
 session back, and a session that handed it a wait on its PR's CI, review or
 mergeability once that wait ends (#358, *Waits*, below), so the session needn't hold a
 turn open for it. And it delivers the wakes of a spawn tree that crosses harnesses (epic
-#374): a direct wake of one session (#392, *Wake*), and Antigravity sessions' turns,
-which its runner starts detached (*Antigravity*).
+#374): a direct local message to one session, a child's ping to its spawner included,
+in place of a PR or issue comment (#392, *Wake and ping*), and Antigravity sessions'
+turns, which its runner starts detached (*Antigravity*).
 
 It is a plain local process, with no model of its own: only a relay wake (below) runs
 a short Haiku session. It runs as the macOS user whose
@@ -29,10 +30,11 @@ LaunchDaemon. [INSTALL.md](INSTALL.md) has the checklist Mari runs, what
 
 | Path | What |
 |---|---|
-| `bin/pr-notifier` | The CLI: `subscribe`, `unsubscribe`, `wait`, `unwait`, `usage-watch`, `usage-unwatch`, `wake`, `antigravity`, `status`, `check` |
+| `bin/pr-notifier` | The CLI: `subscribe`, `unsubscribe`, `wait`, `unwait`, `usage-watch`, `usage-unwatch`, `wake`, `ping`, `antigravity`, `status`, `check` |
 | `hooks/hooks.json`, `hooks/usage-signup.sh` | The `StopFailure` hook that signs a session up for the usage-limit reset wake when a rate limit ends its turn |
 | `lib/examine.jq` | The filter: one PR's issue timeline and state, turned into wake events and their details |
 | `lib/wake.jq` | The wake prompt: renders a session's held events, checking every value as it enters |
+| `lib/text.jq` | Free text made safe to quote (`clean`), for `lib/wake.jq` and for `ping`, which keeps a ping's text cleaned |
 | `scripts/owner-check.sh` | Vendored from ticket-workflow (#291), below |
 | `scripts/pr-wait.sh`, `scripts/gh-rest-list.sh` | Vendored from ticket-workflow (#351, #358): what a wait reads, below |
 | `lib/harness-<name>.sh` | A harness other than Claude Code (#374), *Harnesses* below: `lib/harness-antigravity.sh` (#392) so far |
@@ -44,7 +46,7 @@ LaunchDaemon. [INSTALL.md](INSTALL.md) has the checklist Mari runs, what
 | `INSTALL.md` | Mari's install checklist, and why the job is a LaunchDaemon |
 | `skills/pr-notifier/SKILL.md` | When sessions call it, and the wake prompt's exact shape |
 | `tests/test-pr-notifier.sh` | Tests against stubbed `gh` and `claude` |
-| `tests/test-agy-runner.sh` | Tests of the runner, its harness and `wake` end to end, against stubbed `agy` and `claude`; also run under macOS's `/bin/bash` 3.2 |
+| `tests/test-agy-runner.sh` | Tests of the runner, its harness, and `wake` and `ping` end to end, against stubbed `agy` and `claude`; also run under macOS's `/bin/bash` 3.2 |
 | `tests/test-install.sh` | Tests of the install and the job against stubbed `launchctl` and `security` |
 
 ## The stable path
@@ -629,18 +631,24 @@ file for any other, which the CLI sources at start:
   retried after the same backoff as a refused resume). Its output's first line is kept as
   the failure's reason, for `wake`'s answer and the log, never for a decision.
 
-A harness without both is refused at registration. `deliver <key>` dispatches on the
+Two more are optional, for a harness whose sessions a spawner launches (Antigravity's
+are, from the launch record): `spawner_of_<harness> <handle>` prints the session id the
+harness records as that session's spawner, which `wake` compares with its caller's for
+`from=spawner`; and `spawner_path_<harness> <handle> <spawner session id>` prints the
+`PATH` recorded for that spawner, which a turn-ended wake carries.
+
+A harness without the first two is refused at registration. `deliver <key>` dispatches on the
 key before anything Claude-only (`claude agents` rows, the usage hold, `PATH`s, kinds,
 cwds, stop-then-resume), which are all `deliver_claude`'s; a check pass calls it for each
-session, and `wake` (below), which delivers to one session, takes the lock, loads the
+session, and `wake` and `ping` (below), each of which delivers to one session, takes the lock, loads the
 files, runs `prepare_delivery`, and calls it the same way. The wake text is the one
 `lib/wake.jq` renders for every harness, and an event with no PR renders no PR block.
 It quotes none of the owner's text, as a relayed wake doesn't (`text=withheld`): only a
 Claude session's resume carries it (#354), and another harness's session reads each item
-from GitHub.
+from GitHub. A message's or a ping's own text it does quote (*Wake and ping*).
 
 **An event no wake renders stays held.** A wake renders a held event with a PR ref
-(`<owner>/<repo>#<n>`), a `usage-reset`, and a direct wake's `mailbox` and `turn-ended`
+(`<owner>/<repo>#<n>`), a `usage-reset`, and a direct wake's `message`, `ping` and `turn-ended`
 (`rendered_def` in `bin/pr-notifier`, one definition). Any other event, such as a kind a
 harness adds before `lib/wake.jq` renders it, is never counted as carried: a wake that
 delivers other events leaves it held, a relay doesn't record it as sent, and a session
@@ -648,62 +656,135 @@ holding only such events isn't woken at all (`hold … reason=nothing-renders`, 
 stale like any other hold) rather than sent an empty wake on every check. A new kind
 reaches its session once `lib/wake.jq` renders it and `rendered_def` admits it.
 
-## Wake (#392)
+## Wake and ping (#392)
 
-A direct wake: one event queued for one session and delivered at once, outside a check
-pass, for the spawn tree's edges that cross harnesses (epic #374), where SendMessage
-doesn't reach:
+The spawn tree's edges that cross harnesses (epic #374), where SendMessage doesn't reach,
+go by direct local message through the notifier, never by PR or issue comment (the
+owner's decision on #408). Each command queues one event for one session and delivers it
+at once, outside a check pass:
 
 ```bash
-"$HOME/.local/bin/pr-notifier" wake <harness> <handle> [--pr <owner>/<repo>#<n>]
-"$HOME/.local/bin/pr-notifier" wake claude <spawner> --turn-ended <harness>:<handle> [--result ok|timeout|failed|cutoff|refused]
+"$HOME/.local/bin/pr-notifier" wake <harness> <handle> [--pr <owner>/<repo>#<n>] [< <text>]
+"$HOME/.local/bin/pr-notifier" ping pushed|done|blocked|filed|resumed|merged|declined < <text>
+"$HOME/.local/bin/pr-notifier" wake claude <spawner> --turn-ended <harness>:<handle> [--result ok|timeout|failed|cutoff|refused] \
+    [--pinged <kind>[,<kind>...]|none] [--last-ping <kind> --last-ping-at <time>]
 ```
 
-- **It carries no message.** It takes no text argument, so it can't carry content: its
-  event's kind says what moved, and the woken session reads its own mailbox (its PR's and
-  its issue's comments, authority taken from the login that posted each). `mailbox` is a
-  spawner's wake of a session it spawned, after it posted a `restack:`, `request:` or
-  raise record for it. `turn-ended` is a runner's wake of the session that spawned the one
-  whose turn just ended, with how the turn ended. Either names a PR when there is one:
-  `--pr`, else the newest PR the session it is about (the woken one for `mailbox`, the one
-  whose turn ended for `turn-ended`) has a subscription or wait on.
-- **Its answer.** One line, and the exit code says the same: `delivered` (0), `queued`
-  (75: the session is busy, so the event is held and a check delivers it later),
-  `failed: <why>` (1, or 2 for a usage error), or `failed: dropped (<reason>)` (69: the
-  session can't be woken again, so the notifier dropped it with its records; a spawner
-  re-spawns from the pushed branch rather than retrying). The answer comes from what
-  delivery did, never from its log or a harness's output: `delivered` only when a wake
-  carried the event; dropped when the session was dropped instead; `failed` when a wake
-  failure was counted (a refused resume, a harness's failed delivery) or a wake backoff
-  from earlier ones is in force, or when the session's
-  root lists no such session (held for `hold_bound` in case a row comes back, as any such
-  session is); anything else held is `queued`, a relay that failed or went unconfirmed
-  included, since a check retries it and the stop-then-resume fallback goes on as before. A failed or queued event stays held, unless
-  its session was dropped, and is retried as any other is. `queued` with no check for
-  `wait_liveness` says on stderr that the wake waits for one.
-- **Held events coalesce.** A held event of the same kind about the same session and PR is
-  replaced, never added to, under a new key, so a relay that carried the old one and lands
-  late can't drop the new one.
-- **A turn-ended wake also delivers the ended session's held events.** A wake that came
-  while its turn ran (Antigravity's deliver answered 75) gets the next turn now, rather
-  than at the next check.
+A text goes on stdin (a redirect from a file, or a quoted heredoc whose delimiter carries
+a suffix the caller picks), never on a command line, and is at most 16 KiB with no NUL.
+Empty, or only white space, is no text. A woken session's prompt quotes it cleaned (line
+breaks made plain; control, format and other invisible characters dropped) and defanged
+(an at sign made fullwidth, a slash that starts a command name made a division slash), so
+a quote can't attach a file or run a command (the repo's `AGENTS.md`, *Prompts built from
+outside text*). Every event names a PR when there is one: `--pr`, else the newest PR the
+session it is about (the woken one for a message, the one that sent a ping or whose turn
+ended otherwise) has a subscription or wait on, read from the local registry. **None of
+them calls GitHub**, so a ping about an outage still goes.
+
+- **`message`** (`wake`): a session's message to another harness's session, such as a
+  spawner's to the foreign child it spawned. A textless wake stays valid: a pointer that
+  says to re-read the PR and the issue.
+  - **from=spawner or from=other.** The line says whether the sender is the woken
+    session's spawner: `from=spawner` when the caller ran, outside any turn, under the
+    session id the woken session's harness records as its spawner
+    (`spawner_of_<harness>`; for Antigravity, the launch record's spawner, the one
+    `launch` or `adopt` recorded); else `from=other`, and the header says that text is
+    the other session's, never the spawner's request. The id is the one in the caller's
+    environment (`CLAUDE_CODE_SESSION_ID`, which Claude Code sets for every command a
+    session runs). So it tells one session from another, but not from a process that sets
+    the variable on purpose, and the header claims only that much: "the notifier knows the
+    sender only by the session id it ran under".
+  - **Text only to another harness's session.** A Claude session takes a message by
+    SendMessage, and a relay would withhold the text with nowhere to read it, so text for
+    a `claude` target is refused (2).
+  - **A child's turn can't send a text wake** (2): an agent there, prompt-injected or
+    not, mustn't put words in its spawner's voice to a sibling, or queue them for itself.
+    Its one message out is `ping`, to its spawner. A textless wake from a turn still goes,
+    as `from=other`. That rule is about the sender: **a busy target is never refused: the
+    wake is queued** (75).
+- **`ping`**: a foreign child's message to the session that spawned it, sent from inside
+  its turn. The kind is one of ticket-workflow's ping words (`messaging.md`), and the
+  text, on stdin, is required. The child never names its spawner: the turn's mark
+  (`PR_NOTIFIER_AGY_TURN`, which the runner sets for each turn) names the child, and the
+  runner checks that the child has a turn running, notes the ping on the turn, keeps its
+  text, and names the spawner from the launch record, with the root and `PATH` recorded for
+  it. So a ping can't come from outside a turn (2), and a child pings no one but its
+  spawner. Its text is cleaned once, before anything keeps it.
+  - **Where its text is kept.** The launch record's `.pings` holds the child's last ten
+    pings, each with its kind, time, count and text, and `.last_ping` the newest one's
+    kind, time and count. `antigravity status <handle>` prints both. The text there is
+    the cleaned text, so `status` prints none of its control characters.
+  - **A relay never carries it** (#354's rule). A live Claude session gets its wake by
+    relay: a model copies the wake into a message, and a child's text there could steer
+    that model into a message to any session. So a relayed ping line says
+    `text=withheld`, and its header says exactly where to read the text: `pr-notifier
+    antigravity status <handle>`, the handle after `antigravity:` on that line, in its
+    `.pings`. A resume (a stopped session) and another harness's turn quote it. A spawner
+    that comes back after more than ten pings reads the older ones from the child's PR
+    and issue on GitHub.
+  - **No spawner recorded**: exit 69, `failed: no spawner recorded for <handle> (its
+    ping is noted on its turn; adopt names one)`. The kind is still noted on the turn,
+    and its text kept in `.pings`, for a spawner that adopts the child later.
+  - **A spawner that's gone** gets the ping queued as any wake is, and the answer says
+    what delivery did (the table below): a root that no longer lists it, 1 (held in case
+    its row comes back); one the notifier drops (its working directory gone), 69; a
+    closed terminal session, 75 (held until it's open again).
+- **`turn-ended`**: the runner's wake of the session that spawned the one whose turn just
+  ended. `--result` is how the turn ended, from its exit code (*Outcomes*, below),
+  `--pinged` the kinds of the pings it sent in that turn, in order (or `none`), and
+  `--last-ping` with `--last-ping-at` the newest ping it has sent at all, all from the
+  runner's record: `turn-ended session=<key> result=<word> pinged=<kinds> last_ping=<kind>
+  last_ping_at=<time> pr=<url> at=<time>`. It carries no text and stays a pointer, as the
+  PR-activity wake does. Since its line carries the newest ping, **the order in which a
+  ping and the turn's end arrive doesn't matter**: a spawner that reads the turn's end
+  first (its ping's relay still on its way, say) still sees what the turn sent. It also
+  delivers what the ended session has held: a wake that came while its turn ran
+  (Antigravity's deliver answered 75) goes in the next turn now, rather than at the next
+  check.
+
+**Its answer.** One line, and the exit code says the same. **Exit 1 means only that the
+event is held and retried**: a failure before the event is saved exits 2 or 73, never 1.
+
+| Exit | Line | What happened |
+| --- | --- | --- |
+| 0 | `delivered` | a wake carried the event |
+| 75 | `queued` | held: the session is busy (a turn running, a relay not yet confirmed, a closed terminal), and a check delivers it later; no failure counted |
+| 1 | `failed: <why>` | held, and retried after the usual backoff (a refused resume, a harness's failed delivery, a backoff in force, a root that lists no such session), so don't send it again |
+| 69 | `failed: dropped (<reason>)` | the session can't be woken again, so the notifier dropped it with its records; a spawner re-spawns from the pushed branch rather than retrying. For `ping`, also `failed: no spawner recorded …` |
+| 2 | `failed: <why>` | not queued: the caller's mistake (a usage error, an unknown handle, a bad `--pr`, text for a Claude session or from a child's turn, a text over 16 KiB or with a NUL, a ping outside a turn or with no text) |
+| 73 | `failed: not queued: <why>` | not queued: the notifier couldn't queue it (its lock held for five minutes, no temp file, a registry, state file or launch record it can't read, 20 messages with text already waiting), so the caller may send it again |
+
+The answer comes from what delivery did, never from its log or a harness's output.
+`queued` with no check for `wait_liveness` says on stderr that the wake waits for one.
+
+**Messages with text to a busy session are queued, every one.** A message or ping with
+text is never coalesced or replaced: each is kept, and the session's next wake carries
+every one held, in one prompt (for an Antigravity child, its next turn's), in the order
+sent, each line with its own `at=` and its text quoted under it. A textless message
+replaces only a held textless one of the same kind, from the same sender, about the same
+session and PR (a pointer says no more twice), under a new key, so a relay that carried
+the old one and lands late can't drop the new one; it sits beside the text ones in time
+order. At most 20 messages with text wait for one session (16 KiB each, so at most 320 KiB
+of quotes in one prompt): one more isn't queued (73) until the session has taken them.
+
 - **A Claude session's root rides on the event**, from the caller's `CLAUDE_CONFIG_DIR`
   under subscribe's rule, so a session with no record of its own (a spawner that never
   subscribed to anything) still wakes in its own root. The runner sets it to the root its
-  spawner launched it from. Its `PATH` rides along under subscribe's rule for that, never
-  from another caller's environment: the caller's own when the caller is the woken
-  session (not from inside an Antigravity turn, whose environment a child sets); and for
-  a turn-ended wake, the `PATH` the ended session's launch record holds for this session
-  as its spawner, recorded from the spawner itself at launch or `adopt`. So a spawner with
-  no record of its own resumes with its own toolchain, not `wake_path` alone. For a `mailbox` wake the caller is the spawner, so the root is
-  the spawner's: a woken Claude session with no subscription or wait of its own is looked
-  up there, which is right when both share a root (a child that subscribed carries its
-  own). And a closed terminal spawner isn't brought back in the
-  background for a turn-ended wake: the in-place rule a wait's wake follows holds it until
-  the session is open again.
+  spawner launched it from, and a ping carries the root the launch record holds for the
+  spawner. Its `PATH` rides along under subscribe's rule for that, never from another
+  caller's environment: the caller's own when the caller is the woken session (not from
+  inside an Antigravity turn, whose environment a child sets); and for a turn-ended wake
+  or a ping, the `PATH` the child's launch record holds for this session as its spawner,
+  recorded from the spawner itself at launch or `adopt`. So a spawner with no record of
+  its own resumes with its own toolchain, not `wake_path` alone. A message for a Claude
+  session takes the caller's root, where the woken session, with no subscription or wait
+  of its own, is looked up: right when both share a root (one that subscribed carries its
+  own). And a closed terminal spawner isn't brought back in the background for a
+  turn-ended wake or a ping: the in-place rule a wait's wake follows holds it until the
+  session is open again.
 - **A wake that mixes kinds** opens with the GitHub or wait header, as before, with one
-  more sentence saying what the direct lines after the PR blocks mean, since a `mailbox`
-  line is a session's only cue to re-read its issue too.
+  more sentence saying what each kind of direct line after the PR blocks means. The
+  skill's *The wake prompt* quotes every header.
 
 ## Antigravity (#392)
 
@@ -773,12 +854,14 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   spawner's own, never a copy under the
   launch directory, such as `.agents/plugins/` or its own checkout, which the agent can
   write without review) and the notifier's stable path for `wait`, `unwait`, `subscribe`,
-  and `unsubscribe` only, never `status` (every session's records), `antigravity`, through
-  which a child could start a turn under rules or with a prompt of its own choosing
-  (#417), or `wake`, which carries no text and so is left to `agy`'s reviewers, as a Claude
-  child's is to its permission mode. Each turn also sets
+  `unsubscribe` and `ping` only, never `status` (every session's records), `antigravity`,
+  through which a child could start a turn under rules or with a prompt of its own
+  choosing (#417), or `wake`, whose text a turn can't send (*Wake and ping*, above) and
+  whose textless form is left to `agy`'s reviewers, as a Claude child's is to its
+  permission mode. Each turn also sets
   `PR_NOTIFIER_AGY_TURN` in `agy`'s environment: with it set, `antigravity launch`,
-  `adopt`, `trust`, `deliver` and `turn` refuse to run, and `subscribe`, `unsubscribe`, `wait` and `unwait` accept only
+  `adopt`, `trust`, `deliver`, `turn` and the runner's own `ping` refuse to run (the
+  notifier's `ping`, which reads the mark, drops it before it calls the runner), and `subscribe`, `unsubscribe`, `wait` and `unwait` accept only
   the turn's own session (`--harness antigravity --session <its handle>`), never its
   spawner's or anyone else's. The notifier's own deliveries drop the mark, since their
   prompt is its rendered wake, and so does everything the notifier and the runner start
@@ -808,11 +891,15 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
     its CI and its diff.
   - `gh pr create`: START opens the PR.
   - `gh pr edit`: the PR body's records (the review rounds line, the self-review).
-  - `gh pr comment`: a review bot's request, the body-entry replies and the records the
-    default profile posts.
+  - `gh pr comment`: START's review loop and records on the PR: a review bot's request,
+    the replies to a bot's body entries, and the records the default profile posts (a
+    disposition comment, a `Merge hold:`, a `Cap call:`).
   - `gh issue view`, `gh issue list`: the issue and its dependencies.
   - `gh issue edit`: START's assignee and `in progress` label (the github tracker).
-  - `gh issue comment`: the tracker's records and pings on the issue.
+  - `gh issue comment`: the github tracker's `COORD` markers on an epic's issue (a
+    `claim:`, and the `pushed:` and `done:` markers siblings read in a coordinated EPIC
+    run). A child's ping to its spawner never goes there: it goes by `pr-notifier ping`
+    (*Wake and ping*, above).
   - `gh issue create`: FILE, for a follow-up the child files (its `filed:` ping).
   - `gh repo view`: the default branch.
   - `gh run list`, `gh run view`: a failing CI run and its log.
@@ -831,7 +918,10 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   the next turn, once agy's install carries a current guard; the runner needs no change.
   An `--allow` rule approves whatever starts with its tokens the same way, so a spawner
   can add back what it judges a child needs. Anything else still runs sandboxed first
-  and goes to `agy`'s reviewers and its confirmation.
+  and goes to `agy`'s reviewers and its confirmation. A user-level permission grant in
+  `agy`'s own config file applies to every turn on the machine as well: the runner neither
+  reads nor changes that file, so what a turn may run is these rules plus whatever the
+  user has granted there.
   `--mode auto`, which would replace the list, still says `not available for this
   account` (tested on 1.5.20, 2026-11-30).
 - **Outcomes come from exit codes**, never from output text, as #380's waits do: 0 `ok`,
@@ -908,9 +998,12 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   user's and not a symlink, and never under `/tmp`, which `agy`'s sandboxed terminal can
   write to and swap a file for a symlink in. Per handle: `record.json` (the launch
   record: name, launch directory, conversation id once known, the spawner and its root,
-  the allow list, the turn count, the turn running and the last one's result, and the
-  plugin check), `lock/`, `pending` and `runner.log` (a line a turn). No message content
-  is stored: not the prompt, not the response.
+  the allow list, the turn count, the turn running and the last one's result, each with
+  the kinds of the pings it sent, the newest ping (`.last_ping`), the last ten pings with
+  their text (`.pings`), and the plugin check), `lock/`, `pending` and `runner.log` (a line
+  a turn, and one a ping, naming its kind). No prompt or response is stored. A ping's text
+  is, cleaned, since a spawner woken by relay reads it there (*Wake and ping*, above), and
+  never in the log.
 - **The installed plugin.** Each turn compares the ticket-workflow plugin installed in
   `agy`'s config (`~/.gemini/config/plugins/ticket-workflow`, the global install #374
   decided on) with the current one (the spawner's `CLAUDE_TICKET_WORKFLOW_ROOT`, or
@@ -936,15 +1029,18 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   skills and hooks into every turn, which the runner can't choose, so the child follows the
   install's skill text, and that text's script calls get reviewed rather than run.
   The same check decides `gh api` (the owner's decision on #408; the guard is #447's):
-  a turn gets `command(gh api)` only when the install reads `match`, the current copy
-  isn't one the child can write (at or under the launch directory, as `plugin_root`'s
-  fallback is), and the install's root `hooks.json` (agy's format) parses, has a
-  top-level `gh-api-guard` object whose `enabled` isn't `false` and whose `PreToolUse`
-  list isn't empty, and is byte-identical to the current copy's root `hooks.json`, as is
-  every file under the install's `hooks/` (where a guard's logic may live; `scripts/`
-  the match already compared). The record's `.plugin.gh_guard` says which: `current`, or
-  the first condition that failed (`no-install`, `not-match`, `untrusted-root`,
-  `unparsed`, `no-guard`, `stale`). That is the contract #447's guard meets; `main` has no root
+  a turn gets `command(gh api)` only when the install reads `match`, there is a current
+  copy to compare it with, that copy isn't one the child can write (at or under the launch
+  directory, as `plugin_root`'s fallback is), and the install's root `hooks.json` (agy's
+  format) is there and is a JSON object, has a top-level `gh-api-guard` object whose
+  `enabled` isn't `false` and whose `PreToolUse` list isn't empty, and is byte-identical
+  to the current copy's root `hooks.json`; and the install's `hooks/` (where a guard's
+  logic may live; `scripts/` the match already compared) and the current copy's hold the
+  same files, each byte-identical, compared both ways, so an install that lacks a file the
+  current copy has (the guard's own script, say) isn't current. The record's
+  `.plugin.gh_guard` says which: `current`, or the first condition that failed, in that
+  order: `no-install`, `not-match`, `no-current`, `untrusted-root`, `unparsed` (the
+  root `hooks.json` missing or not an object), `no-guard`, `stale`. That is the contract #447's guard meets; `main` has no root
   `hooks.json` yet, so today every turn reads `no-guard` or earlier.
 - **Global rule files** steer a child too: `agy` loads `~/.gemini/GEMINI.md`,
   `~/.gemini/AGENTS.md`, and `GEMINI.md`, `AGENTS.md` and `rules/AGENTS.md` under its config
@@ -959,10 +1055,14 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   writes its workspace without review, so a hook it planted in one turn would run in the
   next. So launch records the files that decide which workspace hooks `agy` runs, at the
   paths it loads them from: `.agents/hooks.json`, each workspace plugin's root
-  `.agents/plugins/<name>/hooks.json` (read through a symlink there, as `agy` reads it),
-  and `.agents/plugins/plugins.json`, which can register a plugin kept elsewhere (the
-  hooks of a plugin it registers aren't followed, so writing one is the change that
-  counts). Each is a path and a SHA-256 (`.hooks.files`), and each turn compares them
+  `.agents/plugins/<name>/hooks.json` (a dot-named `<name>` included, and read through a
+  symlink there, as `agy` reads it), and `.agents/plugins/plugins.json`, which can
+  register a plugin kept elsewhere (the hooks of a plugin it registers aren't followed, so
+  writing one is the change that counts). It records the files a hook's command most
+  often runs as well (#449): every file under `.agents/hooks/` and `.agents/scripts/`, and
+  under each workspace plugin's `hooks/` and `scripts/`, a symlink there hashed by the
+  file it names, or, naming no regular file, by its target's text, so repointing one is a
+  change too. Each is a path and a SHA-256 (`.hooks.files`), and each turn compares them
   before `agy` starts; a comparison that fails (a record it can't read) refuses the turn
   too. A
   turn whose files differ (one added, removed or changed) is **refused**: it counts, with
@@ -972,9 +1072,10 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   `--turn-ended … --result refused`. Later refusals only fail the deliver, so retries
   don't wake the spawner again; a turn that finds the files back as recorded (a reverted
   file) clears that mark, so a later change wakes it again. A record from before this check takes the hooks as they
-  are at its next turn. Only `hooks.json` files are covered: a hook whose command runs
-  another workspace file is only as safe as that file, so keep a gate inline, as #388's
-  is.
+  are at its next turn. A hook whose command runs a file anywhere else (the repo's own
+  `scripts/`, a directory a symlink there names) is only as safe as that file, so keep a
+  gate inline, as #388's is. `agy` wrote nothing under `.agents/` in #392's probe turns
+  (1.5.20), so a turn doesn't trip this on its own.
 
   **What a spawner does on `result=refused`**: read what changed (`antigravity status
   <handle>`: `.last.error` names each file, and the files are in the launch directory's
@@ -985,7 +1086,9 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   records the files as they are now and prints what changed and each file's hash. Only the
   spawner on the owner's word, or the owner, runs it, **never on the child's ask**: a
   child that planted a hook would ask for exactly that. A turn refuses it, as it refuses
-  `launch` and `adopt`.
+  `launch` and `adopt`, and so does a session with a turn running (#449): its files could
+  change under that turn between the review and the record, so trust them once it has
+  ended.
 
 ## The usage-limit reset wake (#367)
 
