@@ -37,7 +37,9 @@ it. You are the **root**: the one session that sees the entire initiative.
   issue, recording each on the child's PR. Ones below the check's floor
   are never declined or deferred: they're fixed, or go to the owner. Then
   wake the child: a clearance when you hold a grant, or an `approval:`
-  hint when the owner's approval of its head waits on your call. When the
+  hint when the owner's approval of its head waits on your call (a child on
+  another harness gets neither, since it lands nothing: with a grant, land
+  its PR yourself, as below). When the
   review isn't converging, don't raise: pick a rewrite of the troubled
   section, a split of the fiddly part into a follow-up issue, or a stop to
   bring the owner what keeps failing and an alternative, and say which on
@@ -141,10 +143,12 @@ it. You are the **root**: the one session that sees the entire initiative.
   `/finish-ticket #<pr>` here for a live implementer's unstacked PR: clear
   it instead of running FINISH yourself, since it owns its branch and
   worktree. For a stacked PR (a line's layers land as the landing bullet
-  above says), or a cloud child's (clearances need a local
-  `Notify:` edge), run FINISH here as the first grant form in `phases/finish.md`'s intro
+  above says), a cloud child's (clearances need a local
+  `Notify:` edge), or a child's on another harness (no merge authority
+  crosses to it), run FINISH here as the first grant form in `phases/finish.md`'s intro
   says: the child's code in a temporary worktree, never your own checkout,
-  and its cleanup left to the child. A cloud coordinator needs `--finish` at
+  and its cleanup left to the child (a child on another harness is woken
+  for it with no text, `messaging.md`'s *A child on another harness*). A cloud coordinator needs `--finish` at
   launch or the owner attached. An epic clearance leaves its layers' held
   findings to the coordinator to decide. A PR clearance means you've made your call on
   every finding the child held at its cap, each recorded on its PR (FINISH
@@ -238,8 +242,10 @@ layer whose name fails out of the line:
    `restack: <the parent's head branch> moved; restack #<issue> → PR #<pr>
    onto <the parent's head branch>`, with a line naming the line's order and
    that its version bump goes above the parent's, and send its implementer
-   the same line by SendMessage, since the pr-notifier never wakes a session
-   for a comment from the sessions' own login (`notifier.md`);
+   the same line by SendMessage (to one on another harness, as a
+   `pr-notifier wake`'s text, `messaging.md`'s *A child on another
+   harness*), since the pr-notifier never wakes a session for a comment from
+   the sessions' own login (`notifier.md`);
 3. wait until its branch contains the parent's head and nothing else but
    its own commits, START Step 8's moved-form test (`git fetch origin
    <parent branch> <branch>`, then `git merge-base --is-ancestor
