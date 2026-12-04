@@ -35,7 +35,9 @@
 #   status ok; otherwise it gives the machine's name and the conversation id,
 #   a dash when the record has no conversation, and `?` when the runner has
 #   no record for the handle;
-# - SKILL.md sends an antigravity unit to the backend.
+# - SKILL.md sends an antigravity unit to the backend, and the doc explains
+#   every turn result the notifier takes, every state the runner's plugin
+#   check records, and the record fields a spawner reports from.
 #
 # Runs the snippets under bash, and under zsh too when it's installed (the Bash
 # tool runs zsh). Needs jq.
@@ -502,6 +504,19 @@ results=$(sed -n 's/.*--result \([a-z|]*\)\].*/\1/p' "$cli" | head -n 1 | tr '|'
 record yes "the notifier's usage names the turn results" "$([ -n "$results" ] && echo yes || echo no)"
 for r in $results; do
 	record yes "How a turn ends explains result $r" "$(grep -q "^  - \`$r\`: " "$md" && echo yes || echo no)"
+done
+# Every state the runner's plugin check records has its line in the doc, as
+# do the record fields a spawner reports from, so a new one can't go unexplained.
+states=$(awk '/^check_plugin\(\)/,/^}/' "$runner" | grep -o 'st=[a-z-]*' | sed 's/^st=//' | sort -u)
+record yes "the runner's plugin check names its states" "$([ -n "$states" ] && echo yes || echo no)"
+for s in $states; do
+	# match leads its paragraph; every other state has a line of the list under it.
+	case $s in match) pat='^`match`): ' ;; *) pat="^- \`$s\`: " ;; esac
+	record yes "the doc explains plugin state $s" "$(grep -q "$pat" "$md" && echo yes || echo no)"
+done
+for field in plugins_json differs global_rules; do
+	record yes "the runner records $field" "$(grep -q "$field" "$runner" && echo yes || echo no)"
+	record yes "the doc explains $field" "$(grep -q "$field" "$md" && echo yes || echo no)"
 done
 
 finish
