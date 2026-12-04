@@ -176,8 +176,9 @@ which also fail when that side falls out of step with Claude Code's hooks).
 Only Antigravity reads those two files, and Claude Code reads only
 `hooks/hooks.json`. So `agy plugin install plugins/ticket-workflow`, from a
 checkout of `main`, installs the folder as it is, byte for byte, with no
-conversion. That path and layout are what #400's check, which is to let PR
-#388's reviewer run beside this plugin, will compare an installed copy with. The install is a snapshot, not a link, so a change here
+conversion. That path and layout are what #400's check, which is to let the
+local review's `agy` reviewer run beside this plugin, will compare an installed
+copy with. The install is a snapshot, not a link, so a change here
 reaches Antigravity only once the plugin is installed again (`agy plugin
 uninstall ticket-workflow`, then `agy plugin install
 <checkout>/plugins/ticket-workflow`). Run that only while `agy plugin list`
@@ -193,8 +194,8 @@ does wasn't checked, since that meant replacing the import. The version lives on
 touches one file. The hooks do
 nothing in a conversation with no role marker. The plugin goes into the
 Antigravity config of the user the sessions run as, since `agy` has no per-run
-config switch, and while any plugin is installed there PR #388's local Antigravity reviewer
-doesn't run: `local-review.sh` checks for one before the review and reports
+config switch, and while any plugin is installed there the local review's `agy`
+reviewer (*Local reviews*, below) doesn't run: `local-review.sh` checks for one before the review and reports
 itself unavailable (exit 6), so that additional pass is skipped and the PR's
 self-review record and hand-back say so, until its check allows this plugin
 (#400). A test needs no install: copy
