@@ -322,9 +322,11 @@ says what was tested and what wasn't.
    with that config instead is the owner's call. (Bot's config on the owner's machine held
    14 such imports, ticket-workflow 0.53.0 among them, for part of 2026-12-01, which nobody
    on epic #374 installed; #397's record has the dates.) An imported ticket-workflow reads
-   `mismatch` once its version differs from the spawner's copy (step 7), so a launch goes
-   ahead with a warning and its script calls go to `agy`'s reviewers. At the same version it
-   reads `match`, with no warning and with its scripts allowed. Either way its hooks are
+   `mismatch` once its version differs from the spawner's copy (step 7), and `modified` at
+   the same version when one of its scripts differs from that copy's, so a launch goes ahead
+   with a warning and its script calls go to `agy`'s reviewers. At the same version with
+   every script byte-identical it reads `match`, with no warning and with its scripts
+   allowed. Either way its hooks are
    Claude Code's, wired in unconverted, so they guard nothing: no role hook fires for the
    child (the repo's `AGENTS.md`, on the plugin's native form).
 5. **Install after #400 lands, where you can.** PR #388's local review is an additional
@@ -355,16 +357,19 @@ says what was tested and what wasn't.
    installed.` (#397's run 2).
 7. **Again after every ticket-workflow update on `main`**, for an install step 6 made: the
    install is a copy, not a link. Run `agy plugin uninstall ticket-workflow`, then step 6.
-   **Only an install at the current version counts.** At launch and each turn the runner
-   compares the installed copy's version with the spawning session's own copy's, and
-   `pr-notifier antigravity status <handle>` shows the result as `plugin.state`: `match`,
+   **Only an install of the current copy counts.** At launch and each turn the runner
+   compares the installed copy with the spawning session's own copy, its version and each
+   of its `scripts/*.sh` byte for byte, and `pr-notifier antigravity status <handle>` shows
+   the result as `plugin.state`: `match`, `modified` (the same version with a script that
+   differs or that the spawner's copy lacks, which the record's `differs` lists),
    `mismatch` (any other version, older or newer, or an import once either side has moved
    on), `not-installed` or `unknown`. Only `match` gets the install's scripts allow rules.
    On anything else the launch goes ahead and says so on stderr: `agy` still loads that
    install's skills and hooks into every turn, so the child follows its skill text, while
    the calls that text makes to its scripts go to `agy`'s reviewers (the spawner's own
-   copy keeps its rules). The check compares versions only, so an install from a branch
-   whose plugin changed without a version bump still reads `match`.
+   copy keeps its rules). So an install from a branch whose scripts changed without a
+   version bump reads `modified`, while one whose skill text alone changed still reads
+   `match`: only the scripts are compared.
 8. **The alternative, for a test only:** a copy of `plugins/ticket-workflow/` in the launch
    directory's `.agents/plugins/ticket-workflow/`, which #397's run 1 used. `agy` loads a
    workspace's plugins (skills and hooks) with no install, and `agy plugin list` there still
