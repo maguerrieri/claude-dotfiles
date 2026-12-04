@@ -181,6 +181,14 @@ repos/*/collaborators/*/permission)
 	# becomes the answer from the next read on (admin removed mid-run).
 	[ ! -f "$STUB/perm-$login.then" ] || mv "$STUB/perm-$login.then" "$STUB/perm-$login"
 	;;
+repos/*/pulls/*/comments*)
+	# A PR's review comments (#398, #451): $STUB/review-comments-<n>.json, none by default.
+	n=${ep%/comments*}
+	n=${n##*/}
+	f=$STUB/review-comments-$n.json
+	[ -f "$f" ] || f=/dev/null
+	if [ -n "$slurp" ]; then out=$(jq -sc '[(.[0] // [])]' "$f"); else out=$(jq -sc '.[0] // []' "$f"); fi
+	;;
 repos/*/pulls/*)
 	# $STUB/pulls.fail makes a PR read fail as an outage does.
 	[ ! -f "$STUB/pulls.fail" ] || { echo 'gh: HTTP 502: Bad Gateway' >&2; exit 1; }
@@ -555,6 +563,63 @@ record '- review https://github.com/o/r/pull/7#pullrequestreview-401
 record 3 'one block, two event lines' "$(prompt | events | wc -l | tr -d ' ')"
 record '  - line-comment https://github.com/o/r/pull/7#discussion_r501|  - line-comment https://github.com/o/r/pull/7#discussion_r502' \
 	"the review's own line comments are listed under it" "$(prompt | grep '^  - ' | cut -d' ' -f1-5 | paste -sd'|' -)"
+
+# An owner's reply in a review thread (#451, found in #398's live check on
+# PR #448): GitHub's issue timeline lists the first review but neither the
+# reply nor the review GitHub gives it, so the notifier reads the PR's review
+# comments too (pulls/<n>/comments) and adds each one the timeline lacks.
+rcm() { # rcm <id> <review id> <login> <type> <created> [reply to id] [body]: one comment as pulls/<n>/comments lists it
+	jq -n --argjson id "$1" --argjson r "$2" --arg u "$3" --arg t "$4" --arg c "$5" --arg to "${6:-}" --arg b "${7:-a line}" '
+		{id: $id, node_id: "PRRC_\($id)", pull_request_review_id: $r, user: {login: $u, type: $t},
+		 created_at: $c, updated_at: $c, html_url: "https://github.com/o/r/pull/7#discussion_r\($id)",
+		 path: "a.sh", line: 1, side: "RIGHT", body: $b}
+		+ (if $to == "" then {} else {in_reply_to_id: ($to | tonumber)} end)'
+}
+rcms() { printf '%s\n' "$@" | jq -s . >"$STUB/review-comments-7.json"; } # rcms <comment json...>: PR #7's review comments
+reset
+T2=$(iso $((T0 + 300)))
+T3=$(iso $((T0 + 360)))
+timeline 7 "$(review 7 601 mari User "$T1")"
+rcms "$(rcm 701 601 mari User "$T1" '' 'Hello!')"
+nt "$T" check
+record "1|- review https://github.com/o/r/pull/7#pullrequestreview-601|  - line-comment https://github.com/o/r/pull/7#discussion_r701" \
+	"#451: the owner's review wakes once, its line comment (only in pulls/comments) listed under it" \
+	"$(wakes)|$(prompt | events | tail -n 1)|$(prompt | grep '^  - ' | cut -d' ' -f1-5)"
+rcms "$(rcm 701 601 mari User "$T1" '' 'Hello!')" "$(rcm 702 602 mari User "$T2" 701 "How's the probe going?")"
+nt $((T + 400)) check
+record "2|- review https://github.com/o/r/pull/7#discussion_r702" \
+	"#451: the owner's reply in that thread, whose review the timeline leaves out, wakes the session" "$(wakes)|$(prompt 2 | events | tail -n 1)"
+record yes 'naming what it replies to' "$(prompt 2 | grep -q '^- review https://github.com/o/r/pull/7#discussion_r702 by=mari type=User .*reply_to=701 review=602' && echo yes || echo no)"
+record yes 'kept as the owner' "$(logged 'key=review_comment:702 actor=mari verdict=keep reason="owner"')"
+# A reply by the tree's own login, or by a stranger, wakes nobody, as their
+# other items don't; a configured bot's does, as its reviews do.
+rcms "$(rcm 701 601 mari User "$T1" '' 'Hello!')" "$(rcm 702 602 mari User "$T2" 701)" \
+	"$(rcm 703 603 sprue-works-bot User "$T3" 701)" "$(rcm 704 604 eve User "$T3" 701)"
+nt $((T + 800)) check
+record "2|yes|yes" "#451: replies by the tree's own login and by a stranger wake nobody" \
+	"$(wakes)|$(logged 'key=review_comment:703 actor=sprue-works-bot verdict=drop reason="own login"')|$(logged 'key=review_comment:704 actor=eve verdict=drop')"
+rcms "$(rcm 701 601 mari User "$T1" '' 'Hello!')" "$(rcm 702 602 mari User "$T2" 701)" \
+	"$(rcm 705 605 'copilot-pull-request-reviewer[bot]' Bot "$T3" 701)"
+nt $((T + 1200)) check
+record "3|yes" "#451: a configured bot's reply wakes, as its reviews do" \
+	"$(wakes)|$(logged 'key=review_comment:705 actor=copilot-pull-request-reviewer[bot] verdict=keep')"
+# A reply that comes in the same read as its parent review: one wake, with
+# the review and the reply as its two events.
+reset
+timeline 7 "$(review 7 601 mari User "$T1")"
+rcms "$(rcm 701 601 mari User "$T1" '' 'Hello!')" "$(rcm 702 602 mari User "$T2" 701)"
+nt "$T" check
+record "1|- review https://github.com/o/r/pull/7#pullrequestreview-601|- review https://github.com/o/r/pull/7#discussion_r702" \
+	"#451: the parent review and its reply in one read: one wake, two events" "$(wakes)|$(prompt | events | tail -n 2 | paste -sd'|' -)"
+# A comment the timeline does list as line-commented isn't added twice.
+reset
+line_r() { jq -n --argjson c "$1" --argjson r "$2" --arg at "$3" '{event: "line-commented", comments: [{id: $c, node_id: "PRRC_\($c)", pull_request_review_id: $r,
+	user: {login: "mari", type: "User"}, created_at: $at, html_url: "https://github.com/o/r/pull/7#discussion_r\($c)", in_reply_to_id: 701}]}'; }
+timeline 7 "$(review 7 601 mari User "$T1")" "$(line_r 702 602 "$T2")"
+rcms "$(rcm 701 601 mari User "$T1")" "$(rcm 702 602 mari User "$T2" 701)"
+nt "$T" check
+record "1|2" "#451: a reply the timeline lists too is one event, not two" "$(wakes)|$(prompt | events | grep -c '^- ')"
+rm -f "$STUB/review-comments-7.json"
 
 reset
 timeline 7 "$(comment 7 101 mari User "$T1")" "$(review 7 201 Copilot Bot "$(iso $((T0 + 70)))")" \
@@ -4295,6 +4360,13 @@ record "fake:child-1|$(prompt | grep -v '^  > ' | sed 's/ text=full$/ text=withh
 	"the other gets the same wake text, with the quote withheld, as a relay's is (#354)" "$(cat "$STUB/fake.1")"
 record null 'and its events go' "$(jq -c '.pending["fake:child-1"]' "$PR_NOTIFIER_HOME/state.json")"
 record "$tmp/child-wt" 'and its subscription stays' "$(fsub .dir)"
+# The owner's reply in a review thread wakes it too (#451), though the issue
+# timeline leaves the reply out: it comes from the PR's review comments.
+rcms "$(rcm 702 602 mari User "$(iso $((T0 + 300)))" 701 "How's the probe going?")"
+nt $((T + 400)) check
+record "2|yes" "a thread reply the timeline leaves out wakes the other harness's session (#451)" \
+	"$(cat "$STUB/fakes")|$(grep -q '^- review https://github.com/o/r/pull/7#discussion_r702 by=mari type=User ' "$STUB/fake.2" && echo yes || echo no)"
+rm -f "$STUB/review-comments-7.json"
 
 # One wake for a session holding a wait's end and its PR's activity together.
 wreset

@@ -139,7 +139,8 @@ skipped=locked` and exits 0), then:
    query reads a summary of every subscribed PR, and a PR whose summary moved since the
    last one is marked to be read, as the feed marks it.
 3. **Read every PR that is marked, or due a sweep** (`sweep_interval`, five minutes):
-   the PR itself and its issue timeline. The sweep is what makes a missed notification
+   the PR itself, its issue timeline, and its review comments (*The filter*, below, says
+   why both). The sweep is what makes a missed notification
    harmless. The spike couldn't yet say whether the owner's reviews and line comments
    move the notification thread (its Q4 owner rows wait on Mari's actions on #296), so
    the feed is only the fast path, and every subscribed PR is read on the sweep whether
@@ -229,9 +230,9 @@ token:
 | The direct poll, 20 PRs | 240 (1 a query, 240 queries) | `GET /rate_limit` when it marks a PR, which costs none |
 | The direct poll, 100 PRs | 480 (2 a query) | the same |
 | The feed | none | up to 60 (a 304 doesn't count, the spike found) |
-| The sweep, 20 PRs | none | about 480 (the PR and its timeline, every five minutes) |
-| The sweep, 100 PRs | none | about 2,400 |
-| A marked PR | none | 2 or 3 a read (the PR, its timeline pages, owner checks for new logins) |
+| The sweep, 20 PRs | none | about 720 (the PR, its timeline and its review comments, every five minutes) |
+| The sweep, 100 PRs | none | about 3,600 |
+| A marked PR | none | 3 or 4 a read (the PR, its timeline pages, its review comments' pages, owner checks for new logins) |
 | An edited comment | 1 a PR read | none |
 
 The query's cost was measured with `rateLimit(dryRun: true)`: 1 point for 20 PRs and 2 for
@@ -245,8 +246,13 @@ Claude login, $0.0003 to $0.0009 each.
 ## The filter
 
 It reads the PR's issue timeline, never the notification, which carries no author and
-no event type (the spike's *Filter: read the PR, not the notification*). For each new
-`commented`, `reviewed` or `line-commented` item at or after the earliest subscription:
+no event type (the spike's *Filter: read the PR, not the notification*), and the PR's
+review comments (`pulls/<n>/comments`), since the timeline leaves out a review that is
+only a reply in an existing thread, and the line comments under it (#451: an owner's reply
+on PR #448, in #398's live check, was in neither its `reviewed` nor any `line-commented`
+item, and woke nobody). Each review comment the timeline lacks is added as a
+`line-commented` item of its own. For each new `commented`, `reviewed` or
+`line-commented` item at or after the earliest subscription:
 
 | Actor | Verdict |
 |---|---|
@@ -266,7 +272,11 @@ no event type (the spike's *Filter: read the PR, not the notification*). For eac
   settles. Only a yes is cached (for `owner_ttl`, an hour). So a GitHub hiccup during an
   owner check delays the owner's event instead of losing it.
 - A review's own line comments can also appear as `line-commented` items; those whose
-  review is on the timeline are left to that review, so one review is one event.
+  review is on the timeline are left to that review, so one review is one event. A reply
+  whose review isn't there (the usual case for a reply in a thread) is an event of its own,
+  a `review` on its `#discussion_r<id>` anchor, under the same author rules as any item, so
+  the sessions' own replies wake nobody and a configured bot's do. A reply read together
+  with its parent review is two events in one wake.
 - The PR's own state: a merge or a close is kept whoever did it, as `merged` or
   `closed`.
 - Codex's clean result edits its old summary comment and adds a 👍, and neither is a
