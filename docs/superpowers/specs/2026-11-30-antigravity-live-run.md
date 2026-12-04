@@ -208,13 +208,19 @@ Each was agreed with the coordinator before the run.
 
   A spawner that isn't worktree-isolated (a coordinator or a planner in the main checkout)
   doesn't run under this guard. *Since the runs* (2026-12-04, probed from the same kind of
-  session, with Claude Code 2.1.335 installed): the trigger is narrower than run 1 took it
-  to be. The repro's shape is still refused every time, and passes with `GitHub` taken out
-  of its text. But the same text passed in every other multi-statement shape tried: plain
-  statements on their own lines (two `read` heredocs, then a command reading a third, as
-  the spawn skill's `backends/antigravity.md`, *Launch*, writes the launch), a `;` join, a
-  statement after the heredoc, and four plain statements. So a worktree-isolated spawner
-  writes the launch as that backend does, not as one statement.
+  session, Claude Code 2.1.335): `GitHub` alone doesn't trigger it. The repro is still
+  refused every time, and passes with `GitHub` taken out of its text, but the same text
+  passed in a `;` join, before another statement, and after literal assignments that a
+  later statement expands. What the refusals share is a later statement expanding a
+  variable the guard can't resolve, one read from a heredoc or any after an `export`. The
+  spawn skill's `backends/antigravity.md`, *Launch*, is that shape: it reads `launch_dir`
+  and `name` from heredocs and expands both in the launch. With a stand-in for the launch
+  it was refused whenever the text named `GitHub` and ran when it didn't (also found by
+  #394's session; #433 tracks the launch forms). All of this is consistent with that
+  trigger, not proven. A probe of that form has to keep the launch's expansions: one
+  whose last command expanded nothing passed, and briefly put a wrong "plain statements
+  pass" into #397's PR. Both runs passed because the prompt came from a file on stdin,
+  which keeps `GitHub` out of the command's text.
 - **Claude Code's own `rm` check** refused an `rm -f "$dir"/*` of a scratch copy; the run used a
   fresh directory instead.
 - **The auto-mode classifier refused nothing** the spawner's side of the launch, the wakes,
@@ -288,10 +294,11 @@ other two turns, in which the child registered its own wait, was woken by it and
   branch's `launch-harness.sh implementer --memory <project memory>` printed `antigravity`
   and `launch-harness: antigravity from project memory (…): Session harness
   (implementer): antigravity`, and once the line was gone, `claude`. The launch was SPAWN's
-  foreign block: `launch_dir` from the first entry of `git worktree list` (the main
-  checkout), the name from a one-line heredoc, the prompt (`Read
+  foreign block, adapted for the isolation guard: `launch_dir` assigned the first entry of
+  `git worktree list` (the main checkout) as a literal path, the name from a one-line
+  heredoc, and the prompt (`Read
   ~/.gemini/config/plugins/ticket-workflow/skills/foreign-implementer/SKILL.md whole, …`,
-  the base's `SPAWN_CAP` payload, `Role: implementer`) on stdin. The spawner was again the
+  the base's `SPAWN_CAP` payload, `Role: implementer`) from a file on stdin. The spawner was again the
   #397 session, so SPAWN's entry point, whose implementer spawn guard would refuse a pinned
   implementer, wasn't used: the harness resolution and the launch block were run as SPAWN
   writes them. `CLAUDE_TICKET_WORKFLOW_ROOT` pointed at the branch's plugin for the launch,
