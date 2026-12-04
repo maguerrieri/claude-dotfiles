@@ -191,7 +191,7 @@ your marker, as they do for a Claude Code implementer:
 - **Before a command runs**, a `claude --bg` or `claude -p` launch whose
   prompt leads with an issue-spawning command (`/start-ticket`,
   `/spawn-tickets` and the like) is denied, as it is for a Claude Code
-  implementer. File the work instead and post `filed:` (*Pings*). The hook
+  implementer. File the work instead and send a `filed` ping (*Pings*). The hook
   reads only those launches, but the rule is wider: you launch no session of
   any harness (the table above).
 - **Before a command runs, pinned or not**, a `role-marker.sh` write without
