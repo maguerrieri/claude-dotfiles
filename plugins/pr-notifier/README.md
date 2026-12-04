@@ -1066,13 +1066,13 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   `.agents/plugins/<name>/hooks.json` (a dot-named `<name>` included, and read through a
   symlink there, as `agy` reads it), and `.agents/plugins/plugins.json`, which can
   register a plugin kept elsewhere (the hooks of a plugin it registers aren't followed, so
-  writing one is the change that counts). It records the files a hook's command most
-  often runs as well (#449): every file under `.agents/hooks/` and `.agents/scripts/`, and
-  under each workspace plugin's `hooks/` and `scripts/`, a symlink there hashed by the
-  file it names, or, naming no regular file, by its target's text, so repointing one is a
-  change too. One of those directories that is itself a symlink is one entry of that
-  kind, never walked, so one naming `/` can't hold a turn's start. Each is a path and a
-  SHA-256 (`.hooks.files`), and each turn compares them
+  writing one is the change that counts). It records every other file under `.agents/`
+  as well, any of which a hook's command can run (#449): a hook body beside `hooks.json`
+  or under `hooks/` or `scripts/`, and, for a workspace plugin that is itself a symlink to
+  a directory elsewhere, its `hooks.json`, `hooks/` and `scripts/` through the link. A
+  symlink is hashed by the file it names, or, naming no regular file (a directory, or
+  nothing), by its target's text, so repointing one is a change too, and it is never
+  walked, so one naming `/` can't hold a turn's start. Each is a path and a SHA-256 (`.hooks.files`), and each turn compares them
   before `agy` starts; a comparison that fails (a record it can't read) refuses the turn
   too. A
   turn whose files differ (one added, removed or changed) is **refused**: it counts, with
