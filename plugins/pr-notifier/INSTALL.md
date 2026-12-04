@@ -315,8 +315,11 @@ says what was tested and what wasn't.
 
 **bot's Antigravity config** (`~/.gemini/config`, as bot):
 
-4. **Look at what's there first**, read-only: `agy plugin list --json`. When it lists a
-   `ticket-workflow` that step 6 didn't put there, such as one `agy` imported from Claude
+4. **Look at what's there first**, read-only: `agy plugin list --json`, and `ls
+   ~/.gemini/config/plugins/`, since the listing leaves out a copy registered through a
+   `plugins.json` there, which `agy` still loads (the README's *The installed plugin*).
+   When either shows a `ticket-workflow` that step 6 didn't put there, such as one `agy`
+   imported from Claude
    Code's own plugins (`"source": "claude-code"`), **don't run steps 6 or 7 over it**: an
    install or uninstall over an import replaces what the import put there, and what to do
    with that config instead is the owner's call. (Bot's config on the owner's machine held
@@ -325,8 +328,8 @@ says what was tested and what wasn't.
    `mismatch` once its version differs from the spawner's copy (step 7), and `modified` at
    the same version when one of its scripts differs from that copy's, so a launch goes ahead
    with a warning and its script calls go to `agy`'s reviewers. At the same version with
-   every script byte-identical it reads `match`, with no warning and with its scripts
-   allowed. Either way its hooks are
+   every script it has byte-identical to that copy's it reads `match`, with no warning and
+   with its scripts allowed. Either way its hooks are
    Claude Code's, wired in unconverted, so they guard nothing: no role hook fires for the
    child (the repo's `AGENTS.md`, on the plugin's native form).
 5. **Install after #400 lands, where you can.** PR #388's local review is an additional
@@ -345,9 +348,11 @@ says what was tested and what wasn't.
 
    SPAWN's foreign launch prompt names the installed copy's
    `~/.gemini/config/plugins/ticket-workflow/skills/foreign-implementer/SKILL.md`, so a
-   launch without the install points the child at a file that isn't there. The hooks do
-   nothing in a conversation with no role marker, so other `agy` runs as bot can't tell
-   they are installed.
+   launch without the install points the child at a file that isn't there. In a
+   conversation with no role marker the hooks inject nothing, and the one command they
+   still deny is a `role-marker.sh` write without `--antigravity` (the repo's
+   `AGENTS.md`), so other `agy` runs as bot mostly can't tell they are installed. The
+   local review's `agy` reviewer can (step 5).
 
    `agy plugin list --json` (agy 1.5.20) then prints an array with one object per plugin:
    `name`, `enabled`, `version` (from its `.claude-plugin/plugin.json`), `source`
@@ -400,9 +405,11 @@ says what was tested and what wasn't.
 10. Nothing. The auto-mode classifier refused nothing a spawner needed in #397's run (the
    launch, the wakes, a wait, a raise on the child's PR), nor in #383's spike. One refusal
    comes from Claude Code itself, not from the config: a spawner in a worktree-isolated
-   background session runs under its isolation guard, which refuses any multi-statement
-   command whose text contains `GitHub`, and every foreign launch prompt carries the spawn
-   cap's "GitHub". Keep the launch a single statement, with the prompt on stdin.
+   background session runs under its isolation guard, which refused some multi-statement
+   commands whose text names `GitHub`, as every foreign launch prompt's spawn cap does
+   (#397's record has the shapes). Write the launch as the spawn skill's
+   `backends/antigravity.md`, *Launch*, does: plain statements on their own lines, with
+   nothing around them, which passed with that text.
 
 ## Uninstall
 

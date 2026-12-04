@@ -200,15 +200,21 @@ Each was agreed with the coordinator before the run.
   - `git worktree add` into the shared checkout's `.claude/worktrees/`, so the launch
     directory went in the scratch directory;
   - the launch with its prompt in a quoted heredoc, inside a multi-statement command. A cheap
-    repro showed the trigger: any multi-statement command whose text contains `GitHub` (the
-    `SPAWN_CAP` payload does) is refused as naming git, while the same heredoc alone passes.
-    The launch then read its prompt from a file on stdin, which keeps it off the command line
-    just the same;
+    repro (an `export`, an assignment, a heredoc whose text named `GitHub`, as the
+    `SPAWN_CAP` payload does, and an `echo` after it) was refused as naming git, while the
+    same heredoc alone passed. The launch then read its prompt from a file on stdin, which
+    keeps it off the command line just the same;
   - a log line naming `GitHub`, appended in a command with another statement.
 
   A spawner that isn't worktree-isolated (a coordinator or a planner in the main checkout)
-  doesn't run under this guard. One that is has to keep the foreign launch a single statement
-  and give the prompt on stdin.
+  doesn't run under this guard. *Since the runs* (2026-12-04, probed from the same kind of
+  session, with Claude Code 2.1.335 installed): the trigger is narrower than run 1 took it
+  to be. The repro's shape is still refused every time, and passes with `GitHub` taken out
+  of its text. But the same text passed in every other multi-statement shape tried: plain
+  statements on their own lines (two `read` heredocs, then a command reading a third, as
+  the spawn skill's `backends/antigravity.md`, *Launch*, writes the launch), a `;` join, a
+  statement after the heredoc, and four plain statements. So a worktree-isolated spawner
+  writes the launch as that backend does, not as one statement.
 - **Claude Code's own `rm` check** refused an `rm -f "$dir"/*` of a scratch copy; the run used a
   fresh directory instead.
 - **The auto-mode classifier refused nothing** the spawner's side of the launch, the wakes,
