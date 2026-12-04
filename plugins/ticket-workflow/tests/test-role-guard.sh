@@ -94,6 +94,13 @@ bash_case deny implementer "the skill named past the prompt's first line" \
 	"$(printf '%s\n' "pr-notifier antigravity launch --dir /r <<'E'" 'Role: implementer' 'Read ~/.gemini/config/plugins/ticket-workflow/skills/foreign-implementer/SKILL.md whole.' 'E')"
 bash_case deny implementer "the skill named in other words" \
 	"$(printf '%s\n' "pr-notifier antigravity launch --dir /r <<'E'" 'Read the skill at ~/.gemini/config/plugins/ticket-workflow/skills/foreign-implementer/SKILL.md whole.' 'E')"
+# The delimiter forms the Claude Code launch cases below loop over (#409): the
+# template's placeholder copied as written, and a suffix with a hyphen.
+for delim in 'LAUNCH_PROMPT_EOF_<suffix>' LAUNCH_PROMPT_EOF_a-9; do
+	bash_case deny implementer "a foreign launch's prompt delimited by $delim" \
+		"$(printf '%s\n' "\"\$HOME/.local/bin/pr-notifier\" antigravity launch --dir /r --name \"\$name\" <<'$delim'" \
+			'Read ~/.gemini/config/plugins/ticket-workflow/skills/foreign-implementer/SKILL.md whole, and follow it to work issue 7.' "$delim")"
+done
 bash_case allow implementer "a Claude Code helper that reads the foreign skill passes" \
 	"claude --bg 'Read plugins/ticket-workflow/skills/foreign-implementer/SKILL.md and list typos in it'"
 bash_case allow implementer "a wake of a foreign session" '"$HOME/.local/bin/pr-notifier" wake antigravity agy-0123abcd --pr o/r#7'
