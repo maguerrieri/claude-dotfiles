@@ -856,26 +856,30 @@ hooks_files() { # hooks_files <launch dir>: the workspace files that decide whic
 	# reads them. A .agents/plugins/plugins.json, which can register a plugin
 	# kept elsewhere (as a global one can, #400's live run): writing or
 	# changing one is a change, though the hooks of a plugin it registers
-	# aren't followed. And the files a hook's command most often runs
-	# (#449): every file under .agents/hooks/ and .agents/scripts/, and
-	# under each workspace plugin's hooks/ and scripts/. A symlink there is
-	# hashed by the file it names, or, naming no regular file, by its
-	# target's text; so is one of those directories that is itself a
-	# symlink, which isn't walked. agy wrote nothing under .agents/ in #392's probe turns
-	# (1.5.20), so a turn doesn't trip this on its own. A hook whose command
-	# runs a file anywhere else (the repo's own scripts/, a directory a
-	# symlink there names) is only as safe as that file: keep a gate inline,
-	# as #388's is.
+	# aren't followed. And every other file under .agents/, any of which a
+	# hook's command can run (#449's first option, which fails closed: a
+	# hook body beside hooks.json, as Codex's reproduction had it, or under
+	# hooks/ or scripts/), plus the hooks.json, hooks/ and scripts/ of a
+	# workspace plugin that is itself a symlink to a directory elsewhere,
+	# through that link, as agy loads them. A symlink is hashed by the file it
+	# names, or, naming no regular file (a directory, or nothing), by its
+	# target's text, and is never walked, so one naming / or a home
+	# directory can't hold a turn's start. agy wrote nothing under .agents/
+	# in #392's probe turns (1.5.20), so a turn doesn't trip this on its
+	# own. A hook whose command runs a file anywhere else (the repo's own
+	# scripts/, a directory a symlink there names) is only as safe as that
+	# file: keep a gate inline, as #388's is.
 	local a=$1/.agents
 	[ -d "$a" ] || { echo '[]'; return; }
 	(cd "$a" && shopt -s dotglob && {
 		for f in hooks.json plugins/plugins.json plugins/*/hooks.json; do
 			[ ! -f "$f" ] || printf '%s\n' "$f"
 		done
-		# A start directory that is a symlink is one entry, hashed by its
-		# target's text: never walked, so one naming / or a home directory
-		# can't hold a turn's start. Inside one, find doesn't follow links.
-		for d in hooks scripts plugins/*/hooks plugins/*/scripts; do
+		# find follows no link, so a symlinked directory is one entry. The
+		# loop reads a symlinked plugin's hooks/ and scripts/ through its
+		# link, and one of those that is a symlink is again one entry.
+		find . \( -type f -o -type l \) | sed 's|^\./||'
+		for d in plugins/*/hooks plugins/*/scripts; do
 			if [ -L "$d" ]; then printf '%s\n' "$d"
 			elif [ -d "$d" ]; then find "$d" \( -type f -o -type l \)
 			fi
