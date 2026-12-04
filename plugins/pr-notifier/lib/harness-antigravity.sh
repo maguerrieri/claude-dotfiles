@@ -34,9 +34,18 @@ spawner_path_antigravity() { # spawner_path_antigravity <handle> <spawner sessio
 		jq -r --arg s "$2" 'select(.spawner.session_id == $s) | .spawner.path // empty' 2>/dev/null
 }
 
+spawner_of_antigravity() { # spawner_of_antigravity <handle>: the session id that handle's launch record names as its spawner, if any
+	# A message wake's from= (cmd_wake): spawner only when the caller ran
+	# under this id.
+	env -u PR_NOTIFIER_AGY_TURN PR_NOTIFIER_CLI="$root/bin/pr-notifier" bash "$agy_runner" status "$1" 2>/dev/null |
+		jq -r '.spawner.session_id // empty' 2>/dev/null
+}
+
 deliver_antigravity() { # deliver_antigravity <key> <wake file>: the wake text, as the next turn's prompt, on stdin
-	# Its prompt is the notifier's rendered wake, never a caller's text, so
-	# it runs even from a notifier command started inside a turn: the turn's
-	# mark, which makes the runner refuse to deliver, is dropped here.
+	# Its prompt is the notifier's rendered wake, so it runs even from a
+	# notifier command started inside a turn: the turn's mark, which makes
+	# the runner refuse to deliver, is dropped here. The only caller's text
+	# it can carry is a message's, which cmd_wake never takes from inside a
+	# turn.
 	env -u PR_NOTIFIER_AGY_TURN PR_NOTIFIER_CLI="$root/bin/pr-notifier" bash "$agy_runner" deliver "${1#antigravity:}" <"$2"
 }

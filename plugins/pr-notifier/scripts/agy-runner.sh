@@ -33,6 +33,13 @@
 #                                    anything else failed
 #   agy-runner.sh turn <handle>      one turn, detached; never by hand
 #
+# And, for bin/pr-notifier's ping only:
+#   agy-runner.sh ping <handle> <kind>
+#                                    the ping's cleaned text on stdin: notes
+#                                    it on the running turn and prints the
+#                                    spawner to wake ({spawner, n}, JSON); 2
+#                                    when that handle has no turn running
+#
 # A handle is issued here, before the first turn, since agy reveals its
 # conversation id only once that turn is under way: agy-<8 hex>. Each turn is
 # `agy -p '' --input-format stream-json [--conversation <id>] --output-format
@@ -51,6 +58,8 @@
 # ~/.local/state/pr-notifier/antigravity). Per handle: record.json (the
 # launch record), lock/ (held by the runner running a turn, its pid inside),
 # pending (a wake came during the turn) and runner.log (one line a turn).
+# The one message text kept is a ping's, the child's own words to its
+# spawner, in the record's .pings (cmd_ping says why).
 #
 # Test seams: PR_NOTIFIER_AGY replaces agy; PR_NOTIFIER_CLI is the
 # pr-notifier the turn-end wake runs (bin/pr-notifier sets it);
@@ -148,6 +157,9 @@ edit_record() { # edit_record <handle> <jq args...>: rewrites the launch record 
 	done
 	jq "$@" "$f" >"$f.new.$$" && mv -f "$f.new.$$" "$f"
 	rc=$?
+	# A filter that failed (cmd_ping's, with no turn running) leaves its
+	# output behind; one that worked moved it already.
+	rm -f "$f.new.$$"
 	[ -z "$got" ] || rmdir "$l" 2>/dev/null
 	return "$rc"
 }
@@ -296,32 +308,38 @@ gh_guard() { # gh_guard <installed dir> <plugin state> <current root> <launch di
 	# gets command(gh api) only when agy's installed ticket-workflow reads
 	# match, its root hooks.json (agy's format) parses, carries a top-level
 	# "gh-api-guard" object that isn't disabled and has PreToolUse handlers,
-	# and is byte-identical to the current copy's root hooks.json, as is
-	# every file under the install's hooks/ (where a guard's logic may live;
-	# its scripts/ match already compared). The current copy must not be one
-	# the child can write: one at or under the launch directory (plugin_root's
-	# fallback) is no current copy here, as script_rules treats it. The guard
-	# denies every gh api call but the review loop's own; without it, gh api
-	# goes to agy's confirmation like any unlisted command. Prints current,
-	# or the first condition that failed: no-install, not-match,
-	# untrusted-root, unparsed, no-guard or stale.
+	# and is byte-identical to the current copy's root hooks.json; and the
+	# install's hooks/ (where a guard's logic may live; its scripts/ match
+	# already compared) holds the same files as the current copy's, each
+	# byte-identical, compared both ways, so an install missing the guard's
+	# own file isn't current. The current copy must not be one the child can
+	# write: one at or under the launch directory (plugin_root's fallback)
+	# is no current copy here, as script_rules treats it. The guard denies
+	# every gh api call but the review loop's own; without it, gh api goes
+	# to agy's confirmation like any unlisted command. Prints current, or
+	# the first condition that failed, in the README's order: no-install,
+	# not-match, no-current (no current copy to compare with), untrusted-root,
+	# unparsed (the install's hooks.json missing or not a JSON object),
+	# no-guard or stale.
 	local dir=$1 st=$2 root=$3 ws=$4 hj=$1/hooks.json real= f
 	[ -z "$root" ] || real=$(cd -P "$root" 2>/dev/null && pwd -P) || real=
 	if [ ! -d "$dir" ]; then echo no-install
 	elif [ "$st" != match ]; then echo not-match
-	elif [ -z "$real" ]; then echo stale
+	elif [ -z "$real" ]; then echo no-current
 	elif [ -n "$ws" ] && case $real/ in "$ws"/*) true ;; *) false ;; esac; then echo untrusted-root
-	elif [ ! -f "$hj" ]; then echo no-guard
-	elif ! jq -e 'type == "object"' "$hj" >/dev/null 2>&1; then echo unparsed
+	elif [ ! -f "$hj" ] || ! jq -e 'type == "object"' "$hj" >/dev/null 2>&1; then echo unparsed
 	elif ! jq -e '.["gh-api-guard"] | type == "object" and .enabled != false
 		and ((.PreToolUse // null) | type == "array" and length > 0)' "$hj" >/dev/null 2>&1; then echo no-guard
 	elif [ ! -f "$real/hooks.json" ] || ! cmp -s "$hj" "$real/hooks.json"; then echo stale
 	else
-		if [ -d "$dir/hooks" ]; then
-			while IFS= read -r f; do
-				cmp -s "$dir/hooks/$f" "$real/hooks/$f" || { echo stale; return; }
-			done < <(cd "$dir/hooks" && find . \( -type f -o -type l \) | sed 's|^\./||')
-		fi
+		# Every file either side's hooks/ has, compared with the other's: one
+		# missing on a side fails cmp as a difference does.
+		while IFS= read -r f; do
+			[ -n "$f" ] || continue
+			cmp -s "$dir/hooks/$f" "$real/hooks/$f" || { echo stale; return; }
+		done < <(for f in "$dir/hooks" "$real/hooks"; do
+			[ ! -d "$f" ] || (cd "$f" && find . \( -type f -o -type l \) | sed 's|^\./||')
+		done | LC_ALL=C sort -u)
 		echo current
 	fi
 }
@@ -359,8 +377,12 @@ script_rules() { # script_rules <handle>: an allow rule per ticket-workflow scri
 	# notifier's stable path, for the child's own waits and subscriptions
 	# only: never its antigravity commands, through which a child could start
 	# a turn under rules of its own choosing or with a prompt of its own
-	# (refuse_in_turn), nor wake, which carries no text and is left to agy's
-	# reviewers, as a Claude child's is to its own permission mode.
+	# (refuse_in_turn), nor wake, which the notifier refuses to carry text
+	# from inside a turn and whose textless form is left to agy's reviewers,
+	# as a Claude child's is to its own permission mode.
+	# And ping (#392's message edge): the child's pings to its spawner, which
+	# the notifier takes only from inside a running turn, its spawner from
+	# the turn's own record, never from the command line.
 	# The rules name only a root's real path, never a name a symlink could
 	# later point elsewhere, and a root whose name sits under the launch
 	# directory is skipped as well as one whose real path does.
@@ -384,7 +406,7 @@ script_rules() { # script_rules <handle>: an allow rule per ticket-workflow scri
 	done
 	# Not status, which lists every session's records, nor the antigravity
 	# commands or wake (above).
-	for f in wait unwait subscribe unsubscribe; do
+	for f in wait unwait subscribe unsubscribe ping; do
 		echo "command($HOME/.local/bin/pr-notifier $f)"
 	done
 }
@@ -801,11 +823,21 @@ spawner_wake() { # spawner_wake <handle> <result>: wakes the session's spawner w
 	# when nothing would ever retry it, so it goes again, twice at most.
 	# One that was queued and failed only coalesces with itself, and
 	# waits out any backoff the first set.
-	local h=$1 result=$2 sp cfg out wrc tries=0
+	# It says which pings the turn sent (pinged=, from .last.pings, which the
+	# turn's end moved from .turn) and the newest the session ever sent
+	# (.last_ping), so the spawner needn't know whether a ping's own wake
+	# landed first.
+	local h=$1 result=$2 sp cfg out wrc tries=0 pinged lk la
+	local last=()
 	sp=$(jq -r '.spawner.session_id // empty' "$(record "$h")")
 	cfg=$(jq -r '.spawner.config_dir // empty' "$(record "$h")")
+	pinged=$(jq -r '(.last.pings // []) | if length == 0 then "none" else join(",") end' "$(record "$h")")
+	lk=$(jq -r '.last_ping.kind // empty' "$(record "$h")")
+	la=$(jq -r '.last_ping.at // empty' "$(record "$h")")
+	[ -z "$lk" ] || last=(--last-ping "$lk" --last-ping-at "$la")
 	while :; do
-		out=$(run_cli "$cfg" wake claude "$sp" --turn-ended "antigravity:$h" --result "$result" 2>&1)
+		out=$(run_cli "$cfg" wake claude "$sp" --turn-ended "antigravity:$h" --result "$result" \
+			--pinged "$pinged" ${last[@]+"${last[@]}"} 2>&1)
 		wrc=$?
 		tries=$((tries + 1))
 		case $wrc in 0 | 75 | 69 | 2) break ;; esac
@@ -817,20 +849,38 @@ spawner_wake() { # spawner_wake <handle> <result>: wakes the session's spawner w
 }
 
 hooks_files() { # hooks_files <launch dir>: the workspace files that decide which hooks agy runs, as a JSON array of {path, sha256} by path
-	# Just the paths agy loads hooks from: .agents/hooks.json and each
-	# workspace plugin's root hooks.json (.agents/plugins/<name>/hooks.json),
-	# read through a symlink at those paths, as agy reads them. And a
-	# .agents/plugins/plugins.json, which can register a plugin kept
-	# elsewhere (as a global one can, #400's live run): writing or changing
-	# one is a change, though the hooks of a plugin it registers aren't
-	# followed. Nothing else: a hook whose command runs another workspace
-	# file is only as safe as that file (keep a gate inline, as #388's is).
-	local a=$1/.agents f
+	# The paths agy loads hooks from: .agents/hooks.json and each workspace
+	# plugin's root hooks.json (.agents/plugins/<name>/hooks.json, a
+	# dot-named <name> included, whether or not agy loads one: recording
+	# more only fails closed), read through a symlink at those paths, as agy
+	# reads them. A .agents/plugins/plugins.json, which can register a plugin
+	# kept elsewhere (as a global one can, #400's live run): writing or
+	# changing one is a change, though the hooks of a plugin it registers
+	# aren't followed. And the files a hook's command most often runs
+	# (#449): every file under .agents/hooks/ and .agents/scripts/, and
+	# under each workspace plugin's hooks/ and scripts/. A symlink there is
+	# hashed by the file it names, or, naming no regular file, by its
+	# target's text. agy wrote nothing under .agents/ in #392's probe turns
+	# (1.5.20), so a turn doesn't trip this on its own. A hook whose command
+	# runs a file anywhere else (the repo's own scripts/, a directory a
+	# symlink there names) is only as safe as that file: keep a gate inline,
+	# as #388's is.
+	local a=$1/.agents
 	[ -d "$a" ] || { echo '[]'; return; }
-	(cd "$a" && for f in hooks.json plugins/plugins.json plugins/*/hooks.json; do
-		[ -f "$f" ] || continue
-		printf '%s\t%s\n' "$f" "$(shasum -a 256 <"$f" 2>/dev/null | cut -d' ' -f1)"
-	done) | LC_ALL=C sort | jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {path: .[0], sha256: .[1]})'
+	(cd "$a" && shopt -s dotglob && {
+		for f in hooks.json plugins/plugins.json plugins/*/hooks.json; do
+			[ ! -f "$f" ] || printf '%s\n' "$f"
+		done
+		for d in hooks scripts plugins/*/hooks plugins/*/scripts; do
+			[ ! -d "$d" ] || find -H "$d" \( -type f -o -type l \)
+		done
+	} | LC_ALL=C sort -u | while IFS= read -r f; do
+		if [ -f "$f" ]; then
+			printf '%s\t%s\n' "$f" "$(shasum -a 256 <"$f" 2>/dev/null | cut -d' ' -f1)"
+		else
+			printf '%s\tlink:%s\n' "$f" "$(readlink "$f" | shasum -a 256 | cut -d' ' -f1)"
+		fi
+	done) | jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {path: .[0], sha256: .[1]})'
 }
 
 refuse_hooks() { # refuse_hooks <handle> <changes>: records a turn refused for its workspace's hooks, frees the lock, and wakes the spawner the first time
@@ -945,12 +995,14 @@ cmd_trust() { # trust <handle>: records the workspace's hooks as they are now, o
 	# A legitimate change (the repo's own hooks updated by a pull, say) needs
 	# this before the session's next turn runs. It's for the spawner on the
 	# owner's word, or the owner, never on the child's ask: a child that
-	# planted a hook would ask for exactly this. Refused inside a turn.
+	# planted a hook would ask for exactly this. Refused inside a turn, and
+	# while one runs (#449): it would record whatever that turn just wrote.
 	local h=${1:-} cur changes
 	[ $# -eq 1 ] || usage
 	known "$h" || fail "no Antigravity session has the handle '$h'"
 	jq -e 'type == "object"' "$(record "$h")" >/dev/null 2>&1 || fail "$h's launch record can't be read"
 	private_state || fail "$state can't be made private"
+	! holder_live "$h" || fail "$h has a turn running: review its hooks and trust them once it has ended"
 	cur=$(hooks_files "$(jq -r '.dir' "$(record "$h")")")
 	changes=$(hooks_changes "$h" "$cur")
 	edit_record "$h" --argjson c "$cur" --arg at "$(now_iso)" '.hooks = {files: $c, recorded_at: $at}' ||
@@ -958,6 +1010,46 @@ cmd_trust() { # trust <handle>: records the workspace's hooks as they are now, o
 	log "$h" "trust changes=$(printf '%s' "${changes:-none}" | head -c 300 | jq -Rrs '@json')"
 	echo "$h: its workspace hooks are recorded as they are now (${changes:-no change since the last record})"
 	jq -r '.[] | "  .agents/\(.path) sha256:\(.sha256)"' <<<"$cur"
+}
+
+cmd_ping() { # ping <handle> <kind>: the cleaned text on stdin; notes the ping on the running turn and prints {spawner, n}
+	# bin/pr-notifier's ping runs this, with the handle from the turn's mark
+	# and the mark dropped, so a call with the mark set (an agent's own) is
+	# refused (refuse_in_turn, at the dispatch below). The turn must be
+	# running: a live runner, or the agy it started, holds the lock, and the
+	# record has a turn, which the edit checks as it writes. The kind goes on
+	# the turn (.turn.pings, which its end moves to .last, and spawner_wake
+	# passes on as pinged=) and as the newest ping (.last_ping, which outlives
+	# the turn). The text goes in .pings, the last ten, the one message text
+	# kept here: a ping relayed to a live spawner can't carry it (a relay's
+	# model copies the wake, and #354 keeps free text out of its prompt), so
+	# the spawner reads it here, with status. It arrives cleaned as the wake
+	# prompt's quotes are (lib/text.jq), so status prints no control
+	# character of it.
+	local h=${1:-} kind=${2:-} at f rc
+	[ $# -eq 2 ] || usage
+	case $kind in pushed | done | blocked | filed | resumed | merged | declined) ;;
+	*) echo "failed: '$kind' isn't a ping kind"; exit 2 ;;
+	esac
+	known "$h" || { echo "failed: no Antigravity session has the handle '$h'"; exit 2; }
+	private_state || fail "$state can't be made private"
+	jq -e 'type == "object"' "$(record "$h")" >/dev/null 2>&1 || fail "$h's launch record can't be read"
+	holder_live "$h" || { echo "failed: $h has no turn running"; exit 2; }
+	# The text goes to jq from a file in the private state directory, never
+	# in a command line.
+	f=$state/$h/ping.$$
+	(umask 077 && cat >"$f") || { rm -f "$f"; fail "can't keep its text"; }
+	at=$(now_iso)
+	edit_record "$h" --arg k "$kind" --arg at "$at" --rawfile t "$f" '
+		if .turn == null then error("no turn running") else . end
+		| .turn.pings = ((.turn.pings // []) + [$k])
+		| .last_ping = {kind: $k, at: $at, n: .turn.n}
+		| .pings = (((.pings // []) + [{kind: $k, at: $at, n: .turn.n, text: $t}]) | .[-10:])' 2>/dev/null
+	rc=$?
+	rm -f "$f"
+	[ "$rc" -eq 0 ] || { echo "failed: $h has no turn running"; exit 2; }
+	log "$h" "ping n=$(jq -r '.last_ping.n' "$(record "$h")") kind=$kind"
+	jq -c '{spawner, n: .last_ping.n}' "$(record "$h")"
 }
 
 cmd_adopt() { # adopt <handle> [--spawner <session id> [--spawner-root <dir>]]: a session takes over as the one its turn ends wake
@@ -1005,5 +1097,6 @@ trust) shift; refuse_in_turn trust; cmd_trust "$@" ;;
 known) shift; [ $# -eq 1 ] && known "$1" ;;
 deliver) shift; cmd_deliver "$@" ;;
 turn) shift; cmd_turn "$@" ;;
+ping) shift; refuse_in_turn ping; cmd_ping "$@" ;;
 *) usage ;;
 esac
