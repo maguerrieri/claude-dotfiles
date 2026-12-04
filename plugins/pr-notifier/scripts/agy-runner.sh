@@ -67,7 +67,8 @@
 # where the installed ticket-workflow plugin is read; PR_NOTIFIER_AGY_START_WAIT
 # is how many seconds a deliver or launch waits for its turn to start (60);
 # PR_NOTIFIER_AGY_TMP_OK allows a state directory under /tmp (a Linux CI's
-# temp directory).
+# temp directory); PR_NOTIFIER_AGY_HOOKS_MAX is the most files the hooks
+# record lists under .agents/ (2000).
 set -uo pipefail
 
 self=${BASH_SOURCE[0]}
@@ -80,6 +81,8 @@ start_wait=${PR_NOTIFIER_AGY_START_WAIT:-60}
 case $start_wait in '' | *[!0-9]*) start_wait=60 ;; esac
 wake_retry=${PR_NOTIFIER_AGY_WAKE_RETRY:-20} # seconds between tries of a failed turn-end wake
 case $wake_retry in '' | *[!0-9]*) wake_retry=20 ;; esac
+hooks_max=${PR_NOTIFIER_AGY_HOOKS_MAX:-2000} # the most files hooks_files lists under .agents/
+case $hooks_max in '' | *[!0-9]*) hooks_max=2000 ;; esac
 # Every turn's allow list, before --allow's and the script rules (the
 # owner's decision on #408): git, and the gh subcommands a ticket-workflow
 # child runs (the README's *What the rules approve* names the step each
@@ -105,6 +108,13 @@ rule_re='^[a-z_]+\(.{1,200}\)$' # a permission rule, such as command(npm test)
 session_vars=(CLAUDE_SESSION_ID CLAUDE_CODE_SESSION_ID CLAUDE_CODE_MESSAGING_SOCKET
 	CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_BRIDGE_SESSION_ID CLAUDE_CODE_CHILD_SESSION
 	CLAUDE_CODE_SESSION_ATTENDED CLAUDE_PID CLAUDECODE CLAUDE_JOB_DIR PR_NOTIFIER_AGY_TURN)
+# Nor, in a turn, a GitHub Enterprise token (Codex's security review of
+# ddf9b7d): gh sends one to any host that isn't github.com, so a child's
+# allowed `gh pr view -R <host>/…` or `gh-rest-list.sh --hostname <host>`
+# would hand it to a host the child names. A child on an Enterprise host
+# signs in with gh's own store (`gh auth login --hostname`), whose token gh
+# sends to that host alone.
+turn_unset_vars=(GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN)
 
 usage() {
 	sed -n '/^#   pr-notifier antigravity launch/,/^#   in the default root\./p' "$self" | sed 's/^#//' >&2
@@ -520,6 +530,7 @@ dur() { # dur <value>: seconds, from a whole number of seconds or a number with 
 
 cmd_launch() {
 	local dir= name= spawner=${CLAUDE_CODE_SESSION_ID:-} pt=3600 plugin_root=${CLAUDE_TICKET_WORKFLOW_ROOT:-} cfg h pid rc rule why st sroot=
+	local hk
 	local rules
 	rules=()
 	while [ $# -gt 0 ]; do
@@ -581,6 +592,7 @@ cmd_launch() {
 	[ -z "$sroot" ] || [ -n "$spawner" ] || fail "--spawner-root needs a spawner"
 	cfg=$(spawner_cfg "$spawner" "$sroot")
 	private_state || fail "$state can't be made private (mode 700, this user's, not a symlink, not under /tmp)"
+	hk=$(hooks_files "$dir") || fail "its workspace's .agents/ can't be recorded: $hk"
 	h=agy-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
 	[[ $h =~ ^agy-[0-9a-f]{8}$ ]] || fail "can't make a handle"
 	(umask 077 && mkdir "$state/$h") || fail "can't make $state/$h"
@@ -588,7 +600,7 @@ cmd_launch() {
 		--arg sppath "$(spawner_path "$spawner")" \
 		--arg pr "$plugin_root" --argjson pt "$pt" --arg at "$(now_iso)" \
 		--argjson d "$(printf '%s\n' "${default_allow[@]}" | jq -Rsc 'split("\n") | map(select(. != ""))')" \
-		--argjson hk "$(hooks_files "$dir")" \
+		--argjson hk "$hk" \
 		--args '{handle: $h, name: $name, dir: $dir, conversation_id: null,
 		         spawner: (if $sp == "" then null else {session_id: $sp, config_dir: (if $cfg == "" then null else $cfg end),
 		                                                path: (if $sppath == "" then null else $sppath end)} end),
@@ -696,7 +708,10 @@ cmd_turn() {
 	# turn N+1. A turn whose hooks differ is refused before agy starts. A
 	# record from before this check takes its hooks as they are now.
 	dir=$(jq -r '.dir' "$(record "$h")")
-	cur=$(hooks_files "$dir")
+	if ! cur=$(hooks_files "$dir"); then
+		refuse_hooks "$h" "its workspace's .agents/ couldn't be checked ($cur); fix that, then: pr-notifier antigravity trust $h"
+		exit 1
+	fi
 	if jq -e '.hooks == null' "$(record "$h")" >/dev/null 2>&1; then
 		edit_record "$h" --argjson c "$cur" --arg at "$(now_iso)" '.hooks = {files: $c, recorded_at: $at}'
 	fi
@@ -706,7 +721,7 @@ cmd_turn() {
 	# spawner again.
 	changes=$(hooks_changes "$h" "$cur") || changes="its hooks record couldn't be compared"
 	if [ -n "$changes" ]; then
-		refuse_hooks "$h" "$changes"
+		refuse_hooks "$h" "its workspace's .agents/, which holds its hooks, changed since it was recorded ($changes); review it, then: pr-notifier antigravity trust $h"
 		exit 1
 	fi
 	if jq -e '.hooks.refused_at != null' "$(record "$h")" >/dev/null 2>&1; then
@@ -757,7 +772,7 @@ Session handle: $h"
 	args=(-p '' --input-format stream-json --output-format stream-json --print-timeout "${pt}s" --settings "$settings")
 	[ -z "$conv" ] || args+=(--conversation "$conv")
 	local env_cmd=(env) v
-	for v in "${session_vars[@]}"; do env_cmd+=(-u "$v"); done
+	for v in "${session_vars[@]}" "${turn_unset_vars[@]}"; do env_cmd+=(-u "$v"); done
 	env_cmd+=("PR_NOTIFIER_AGY_TURN=$h") # refuse_in_turn
 	# agy's own print timeout ends the turn; a hard stop five minutes past it
 	# keeps a hung agy from holding the conversation for good. Every step
@@ -848,7 +863,11 @@ spawner_wake() { # spawner_wake <handle> <result>: wakes the session's spawner w
 	case $wrc in 0) echo delivered ;; 75) echo queued ;; 69) echo dropped ;; *) echo failed ;; esac
 }
 
-hooks_files() { # hooks_files <launch dir>: the workspace files that decide which hooks agy runs, as a JSON array of {path, sha256} by path
+hooks_walk() { # hooks_walk <start>: every file and symlink under <start>, one a line, through no link below it; a name with a control character prints /cntrl in its place, unwalked
+	find "$1" \( -name '*[[:cntrl:]]*' -exec printf '%s\n' /cntrl \; -prune \) -o \( -type f -o -type l \) -print
+}
+
+hooks_files() ( # hooks_files <launch dir>: the workspace files that decide which hooks agy runs, as a JSON array of {path, sha256} by path; or why they can't be listed, and status 1
 	# The paths agy loads hooks from: .agents/hooks.json and each workspace
 	# plugin's root hooks.json (.agents/plugins/<name>/hooks.json, a
 	# dot-named <name> included, whether or not agy loads one: recording
@@ -859,41 +878,57 @@ hooks_files() { # hooks_files <launch dir>: the workspace files that decide whic
 	# aren't followed. And every other file under .agents/, any of which a
 	# hook's command can run (#449's first option, which fails closed: a
 	# hook body beside hooks.json, as Codex's reproduction had it, or under
-	# hooks/ or scripts/), plus the hooks.json, hooks/ and scripts/ of a
-	# workspace plugin that is itself a symlink to a directory elsewhere,
-	# through that link, as agy loads them. A symlink is hashed by the file it
-	# names, or, naming no regular file (a directory, or nothing), by its
-	# target's text, and is never walked, so one naming / or a home
-	# directory can't hold a turn's start. agy wrote nothing under .agents/
-	# in #392's probe turns (1.5.20), so a turn doesn't trip this on its
-	# own. A hook whose command runs a file anywhere else (the repo's own
-	# scripts/, a directory a symlink there names) is only as safe as that
-	# file: keep a gate inline, as #388's is.
-	local a=$1/.agents
-	[ -d "$a" ] || { echo '[]'; return; }
-	(cd "$a" && shopt -s dotglob && {
+	# hooks/ or scripts/), and every file of a workspace plugin that is a
+	# symlink to a directory elsewhere (or of every plugin, when
+	# .agents/plugins is one), read through that link, as agy loads it; so
+	# is all of .agents when it is a symlink itself. Any other symlink is
+	# hashed by the file it names, or, naming no regular file (a directory,
+	# or nothing), by its target's text, and is never walked. A listing that
+	# can't be trusted is no listing, and its caller refuses: more than
+	# hooks_max files (a link to / or a home directory, say, whose walk would
+	# hold a turn's start), a name with a control character (which a
+	# line-per-file list can't carry), or a file or directory this user
+	# can't read. agy wrote nothing under .agents/ in #392's probe turns
+	# (1.5.20), so a turn doesn't trip this on its own. A hook whose command
+	# runs a file anywhere else (the repo's own scripts/, a directory a
+	# symlink there names) is only as safe as that file: keep a gate inline,
+	# as #388's is.
+	a=$1/.agents
+	[ -d "$a" ] || { echo '[]'; exit 0; }
+	err=$(mktemp "$state/.hooks-err.XXXXXX") || { echo "a scratch file in $state can't be made"; exit 1; }
+	trap 'rm -f "$err"' EXIT
+	list=$({ cd "$a" && shopt -s dotglob && {
 		for f in hooks.json plugins/plugins.json plugins/*/hooks.json; do
 			[ ! -f "$f" ] || printf '%s\n' "$f"
 		done
-		# find follows no link, so a symlinked directory is one entry. The
-		# loop reads a symlinked plugin's hooks/ and scripts/ through its
-		# link, and one of those that is a symlink is again one entry.
-		find . \( -type f -o -type l \) | sed 's|^\./||'
-		for d in plugins/*/hooks plugins/*/scripts; do
-			if [ -L "$d" ]; then printf '%s\n' "$d"
-			elif [ -d "$d" ]; then find "$d" \( -type f -o -type l \)
+		hooks_walk . | sed 's|^\./||'
+		for f in plugins/*; do
+			if { [ -L plugins ] || [ -L "$f" ]; } && [ -d "$f" ]; then
+				hooks_walk "$f/." | sed 's|/\./|/|'
 			fi
 		done
-	} | LC_ALL=C sort -u | while IFS= read -r f; do
+	}; } 2>"$err" | head -n "$((hooks_max + 1))")
+	# Counted before duplicates go: past the cap the list was cut short.
+	[ -z "$list" ] || [ "$(grep -c '' <<<"$list")" -le "$hooks_max" ] || { echo "more than $hooks_max files under .agents/"; exit 1; }
+	case $'\n'$list$'\n' in *$'\n'/cntrl$'\n'*) echo "a name under .agents/ has a control character"; exit 1 ;; esac
+	[ ! -s "$err" ] || { echo "part of .agents/ couldn't be listed: $(head -n 1 "$err" | tr -d '[:cntrl:]' | cut -c1-200)"; exit 1; }
+	cd "$a" || { echo ".agents/ can't be entered"; exit 1; }
+	tsv=
+	while IFS= read -r f; do
+		[ -n "$f" ] || continue
 		if [ -f "$f" ]; then
-			printf '%s\t%s\n' "$f" "$(shasum -a 256 <"$f" 2>/dev/null | cut -d' ' -f1)"
+			s=$(shasum -a 256 2>/dev/null <"$f") && [ -n "$s" ] || { echo "can't read .agents/$f"; exit 1; }
+			s=${s%% *}
 		else
-			printf '%s\tlink:%s\n' "$f" "$(readlink "$f" | shasum -a 256 | cut -d' ' -f1)"
+			s=$(readlink "$f" | shasum -a 256)
+			s=link:${s%% *}
 		fi
-	done) | jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {path: .[0], sha256: .[1]})'
-}
+		tsv=$tsv$f$'\t'$s$'\n'
+	done <<<"$(LC_ALL=C sort -u <<<"$list")"
+	printf '%s' "$tsv" | jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {path: .[0], sha256: .[1]})'
+)
 
-refuse_hooks() { # refuse_hooks <handle> <changes>: records a turn refused for its workspace's hooks, frees the lock, and wakes the spawner the first time
+refuse_hooks() { # refuse_hooks <handle> <why>: records a turn refused for its workspace's hooks, frees the lock, and wakes the spawner the first time
 	# The turn counts, with result refused, so a deliver reads it as a
 	# failure with the reason (wait_start) and the spawner's wake says what
 	# happened. Only the first refusal since the hooks were last recorded
@@ -901,16 +936,15 @@ refuse_hooks() { # refuse_hooks <handle> <changes>: records a turn refused for i
 	# would wake it again for the same change. A pending flag stays: the
 	# notifier still holds the events that set it and retries them, and the
 	# next turn that runs consumes it at its end.
-	local h=$1 changes=$2 at first word=none n
+	local h=$1 why=$2 at first word=none n
 	at=$(now_iso)
 	first=$(jq -r '.hooks.refused_at == null' "$(record "$h")")
-	edit_record "$h" --arg at "$at" \
-		--arg why "its workspace's hooks changed since they were recorded ($changes); review them, then: pr-notifier antigravity trust $h" \
+	edit_record "$h" --arg at "$at" --arg why "$why" \
 		'.turns = ((.turns // 0) + 1)
 		 | .last = {n: .turns, started_at: $at, init_at: null, ended_at: $at, rc: null, result: "refused", error: $why}
 		 | .turn = null | .hooks.refused_at = (.hooks.refused_at // $at)'
 	n=$(jq -r '.last.n' "$(record "$h")")
-	log "$h" "turn-refused n=$n reason=hooks-changed changes=$(printf '%s' "$changes" | head -c 300 | jq -Rrs '@json')"
+	log "$h" "turn-refused n=$n reason=hooks why=$(printf '%s' "$why" | head -c 300 | jq -Rrs '@json')"
 	rm -rf "$state/$h/lock"
 	trap - EXIT
 	if [ "$first" = true ] && [ -n "$(jq -r '.spawner.session_id // empty' "$(record "$h")")" ]; then
@@ -1013,7 +1047,7 @@ cmd_trust() { # trust <handle>: records the workspace's hooks as they are now, o
 	jq -e 'type == "object"' "$(record "$h")" >/dev/null 2>&1 || fail "$h's launch record can't be read"
 	private_state || fail "$state can't be made private"
 	! holder_live "$h" || fail "$h has a turn running: review its hooks and trust them once it has ended"
-	cur=$(hooks_files "$(jq -r '.dir' "$(record "$h")")")
+	cur=$(hooks_files "$(jq -r '.dir' "$(record "$h")")") || fail "its workspace's .agents/ can't be recorded: $cur"
 	changes=$(hooks_changes "$h" "$cur")
 	edit_record "$h" --argjson c "$cur" --arg at "$(now_iso)" '.hooks = {files: $c, recorded_at: $at}' ||
 		fail "can't write its launch record"
