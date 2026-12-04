@@ -4386,7 +4386,7 @@ jq --arg s "$SID" '.pending[$s] = {first_at: 1, events: [
 	{kind: "comment", key: "c:1", pr: "o/r#7", at: "2026-11-01T00:00:00Z", url: "https://github.com/o/r/pull/7#issuecomment-1", details: {}},
 	{kind: "mailbox", key: "mailbox:1", at: "2026-11-01T00:00:01Z", details: {}}]}' \
 	"$PR_NOTIFIER_HOME/state.json" >"$tmp/st" && mv "$tmp/st" "$PR_NOTIFIER_HOME/state.json"
-rendered=$(jq -r --arg s "$SID" --argjson quote true --argjson cap 500 --argjson budget 4000 -f "$plugin/lib/wake.jq" "$PR_NOTIFIER_HOME/state.json")
+rendered=$(jq -r --arg s "$SID" --argjson quote true --argjson cap 500 --argjson budget 4000 --argjson relayed false -f "$plugin/lib/wake.jq" "$PR_NOTIFIER_HOME/state.json")
 record yes 'with a PR event: the GitHub header' "$(printf '%s\n' "$rendered" | head -n 1 | grep -q '^pr-notifier wake v1: GitHub activity on PRs' && echo yes || echo no)"
 record yes 'which says what the direct lines after the PR blocks mean' \
 	"$(printf '%s\n' "$rendered" | head -n 1 | grep -q 'handle only what is new\. The mailbox and turn-ended lines after them are wakes of their own: a mailbox line means' && echo yes || echo no)"
@@ -4398,7 +4398,7 @@ rendered=$(jq --arg s "$SID" '.pending[$s].events = [
 	{kind: "mailbox", key: "mailbox:1", at: "2026-11-01T00:00:01Z", details: {}},
 	{kind: "usage-reset", key: "usage-reset:u", at: "2026-11-01T00:00:03Z",
 	 details: {limit: "five_hour", reset: "2026-11-01T00:00:00Z", cut: "2026-10-31T20:00:00Z"}}]' "$PR_NOTIFIER_HOME/state.json" |
-	jq -r --arg s "$SID" --argjson quote true --argjson cap 500 --argjson budget 4000 -f "$plugin/lib/wake.jq")
+	jq -r --arg s "$SID" --argjson quote true --argjson cap 500 --argjson budget 4000 --argjson relayed false -f "$plugin/lib/wake.jq")
 record "yes|mailbox at=2026-11-01T00:00:01Z|usage-reset limit=five_hour reset=2026-11-01T00:00:00Z cut=2026-10-31T20:00:00Z" \
 	'a mailbox wake with a usage-reset: the mailbox header, saying what the usage-reset line means' \
 	"$(printf '%s\n' "$rendered" | head -n 1 | grep -q '^pr-notifier wake v1: your mailbox changed\..*The usage-reset line after them means' && echo yes || echo no)|$(printf '%s\n' "$rendered" | sed -n '2,3p' | paste -sd'|' -)"
