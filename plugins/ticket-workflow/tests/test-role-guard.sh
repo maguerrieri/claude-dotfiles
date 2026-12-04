@@ -483,6 +483,13 @@ record allow "subagent --antigravity, a tab, show" "$(decide_raw planner "$(jq -
 # the subcommand unindented joins them into a single word, no option.)
 record deny "subagent --antigravity, a line continuation, pin" "$(decide_raw planner "$(jq -n --arg sid "$sid" --arg c "bash \"$R\" --antigravity\\"$'\n'"  pin implementer" '{session_id: $sid, agent_id: "a1", tool_name: "Bash", tool_input: {command: $c}}')" )"
 record deny "subagent --anti, a line continuation, gravity unpin" "$(decide_raw planner "$(jq -n --arg sid "$sid" --arg c "bash \"$R\" --anti\\"$'\n'"gravity unpin" '{session_id: $sid, agent_id: "a1", tool_name: "Bash", tool_input: {command: $c}}')" )"
+# A word spelled --antigravity that is a redirection's target is no option:
+# the shell sends output to a file of that name and passes the script only the
+# subcommand, so these write.
+for c in "bash \"$R\" >--antigravity unpin" "bash \"$R\" > --antigravity unpin" "bash \"$R\" >--antigravity >--antigravity pin implementer"; do
+	record deny "subagent: $c" "$(decide_raw planner "$(jq -n --arg sid "$sid" --arg c "$c" '{session_id: $sid, agent_id: "a1", tool_name: "Bash", tool_input: {command: $c}}')" )"
+done
+record allow "subagent --antigravity show, output redirected" "$(decide_raw planner "$(jq -n --arg sid "$sid" --arg c "bash \"$R\" --antigravity show >out.txt" '{session_id: $sid, agent_id: "a1", tool_name: "Bash", tool_input: {command: $c}}')" )"
 record allow "subagent --antigravity, a line continuation, show" "$(decide_raw planner "$(jq -n --arg sid "$sid" --arg c "bash \"$R\" --antigravity\\"$'\n'"  show" '{session_id: $sid, agent_id: "a1", tool_name: "Bash", tool_input: {command: $c}}')" )"
 record allow "subagent --antigravityx is no option of the script's" "$(decide_raw planner "$(jq -n --arg sid "$sid" --arg c "bash \"$R\" --antigravityx pin" '{session_id: $sid, agent_id: "a1", tool_name: "Bash", tool_input: {command: $c}}')" )"
 record allow "subagent path then --antigravity alone" "$(decide_raw planner "$(jq -n --arg sid "$sid" --arg c "grep -c x \"$R\" --antigravity" '{session_id: $sid, agent_id: "a1", tool_name: "Bash", tool_input: {command: $c}}')" )"
