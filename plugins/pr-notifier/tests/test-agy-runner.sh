@@ -73,6 +73,8 @@ if [ -n "$conv" ] && [ -f "$STUB/agy.unknown" ]; then
 	exit 1
 fi
 [ -n "$conv" ] || conv=c0ffee00-0000-4000-8000-00000000000$n
+# $STUB/agy.badid: an init whose id the runner's pattern refuses.
+[ ! -f "$STUB/agy.badid" ] || conv=bad_id_$n
 # $STUB/agy.slow: seconds before anything is printed; $STUB/agy.noise: lines
 # printed before init; $STUB/agy.noinit: no init event at all.
 [ ! -f "$STUB/agy.slow" ] || sleep "$(cat "$STUB/agy.slow")"
@@ -232,9 +234,20 @@ record '' "agy gets none of the launching session's variables" \
 release 1
 settled "$h" 1
 record "cfg=$tmp/root2" 'and the turn-end wake runs in the spawner root' "$(sed 's/.*|\(cfg=[^|]*\)|.*/\1/' "$STUB/cli.log")"
-h=$(CLAUDE_CONFIG_DIR=$HOME/.claude launch --spawner "$SID")
+h=$(CLAUDE_CONFIG_DIR=$HOME/.claude CLAUDE_CODE_SESSION_ID=$SID launch --spawner "$SID")
 record null 'the default root set explicitly counts as unset' "$(rec "$h" '.spawner.config_dir')"
 release 2
+settled "$h" 1
+# A --spawner other than the caller isn't in the caller's root.
+SID3=cccccccc-1111-2222-3333-444444444444
+h=$(CLAUDE_CONFIG_DIR=$tmp/root2 CLAUDE_CODE_SESSION_ID=$SID launch --spawner "$SID3")
+record "$SID3|null" "launch --spawner naming another session: the default root, not the caller's" "$(rec "$h" '"\(.spawner.session_id)|\(.spawner.config_dir)"')"
+release 3
+settled "$h" 1
+mkdir -p "$tmp/root3"
+h=$(CLAUDE_CONFIG_DIR=$tmp/root2 CLAUDE_CODE_SESSION_ID=$SID launch --spawner "$SID3" --spawner-root "$tmp/root3")
+record "$SID3|$tmp/root3" 'and with --spawner-root, that root' "$(rec "$h" '"\(.spawner.session_id)|\(.spawner.config_dir)"')"
+release 4
 settled "$h" 1
 
 # Refusals.
@@ -451,6 +464,45 @@ printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/
 record "0|$((n0 + 2))" 'once that agy ends, the next wake takes the conversation over' "$?|$(turns)"
 release "$((n0 + 2))"
 settled "$h" "$(rec "$h" '.turns')"
+# A plain SIGTERM (wait_start's stop) runs the runner's EXIT trap, which
+# keeps the lock while its agy still runs.
+n0=$(turns)
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+record 0 'another turn starts' "$?"
+kill -TERM "$(cat "$state/$h/lock/pid")" 2>/dev/null
+sleep 1
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+record "75|$((n0 + 1))|yes" 'its runner ended by SIGTERM, its agy alive: the lock kept, 75, and no second agy' \
+	"$?|$(turns)|$([ -d "$state/$h/lock" ] && echo yes || echo no)"
+release "$((n0 + 1))"
+i=0
+while [ -n "$(pgrep -f "$tmp/bin/agy" 2>/dev/null)" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+record "0|$((n0 + 2))" 'and once it ends, the next wake takes the conversation over' "$?|$(turns)"
+release "$((n0 + 2))"
+settled "$h" "$(rec "$h" '.turns')"
+# A pid another process took since (a reboot) holds nothing: another
+# handle's runner, or an agy younger than the file that names it.
+bash -c 'exec -a "bash /x/agy-runner.sh turn agy-00000000" sleep 30' &
+other=$!
+mkdir "$state/$h/lock"
+echo "$other" >"$state/$h/lock/pid"
+sleep 0.5
+record false "another handle's runner at the lock's pid: not running" "$(bash "$runner" status "$h" | jq '.running')"
+kill "$other" 2>/dev/null
+echo 999999 >"$state/$h/lock/pid"
+bash -c 'exec -a agy-fake sleep 30' &
+other=$!
+echo "$other" >"$state/$h/lock/agy-pid"
+touch -t 202001010000 "$state/$h/lock/agy-pid"
+sleep 0.5
+record false 'an agy younger than the file naming its pid: not running' "$(bash "$runner" status "$h" | jq '.running')"
+n0=$(turns)
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+record "0|$((n0 + 1))" 'so the next wake takes the conversation over' "$?|$(turns)"
+kill "$other" 2>/dev/null
+release "$((n0 + 1))"
+settled "$h" "$(rec "$h" '.turns')"
 
 # status: an unreadable record fails the listing (exit 1), and is listed so.
 # adopt: a new spawner takes a session over, and its turn ends wake that one.
@@ -463,6 +515,16 @@ out=$(CLAUDE_CONFIG_DIR=$tmp/root2 CLAUDE_CODE_SESSION_ID=$SID2 bash "$runner" a
 record "0|$h|$SID2|$tmp/root2" 'adopt: the calling session, with its root, becomes the spawner' \
 	"$?|$out|$(rec "$h" '"\(.spawner.session_id)|\(.spawner.config_dir)"')"
 record 1 'adopt: a --spawner that is not a session id' "$(bash "$runner" adopt "$h" --spawner nope >/dev/null; echo $?)"
+# A spawner other than the caller isn't in the caller's root: the default
+# one, or --spawner-root's.
+CLAUDE_CONFIG_DIR=$tmp/root2 CLAUDE_CODE_SESSION_ID=$SID2 bash "$runner" adopt "$h" --spawner "$SID" >/dev/null
+record "0|$SID|null" "adopt --spawner naming another session: the default root, not the caller's" \
+	"$?|$(rec "$h" '"\(.spawner.session_id)|\(.spawner.config_dir)"')"
+mkdir -p "$tmp/root3"
+CLAUDE_CONFIG_DIR=$tmp/root2 CLAUDE_CODE_SESSION_ID=$SID2 bash "$runner" adopt "$h" --spawner "$SID" --spawner-root "$tmp/root3" >/dev/null
+record "0|$SID|$tmp/root3" 'and with --spawner-root, that root' "$?|$(rec "$h" '"\(.spawner.session_id)|\(.spawner.config_dir)"')"
+record 1 'adopt: a --spawner-root that is not a directory' "$(bash "$runner" adopt "$h" --spawner "$SID" --spawner-root "$tmp/nope" >/dev/null; echo $?)"
+CLAUDE_CONFIG_DIR=$tmp/root2 CLAUDE_CODE_SESSION_ID=$SID2 bash "$runner" adopt "$h" >/dev/null
 record 1 'adopt: an unknown handle' "$(bash "$runner" adopt agy-00000000 --spawner "$SID" >/dev/null; echo $?)"
 record "1|$SID2" 'adopt: a --spawner ending in a newline, and the spawner kept' \
 	"$(bash "$runner" adopt "$h" --spawner "$SID"$'\n' >/dev/null; echo $?)|$(rec "$h" '.spawner.session_id')"
@@ -502,6 +564,30 @@ record string 'and its launch record says it never started' "$(rec "$h" '.launch
 rm -f "$STUB/agy.noinit"
 out=$(printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h")
 record "69|no conversation to resume: its first turn never showed one" 'then a deliver: 69' "$?|$out"
+# An init whose id the runner can't use: the launch fails at once, and the
+# turn is stopped, its agy with it.
+reset
+: >"$STUB/agy.badid"
+out=$(launch --spawner "$SID")
+record 1 "a first turn whose init has no usable id: the launch fails" "$?"
+h=${out#failed: }
+h=${h%%:*}
+record yes 'saying why' "$([[ $out == "failed: agy-"*'no conversation id the runner can use'* ]] && echo yes || echo no)"
+i=0
+while [ -n "$(pgrep -f "$tmp/bin/agy" 2>/dev/null)" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+record "no|string" 'its agy stopped, and the record says the launch failed' \
+	"$([ -n "$(pgrep -f "$tmp/bin/agy" 2>/dev/null)" ] && echo yes || echo no)|$(rec "$h" '.launch_failed | type')"
+rm -f "$STUB/agy.badid"
+# A slow first turn counts as started at launch; if it then ends without an
+# id, the turn's end marks the launch failed.
+reset
+: >"$STUB/agy.noinit"
+h=$(PR_NOTIFIER_AGY_START_WAIT=1 launch --spawner "$SID")
+record 0 'a first turn slower than the wait: launched' "$?"
+release 1
+settled "$h" 1
+record string "and once it ends with no id, its record says the launch failed" "$(rec "$h" '.launch_failed | type')"
+rm -f "$STUB/agy.noinit"
 
 # No spawner: a pending wake goes to a check.
 reset
