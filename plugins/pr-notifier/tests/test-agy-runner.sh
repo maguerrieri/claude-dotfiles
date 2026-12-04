@@ -108,7 +108,6 @@ AGY_EOF
 cat >"$tmp/bin/fake-cli" <<'CLI_EOF'
 #!/usr/bin/env bash
 printf '%s|cfg=%s|sid=%s|turn=%s\n' "$*" "${CLAUDE_CONFIG_DIR-<unset>}" "${CLAUDE_CODE_SESSION_ID-<unset>}" "${PR_NOTIFIER_AGY_TURN-<unset>}" >>"$STUB/cli.log"
-printf '%s\n' "${PR_NOTIFIER_WAKE_PATH-<unset>}" >>"$STUB/cli.wpath"
 if [ -f "$STUB/cli.fail-once" ]; then rm -f "$STUB/cli.fail-once"; exit 1; fi
 exit "$(cat "$STUB/cli.rc" 2>/dev/null || echo 0)"
 CLI_EOF
@@ -116,7 +115,7 @@ CLI_EOF
 # claude: agents lists $STUB/agents.json; a resume saves its prompt.
 cat >"$tmp/bin/claude" <<'CLAUDE_EOF'
 #!/usr/bin/env bash
-printf '%s|cfg=%s\n' "$(printf '%s' "$*" | tr '\n' ' ')" "${CLAUDE_CONFIG_DIR-<unset>}" >>"$STUB/claude.log"
+printf '%s|cfg=%s|path=%s\n' "$(printf '%s' "$*" | tr '\n' ' ')" "${CLAUDE_CONFIG_DIR-<unset>}" "$PATH" >>"$STUB/claude.log"
 case $1 in
 agents) cat "$STUB/agents.json" ;;
 --bg)
@@ -239,8 +238,7 @@ record '' "agy gets none of the launching session's variables" \
 release 1
 settled "$h" 1
 record "cfg=$tmp/root2" 'and the turn-end wake runs in the spawner root' "$(sed 's/.*|\(cfg=[^|]*\)|.*/\1/' "$STUB/cli.log")"
-record "$PATH|$PATH" "the spawner's own PATH recorded at launch, and relayed to the turn-end wake for its resume" \
-	"$(rec "$h" '.spawner.path')|$(tail -n 1 "$STUB/cli.wpath")"
+record "$PATH" "the spawner's own PATH recorded at launch" "$(rec "$h" '.spawner.path')"
 h=$(CLAUDE_CONFIG_DIR=$HOME/.claude CLAUDE_CODE_SESSION_ID=$SID launch --spawner "$SID")
 record null 'the default root set explicitly counts as unset' "$(rec "$h" '.spawner.config_dir')"
 release 2
@@ -529,7 +527,9 @@ record "0|$SID|null" "adopt --spawner naming another session: the default root, 
 	"$?|$(rec "$h" '"\(.spawner.session_id)|\(.spawner.config_dir)"')"
 mkdir -p "$tmp/root3"
 CLAUDE_CONFIG_DIR=$tmp/root2 CLAUDE_CODE_SESSION_ID=$SID2 bash "$runner" adopt "$h" --spawner "$SID" --spawner-root "$tmp/root3" >/dev/null
-record "0|$SID|$tmp/root3" 'and with --spawner-root, that root' "$?|$(rec "$h" '"\(.spawner.session_id)|\(.spawner.config_dir)"')"
+record "0|$SID|$tmp/root3|null" "and with --spawner-root, that root; no PATH for a session not the caller" "$?|$(rec "$h" '"\(.spawner.session_id)|\(.spawner.config_dir)|\(.spawner.path)"')"
+CLAUDE_CODE_SESSION_ID=$SID PATH="/adopter/bin:$PATH" bash "$runner" adopt "$h" >/dev/null
+record "/adopter/bin:$PATH" "adopt by the spawner itself records its own PATH" "$(rec "$h" '.spawner.path')"
 (cd "$tmp" && CLAUDE_CONFIG_DIR=$tmp/root2 CLAUDE_CODE_SESSION_ID=$SID2 bash "$runner" adopt "$h" --spawner "$SID" --spawner-root root3 >/dev/null)
 record "$(cd "$tmp/root3" && pwd)" 'a relative --spawner-root is stored absolute (the turn-end wake runs from /)' "$(rec "$h" '.spawner.config_dir')"
 record 1 'adopt: a --spawner-root that is not a directory' "$(bash "$runner" adopt "$h" --spawner "$SID" --spawner-root "$tmp/nope" >/dev/null; echo $?)"
@@ -944,7 +944,7 @@ reset
 unset PR_NOTIFIER_CLI
 jq -n --arg s "$SID" --arg cwd "$ws" '[{id: $s[0:8], sessionId: $s, name: "spawner", cwd: $cwd, kind: "background", state: "done"}]' \
 	>"$STUB/agents.json"
-h=$(printf 'first prompt' | bash "$cli" antigravity launch --dir "$ws" --spawner "$SID" 2>"$tmp/launch.err")
+h=$(printf 'first prompt' | CLAUDE_CODE_SESSION_ID=$SID PATH="/spawner/bin:$PATH" bash "$cli" antigravity launch --dir "$ws" --spawner "$SID" 2>"$tmp/launch.err")
 record 0 'pr-notifier antigravity launch: the runner, through the stable CLI' "$?"
 out=$(bash "$cli" wake antigravity "$h" --pr O/R#7)
 record "75|queued" 'wake during its first turn: queued (75)' "$?|$out"
@@ -962,6 +962,8 @@ record yes 'the turn ends: its turn-end wake delivers the held wake as the next 
 	"$(head -n 1 "$STUB/agy.prompt.2" | grep -q '^pr-notifier wake v1: your mailbox changed' && echo yes || echo no)"
 record yes 'naming the PR' "$(grep -q '^mailbox pr=https://github.com/o/r/pull/7 at=' "$STUB/agy.prompt.2" && echo yes || echo no)"
 record 1 'and the spawner was woken (a resume, since it is stopped)' "$(cat "$STUB/wakes" 2>/dev/null || echo 0)"
+record yes "under its own PATH from the launch record, though it has no record of its own (Codex on 71356c8)" \
+	"$(grep -- '--bg' "$STUB/claude.log" | tail -n 1 | grep -q '|path=/spawner/bin:' && echo yes || echo no)"
 record yes "with the turn-end wake: the session and how its turn ended" \
 	"$(grep -q "^turn-ended session=antigravity:$h result=ok at=" "$STUB/prompt.1" && echo yes || echo no)"
 record yes 'under its own header' "$(head -n 1 "$STUB/prompt.1" | grep -q '^pr-notifier wake v1: a session you spawned ended a turn' && echo yes || echo no)"

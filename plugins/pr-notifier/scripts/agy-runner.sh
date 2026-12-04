@@ -95,7 +95,7 @@ rule_re='^[a-z_]+\(.{1,200}\)$' # a permission rule, such as command(npm test)
 # own mark (PR_NOTIFIER_AGY_TURN), which only that turn's agy gets.
 session_vars=(CLAUDE_SESSION_ID CLAUDE_CODE_SESSION_ID CLAUDE_CODE_MESSAGING_SOCKET
 	CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_BRIDGE_SESSION_ID CLAUDE_CODE_CHILD_SESSION
-	CLAUDE_CODE_SESSION_ATTENDED CLAUDE_PID CLAUDECODE CLAUDE_JOB_DIR PR_NOTIFIER_AGY_TURN PR_NOTIFIER_WAKE_PATH)
+	CLAUDE_CODE_SESSION_ATTENDED CLAUDE_PID CLAUDECODE CLAUDE_JOB_DIR PR_NOTIFIER_AGY_TURN)
 
 usage() {
 	sed -n '/^#   pr-notifier antigravity launch/,/^#   in the default root\./p' "$self" | sed 's/^#//' >&2
@@ -208,8 +208,9 @@ spawner_cfg() { # spawner_cfg <spawner id, lowercased> <--spawner-root's value o
 
 spawner_path() { # spawner_path <spawner id, lowercased>: the spawner's own PATH to record, empty unless the spawner is the caller
 	# subscribe's rule: a session's PATH is recorded only from that session.
-	# The turn-end wake relays it (run_cli), so a spawner with no record of
-	# its own resumes with its own toolchain, not wake_path alone.
+	# A turn-ended wake to the spawner reads it from this record (the
+	# harness's spawner_path_antigravity), so a spawner with no record of its
+	# own resumes with its own toolchain, not wake_path alone.
 	if [ -n "$1" ] && [ "$1" = "$(lc "${CLAUDE_CODE_SESSION_ID:-}")" ]; then printf '%s' "${PATH:-}"; fi
 }
 
@@ -804,7 +805,7 @@ spawner_wake() { # spawner_wake <handle> <result>: wakes the session's spawner w
 	sp=$(jq -r '.spawner.session_id // empty' "$(record "$h")")
 	cfg=$(jq -r '.spawner.config_dir // empty' "$(record "$h")")
 	while :; do
-		out=$(cli_wake_path=$(jq -r '.spawner.path // empty' "$(record "$h")") run_cli "$cfg" wake claude "$sp" --turn-ended "antigravity:$h" --result "$result" 2>&1)
+		out=$(run_cli "$cfg" wake claude "$sp" --turn-ended "antigravity:$h" --result "$result" 2>&1)
 		wrc=$?
 		tries=$((tries + 1))
 		case $wrc in 0 | 75 | 69 | 2) break ;; esac
@@ -902,9 +903,6 @@ run_cli() { # run_cli <config dir or ""> <pr-notifier args...>: as the spawner's
 	[ -f "$c" ] || c=$HOME/.local/bin/pr-notifier
 	for v in "${session_vars[@]}"; do cmd+=(-u "$v"); done
 	if [ -n "$cfg" ]; then cmd+=(CLAUDE_CONFIG_DIR="$cfg"); else cmd+=(-u CLAUDE_CONFIG_DIR); fi
-	# The spawner's own PATH, which wake records for its resume
-	# (spawner_wake sets it; empty for every other call).
-	[ -z "${cli_wake_path:-}" ] || cmd+=(PR_NOTIFIER_WAKE_PATH="$cli_wake_path")
 	"${cmd[@]}" bash "$c" "$@" </dev/null
 }
 

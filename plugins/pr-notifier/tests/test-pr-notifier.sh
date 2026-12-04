@@ -4382,21 +4382,20 @@ nt $((T + 15)) check
 record "1|yes" 'relayed once it is open again' "$(relays)|$(relayed | grep -q '^turn-ended session=fake:child-1 result=ok' && echo yes || echo no)"
 unset PR_NOTIFIER_HARNESS_DIR
 
-# A runner relays its spawner's own PATH, recorded at launch (Codex on
-# 71356c8): a spawner with no record of its own resumes under it, then the
-# configured PATH's other entries; one wake from inside a turn takes no
-# PATH or root from its caller.
+# A wake's PATH under subscribe's rule (Codex on 71356c8): the caller's own
+# when it is the woken session, so a session with no record of its own
+# resumes with its toolchain; never from inside an Antigravity turn, whose
+# environment a child sets.
 wreset
 settings '{"wake_path": "/wake/bin:'"$PATH"'"}'
-PR_NOTIFIER_WAKE_PATH="/spawner/bin:$PATH" nt "$T" wake claude "$SID" --turn-ended "$SID2" --result ok >/dev/null
-record "path=$(dedup "/spawner/bin:$PATH:/wake/bin:$PATH")" "a turn-ended wake with the spawner's relayed PATH: the resume runs under it" \
+CLAUDE_CODE_SESSION_ID=$SID PATH="/own/bin:$PATH" nt "$T" wake claude "$SID" >/dev/null
+record "path=$(dedup "/own/bin:$PATH:/wake/bin:$PATH")" "a session's own wake records its PATH, and its resume runs under it" \
 	"$(grep -- '--bg' "$STUB/claude.log" | tail -n 1 | cut -d'|' -f3)"
 wreset
 settings '{"wake_path": "/wake/bin:'"$PATH"'"}'
-PR_NOTIFIER_AGY_TURN=agy-0000aaaa PR_NOTIFIER_WAKE_PATH="/child/bin:$PATH" CLAUDE_CONFIG_DIR=$tmp/child-root \
-	nt "$T" wake claude "$SID" --turn-ended "$SID2" --result ok >/dev/null
-record "path=$(dedup "/wake/bin:$PATH")|cfg=<unset>" "from inside a turn: neither the caller's PATH nor its root" \
-	"$(grep -- '--bg' "$STUB/claude.log" | tail -n 1 | cut -d'|' -f3)|$(grep -- '--bg' "$STUB/claude.log" | tail -n 1 | cut -d'|' -f2)"
+PR_NOTIFIER_AGY_TURN=agy-0000aaaa CLAUDE_CODE_SESSION_ID=$SID PATH="/child/bin:$PATH" nt "$T" wake claude "$SID" >/dev/null
+record "path=$(dedup "/wake/bin:$PATH")" "from inside a turn: the caller's PATH isn't recorded" \
+	"$(grep -- '--bg' "$STUB/claude.log" | tail -n 1 | cut -d'|' -f3)"
 
 # Rendering: a direct wake's lines come after the PR blocks, under the PR
 # header when there is GitHub activity, and every value is checked.

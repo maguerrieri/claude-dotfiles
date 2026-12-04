@@ -26,6 +26,14 @@ handle_ok_antigravity() { # handle_ok_antigravity <handle>: 0 when the runner la
 	PR_NOTIFIER_CLI=$root/bin/pr-notifier bash "$agy_runner" known "$1" >/dev/null 2>&1
 }
 
+spawner_path_antigravity() { # spawner_path_antigravity <handle> <spawner session id>: the PATH that handle's launch record holds for that spawner, if any
+	# The runner records a spawner's own PATH at launch or adopt, only when
+	# the spawner itself ran them (subscribe's rule). A turn-ended wake for
+	# that handle reads it from here, never from its caller's environment.
+	env -u PR_NOTIFIER_AGY_TURN PR_NOTIFIER_CLI="$root/bin/pr-notifier" bash "$agy_runner" status "$1" 2>/dev/null |
+		jq -r --arg s "$2" 'select(.spawner.session_id == $s) | .spawner.path // empty' 2>/dev/null
+}
+
 deliver_antigravity() { # deliver_antigravity <key> <wake file>: the wake text, as the next turn's prompt, on stdin
 	# Its prompt is the notifier's rendered wake, never a caller's text, so
 	# it runs even from a notifier command started inside a turn: the turn's

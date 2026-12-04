@@ -690,13 +690,12 @@ doesn't reach:
 - **A Claude session's root rides on the event**, from the caller's `CLAUDE_CONFIG_DIR`
   under subscribe's rule, so a session with no record of its own (a spawner that never
   subscribed to anything) still wakes in its own root. The runner sets it to the root its
-  spawner launched it from. Its `PATH` rides along under subscribe's rule for that: the
-  caller's own when the caller is the woken session, else the one a runner relays
-  (`PR_NOTIFIER_WAKE_PATH`: its spawner's own, recorded at launch or `adopt` when the
-  spawner was the caller), so a spawner with no record of its own resumes with its own
-  toolchain, not `wake_path` alone. A wake called from inside an Antigravity turn records
-  neither root nor `PATH`: a child could set them to put a directory of its own in its
-  spawner's resume. For a `mailbox` wake the caller is the spawner, so the root is
+  spawner launched it from. Its `PATH` rides along under subscribe's rule for that, never
+  from another caller's environment: the caller's own when the caller is the woken
+  session (not from inside an Antigravity turn, whose environment a child sets); and for
+  a turn-ended wake, the `PATH` the ended session's launch record holds for this session
+  as its spawner, recorded from the spawner itself at launch or `adopt`. So a spawner with
+  no record of its own resumes with its own toolchain, not `wake_path` alone. For a `mailbox` wake the caller is the spawner, so the root is
   the spawner's: a woken Claude session with no subscription or wait of its own is looked
   up there, which is right when both share a root (a child that subscribed carries its
   own). And a closed terminal spawner isn't brought back in the
