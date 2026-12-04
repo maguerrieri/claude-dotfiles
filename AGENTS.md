@@ -72,7 +72,9 @@ memory directory: the job directory, `/tmp`, `$TMPDIR`, and
 issue work: the issue-spawning entry points check its marker and refuse, and a
 hook denies a hand-rolled `claude --bg`/`-p` or `create_session` that leads
 with an issue-spawning command, and a `pr-notifier antigravity launch` whose
-prompt sends a child to the foreign-implementer skill (its tests:
+prompt sends a child to the foreign-implementer skill, leads with one of those
+commands, or isn't shown in the command (read from a file, or piped from a
+file's `cat`) (its tests:
 `bash plugins/ticket-workflow/tests/test-role-guard.sh`). Nor can it start a
 second issue: its self-pinned marker records its own issue on a second line,
 and START refuses any other. A self-pinned session also records
