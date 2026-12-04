@@ -690,7 +690,10 @@ doesn't reach:
 - **A Claude session's root rides on the event**, from the caller's `CLAUDE_CONFIG_DIR`
   under subscribe's rule, so a session with no record of its own (a spawner that never
   subscribed to anything) still wakes in its own root. The runner sets it to the root its
-  spawner launched it from. And a closed terminal spawner isn't brought back in the
+  spawner launched it from. For a `mailbox` wake the caller is the spawner, so the root is
+  the spawner's: a woken Claude session with no subscription or wait of its own is looked
+  up there, which is right when both share a root (a child that subscribed carries its
+  own). And a closed terminal spawner isn't brought back in the
   background for a turn-ended wake: the in-place rule a wait's wake follows holds it until
   the session is open again.
 - **A wake that mixes kinds** opens with the GitHub or wait header, as before, with one
@@ -724,10 +727,13 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   `agy` reveals its conversation id only once that turn is under way, writes its launch
   record, starts the first turn with the prompt on stdin, and prints the handle once the
   turn is seen to start (exit 0), or `failed: <why>` (1). A first turn that ends without
-  showing its conversation id is a failed launch too, since nothing could resume it. A
-  failed launch's record keeps its handle and log, with `launch_failed` saying why. The
-  spawner defaults to the launching session (`CLAUDE_CODE_SESSION_ID`), with its root,
-  and the plugin root (`--plugin-root`, else `CLAUDE_TICKET_WORKFLOW_ROOT`) is stored by
+  showing its conversation id is a failed launch too, since nothing could resume it, and
+  so is one whose `init` carries an id the runner can't use, whose turn is stopped. A
+  first turn slow enough to count as started and then ending with no id is marked
+  afterwards. A failed launch's record keeps its handle and log, with `launch_failed`
+  saying why. The spawner defaults to the launching session (`CLAUDE_CODE_SESSION_ID`),
+  with its root; a `--spawner` that names another session gets `--spawner-root`'s root,
+  or the default one, never the caller's. The plugin root (`--plugin-root`, else `CLAUDE_TICKET_WORKFLOW_ROOT`) is stored by
   its real path, since later turns start from the notifier's check, at `/`. One that
   names no directory is refused when given as `--plugin-root`, and counts as none when it
   comes from the environment (a cache directory a plugin update has pruned). Every value
@@ -742,7 +748,7 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
 - **Adopt.** A turn's end wakes the session the launch record names as spawner, so a new
   spawner taking a session over (a fresh coordinator for an epic, say) first runs
   `antigravity adopt <handle>`, which records the calling session, with its root, or
-  `--spawner`'s. It wakes no one itself: the next turn's end wakes the new spawner, a
+  `--spawner`'s, with `--spawner-root`'s root or the default one. It wakes no one itself: the next turn's end wakes the new spawner, a
   turn running now included, since each turn's end reads the record afresh.
 - **Each turn** is `agy -p '' --input-format stream-json [--conversation <id>]
   --output-format stream-json --print-timeout <dur> --settings <allow list>`, its prompt
@@ -768,7 +774,11 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   the turn's own session (`--harness antigravity --session <its handle>`), never its
   spawner's or anyone else's. The notifier's own deliveries drop the mark, since their
   prompt is its rendered wake, and so does everything the notifier and the runner start
-  (a Claude resume, the turn-end wake), so it never outlives its turn. The script rules name each root's real path only, and skip a
+  (a Claude resume, the turn-end wake), so it never outlives its turn. These refusals
+  and the binding stop a child's mistakes, not a hostile child: while the bare
+  `command(git)` rule stands, an approved `git -c alias.x='!…' x` runs any shell command
+  unreviewed, a launch without the mark or a workspace script included. Narrowing that
+  rule is the allow-list question open on #392's PR. The script rules name each root's real path only, and skip a
   root whose name or real path is under the launch directory. So a child needs the global install (`agy plugin install`,
   the form the owner chose on #374): a copy loaded from the launch directory's
   `.agents/plugins/` still gives it the skill and the hooks, but its script calls get no
@@ -810,10 +820,16 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   command per call: `git -C <worktree> …` and `gh … -R <owner>/<repo>` rather than `cd …
   &&`, and no `; echo $?`.
 - **One turn per conversation.** A turn holds the conversation's lock (`lock/`, with the
-  runner's pid and the pid of the `agy` it started); liveness is either pid alive and a
-  runner or an `agy` respectively, since `agy` exposes no run state from outside. So a
-  runner killed alone still holds the conversation while its `agy` runs the turn, and a
-  lock whose runner and `agy` are both gone (a reboot) is taken over. A deliver that finds a
+  runner's pid and the pid of the `agy` it started); liveness is either pid alive and
+  this handle's own runner (`agy-runner.sh turn <handle>`) or an `agy` respectively,
+  since `agy` exposes no run state from outside, and no younger than the file that names
+  it, so a pid another process took since (a reboot) holds nothing. So a runner killed
+  alone still holds the conversation while its `agy` runs the turn, a plain SIGTERM
+  included (its EXIT trap keeps the lock while that `agy` lives), and a lock whose runner
+  and `agy` are both gone is taken over. Two takeovers of one stale lock can't overlap,
+  though the takeover itself isn't atomic: every deliver runs under the notifier's lock
+  and holds it until its turn holds the conversation's lock or has failed, so the next
+  one finds a live holder. A deliver that finds a
   turn running marks it `pending` and answers 75: the notifier holds the wake. At the
   turn's end the runner records its result, frees the lock, and wakes the spawner with
   `pr-notifier wake claude <spawner> --turn-ended antigravity:<handle> --result <…>`, which

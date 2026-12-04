@@ -3,7 +3,7 @@
 # at a time, and wakes the session that spawned it when each turn ends
 # (#374, #392). The plugin's README, *Antigravity*, has the design.
 #
-#   pr-notifier antigravity launch --dir <dir> [--name <name>] [--spawner <session id>]
+#   pr-notifier antigravity launch --dir <dir> [--name <name>] [--spawner <session id> [--spawner-root <dir>]]
 #                                  [--allow <rule>]... [--print-timeout <dur>] [--plugin-root <dir>]
 #       starts a conversation in <dir> with the prompt on stdin, prints its
 #       handle once the first turn is seen to start, and exits 0; or prints
@@ -11,9 +11,12 @@
 #   pr-notifier antigravity status [<handle>]
 #       its launch record (or every one), as JSON, with running and pending;
 #       exit 1 when any record can't be read (listed as {handle, unreadable})
-#   pr-notifier antigravity adopt <handle> [--spawner <session id>]
+#   pr-notifier antigravity adopt <handle> [--spawner <session id> [--spawner-root <dir>]]
 #       a new spawner takes the session over: its turn ends wake that one
 #       (the calling session, with its root, unless --spawner)
+#   The spawner's root is the caller's only when the spawner is the calling
+#   session; another named by --spawner is looked up in --spawner-root, or
+#   in the default root.
 #
 # And, for lib/harness-antigravity.sh only:
 #   agy-runner.sh known <handle>     0 when a launch record has that handle
@@ -79,7 +82,7 @@ session_vars=(CLAUDE_SESSION_ID CLAUDE_CODE_SESSION_ID CLAUDE_CODE_MESSAGING_SOC
 	CLAUDE_CODE_SESSION_ATTENDED CLAUDE_PID CLAUDECODE CLAUDE_JOB_DIR PR_NOTIFIER_AGY_TURN)
 
 usage() {
-	sed -n '/^#   pr-notifier antigravity launch/,/^#       (the calling session, with its root, unless --spawner)/p' "$self" | sed 's/^#//' >&2
+	sed -n '/^#   pr-notifier antigravity launch/,/^#   in the default root\./p' "$self" | sed 's/^#//' >&2
 	exit 2
 }
 fail() { echo "failed: $*"; exit 1; }
@@ -139,16 +142,59 @@ holder_live() { # holder_live <handle>: 0 while the conversation's lock is held 
 	# A runner killed alone (not its process group) leaves its agy running
 	# the turn: the lock is still held until that agy ends too, or the next
 	# turn would share the conversation with it. A pid another process took
-	# since (a reboot) is neither.
-	local pid
-	pid=$(cat "$state/$1/lock/pid" 2>/dev/null) || pid=
-	if [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
-		case $(ps -o command= -p "$pid" 2>/dev/null) in *agy-runner*) return 0 ;; esac
+	# since (a reboot) is neither: the runner's must be this handle's own
+	# turn, and either must be at least as old as the file that names it,
+	# since each process wrote its own pid once it was running.
+	local d=$state/$1/lock pid
+	pid=$(cat "$d/pid" 2>/dev/null) || pid=
+	if [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null && ! pid_reused "$pid" "$d/pid"; then
+		case $(ps -o command= -p "$pid" 2>/dev/null) in *"agy-runner.sh turn $1") return 0 ;; esac
 	fi
-	pid=$(cat "$state/$1/lock/agy-pid" 2>/dev/null) || return 1
+	pid=$(cat "$d/agy-pid" 2>/dev/null) || return 1
 	[[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null || return 1
+	! pid_reused "$pid" "$d/agy-pid" || return 1
 	case $(ps -o command= -p "$pid" 2>/dev/null) in *agy* | *antigravity*) return 0 ;; esac
 	return 1
+}
+
+pid_reused() { # pid_reused <pid> <file>: 0 when the process is provably younger than the file that names it
+	# Its age from ps (etime: [[dd-]hh:]mm:ss), the file's from its mtime,
+	# two seconds' slack. Either unreadable says nothing, so the pid is
+	# taken as the file's: a live holder must never read as gone.
+	local e f
+	e=$(ps -o etime= -p "$1" 2>/dev/null | awk '{ n = split($1, a, /[-:]/); s = 0
+		if (n == 4) s = a[1] * 86400 + a[2] * 3600 + a[3] * 60 + a[4]
+		else if (n == 3) s = a[1] * 3600 + a[2] * 60 + a[3]
+		else if (n == 2) s = a[1] * 60 + a[2]
+		else s = -1
+		print s }')
+	f=$(perl -e 'my @s = stat $ARGV[0]; print @s ? time - $s[9] : -1' "$2" 2>/dev/null)
+	[[ $e =~ ^[0-9]+$ ]] && [[ $f =~ ^[0-9]+$ ]] && [ $((e + 2)) -lt "$f" ]
+}
+
+spawner_cfg() { # spawner_cfg <spawner id, lowercased> <--spawner-root's value or "">: the spawner's root to record, empty for the default one
+	# The caller's root (CLAUDE_CONFIG_DIR, the notifier's rule: the default
+	# root named explicitly counts as unset) is the spawner's only when the
+	# spawner is the caller. Another session named by --spawner is in
+	# --spawner-root, or the default root.
+	local c=
+	if [ -n "$2" ]; then c=$2
+	elif [ -n "$1" ] && [ "$1" = "$(lc "${CLAUDE_CODE_SESSION_ID:-}")" ]; then c=${CLAUDE_CONFIG_DIR:-}
+	fi
+	[ "${c%/}" != "$HOME/.claude" ] || c=
+	printf '%s' "$c"
+}
+
+release_lock() { # release_lock <handle>: frees the conversation's lock, unless the agy its turn started still runs
+	# The EXIT trap's: bash runs it when a plain SIGTERM ends the runner
+	# (wait_start's stop, say), and an agy left running holds the
+	# conversation until it ends (holder_live), as with a runner killed alone.
+	local d=$state/$1/lock pid
+	pid=$(cat "$d/agy-pid" 2>/dev/null) || pid=
+	if [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+		case $(ps -o command= -p "$pid" 2>/dev/null) in *agy* | *antigravity*) return 0 ;; esac
+	fi
+	rm -rf "$d"
 }
 
 take_lock() { # take_lock <handle>: 0 once this process holds the conversation's lock, 1 if a live runner does
@@ -285,7 +331,11 @@ refuse_in_turn() { # refuse_in_turn <what>: a command an Antigravity turn's own 
 	# its own under another session's rules. The allow list never names
 	# these, so such a call goes to agy's reviewers anyway; this is the
 	# second line. The notifier's own deliveries strip the mark
-	# (harness-antigravity.sh), since their prompt is a rendered wake.
+	# (harness-antigravity.sh), since their prompt is a rendered wake. It
+	# stops a child's mistakes, not a hostile child: while the bare
+	# command(git) rule stands, an approved `git -c alias.x='!…' x` runs any
+	# shell command unreviewed, this mark's removal included (the README's
+	# allow-list question).
 	[ -z "${PR_NOTIFIER_AGY_TURN:-}" ] || fail "$1 refused inside an Antigravity turn"
 }
 
@@ -314,15 +364,23 @@ wait_start() { # wait_start <handle> <turns before> <runner pid>: 0 once its tur
 	# 0 or 3). A failure is a turn that ended any other way with no init, or
 	# a runner that never took the conversation. A first turn (a launch) that
 	# ended without showing its conversation id is one too, however it ended:
-	# nothing could resume it, so a wake would only drop it.
-	local h=$1 before=$2 pid=$3 waited=0 rec
+	# nothing could resume it, so a wake would only drop it. So is a first
+	# turn whose init carried no id the runner can use (watch_init keeps only
+	# one conv_re accepts): it is stopped, its process group with it.
+	local h=$1 before=$2 pid=$3 waited=0 rec first=false
+	[ "$before" -ne 0 ] || first=true
 	while :; do
 		rec=$(cat "$(record "$h")" 2>/dev/null) || rec='{}'
 		if [ "$(jq -r '.turns // 0' <<<"$rec")" -gt "$before" ]; then
-			if jq -e --argjson first "$([ "$before" -eq 0 ] && echo true || echo false)" '(.turn.init_at // null) != null
-				or (.turn == null and ((.last.init_at // null) != null or .last.rc == 0 or .last.rc == 3)
-				    and (($first | not) or .conversation_id != null))' <<<"$rec" >/dev/null; then
+			if jq -e --argjson first "$first" '(($first | not) or .conversation_id != null)
+				and ((.turn.init_at // null) != null
+				     or (.turn == null and ((.last.init_at // null) != null or .last.rc == 0 or .last.rc == 3)))' <<<"$rec" >/dev/null; then
 				return 0
+			fi
+			if [ "$first" = true ] && jq -e '(.turn.init_at // null) != null and .conversation_id == null' <<<"$rec" >/dev/null; then
+				kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
+				echo "its first turn's init showed no conversation id the runner can use, so nothing could resume it; its turn was stopped"
+				return 1
 			fi
 			if [ "$before" -eq 0 ] && jq -e '.turn == null and .conversation_id == null' <<<"$rec" >/dev/null; then
 				echo "its first turn ended (agy exit $(jq -r '.last.rc // "?"' <<<"$rec")) without showing a conversation id, so nothing could resume it: $(jq -r '.last.error // "no error line"' <<<"$rec")"
@@ -370,7 +428,7 @@ dur() { # dur <value>: seconds, from a whole number of seconds or a number with 
 }
 
 cmd_launch() {
-	local dir= name= spawner=${CLAUDE_CODE_SESSION_ID:-} pt=3600 plugin_root=${CLAUDE_TICKET_WORKFLOW_ROOT:-} cfg h pid rc rule why st
+	local dir= name= spawner=${CLAUDE_CODE_SESSION_ID:-} pt=3600 plugin_root=${CLAUDE_TICKET_WORKFLOW_ROOT:-} cfg h pid rc rule why st sroot=
 	local rules
 	rules=()
 	while [ $# -gt 0 ]; do
@@ -379,6 +437,11 @@ cmd_launch() {
 		--dir) dir=$2 ;;
 		--name) name=$2 ;;
 		--spawner) spawner=$2 ;;
+		--spawner-root)
+			sroot=$2
+			one_line "$2" || fail "--spawner-root must be one line"
+			[ -d "$2" ] || fail "--spawner-root '$2' isn't a directory"
+			;;
 		--allow) rules+=("$2") ;;
 		--print-timeout) pt=$(dur "$2") || fail "--print-timeout '$2' isn't a duration (seconds, or a number with s, m or h)" ;;
 		--plugin-root)
@@ -423,10 +486,8 @@ cmd_launch() {
 	if [ -z "$plugin_root" ] && [ -f "$dir/plugins/ticket-workflow/.claude-plugin/plugin.json" ]; then
 		plugin_root=$dir/plugins/ticket-workflow
 	fi
-	# The spawner's root, under the notifier's rule: the default root set
-	# explicitly counts as unset.
-	cfg=${CLAUDE_CONFIG_DIR:-}
-	[ "${cfg%/}" != "$HOME/.claude" ] || cfg=
+	[ -z "$sroot" ] || [ -n "$spawner" ] || fail "--spawner-root needs a spawner"
+	cfg=$(spawner_cfg "$spawner" "$sroot")
 	private_state || fail "$state can't be made private (mode 700, this user's, not a symlink, not under /tmp)"
 	h=agy-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
 	[[ $h =~ ^agy-[0-9a-f]{8}$ ]] || fail "can't make a handle"
@@ -530,7 +591,7 @@ cmd_turn() {
 	prompt=$(cat)
 	[ -n "$prompt" ] || { log "$h" "turn-refused reason=empty-prompt"; exit 1; }
 	take_lock "$h" || { log "$h" "turn-refused reason=locked"; exit 75; }
-	trap 'rm -rf "$d/lock"' EXIT
+	trap 'release_lock "$h"' EXIT
 	check_plugin "$h"
 	note_rules "$h"
 	conv=$(jq -r '.conversation_id // empty' "$(record "$h")")
@@ -598,6 +659,12 @@ Session handle: $h"
 	edit_record "$h" --argjson rc "$rc" --arg r "$result" --arg e "$err" --arg at "$(now_iso)" '
 		.last = ((.turn // {}) + {ended_at: $at, rc: $rc, result: $r} + (if $e == "" then {} else {error: $e} end))
 		| .turn = null'
+	# A first turn that launch counted as started while it ran (a slow
+	# start), and that ended without a conversation id: nothing can resume
+	# it, and the record says so, as a failed launch's does.
+	if [ "$n" -eq 1 ] && jq -e '.conversation_id == null and .launch_failed == null' "$(record "$h")" >/dev/null 2>&1; then
+		edit_record "$h" '.launch_failed = "its first turn ended without showing a conversation id, so nothing can resume it"'
+	fi
 	# The conversation is free before anyone is woken: a wake that came
 	# during the turn is delivered now, as a turn of its own.
 	rm -rf "$d/lock"
@@ -712,25 +779,34 @@ cmd_status() {
 	return "$bad"
 }
 
-cmd_adopt() { # adopt <handle> [--spawner <session id>]: a session takes over as the one its turn ends wake
+cmd_adopt() { # adopt <handle> [--spawner <session id> [--spawner-root <dir>]]: a session takes over as the one its turn ends wake
 	# A fresh coordinator taking over an epic, say: the launch record names the
 	# session that launched the child, which may be gone, so the new one
 	# records itself (the calling session, with its root, unless --spawner).
 	# Each turn's end reads the record afresh, so a turn running now wakes
 	# the new spawner when it ends.
-	local h=${1:-} spawner=${CLAUDE_CODE_SESSION_ID:-} cfg old
-	[ $# -eq 1 ] || [ $# -eq 3 ] || usage
-	if [ $# -eq 3 ]; then
-		[ "$2" = --spawner ] || usage
-		spawner=$3
-	fi
+	local h=${1:-} spawner=${CLAUDE_CODE_SESSION_ID:-} cfg old sroot=
+	[ $# -ge 1 ] || usage
+	shift
+	while [ $# -gt 0 ]; do
+		[ $# -ge 2 ] || usage
+		case $1 in
+		--spawner) spawner=$2 ;;
+		--spawner-root)
+			sroot=$2
+			one_line "$2" || fail "--spawner-root must be one line"
+			[ -d "$2" ] || fail "--spawner-root '$2' isn't a directory"
+			;;
+		*) usage ;;
+		esac
+		shift 2
+	done
 	known "$h" || fail "no Antigravity session has the handle '$h'"
 	jq -e 'type == "object"' "$(record "$h")" >/dev/null 2>&1 || fail "$h's launch record can't be read"
 	one_line "$spawner" || fail "--spawner must be one line"
 	spawner=$(lc "$spawner")
 	[[ $spawner =~ $session_re ]] || fail "--spawner '$spawner' isn't a Claude Code session's full id (none from CLAUDE_CODE_SESSION_ID either)"
-	cfg=${CLAUDE_CONFIG_DIR:-}
-	[ "${cfg%/}" != "$HOME/.claude" ] || cfg=
+	cfg=$(spawner_cfg "$spawner" "$sroot")
 	old=$(jq -r '.spawner.session_id // "none"' "$(record "$h")")
 	edit_record "$h" --arg sp "$spawner" --arg cfg "$cfg" \
 		'.spawner = {session_id: $sp, config_dir: (if $cfg == "" then null else $cfg end)}' || fail "can't write its launch record"
