@@ -434,7 +434,9 @@ to GitHub. Its edge works so:
   PR, the profile's `REVIEW_BOT` record for every child (*A spawner's call*),
   and the wake's text only points at it (`Cap call: posted on #<issue> → PR
   #<pr>`). A `restack:` that FINISH Step 2 posts on its PR doesn't reach the
-  child, so send it the same line. Exit 0 (delivered), 75 (queued) or 1
+  child, so send it the same line. A wake to a child that is mid-turn is
+  never refused: it is queued and becomes the child's next turn, so your
+  line lands at the turn boundary. Exit 0 (delivered), 75 (queued) or 1
   (failed, held and retried by the notifier) means a turn will read it. Exit
   69 (no session the notifier can deliver to) or 2 (a usage error) means none
   will: report the row stuck with what it printed. A `restack:` it hasn't met

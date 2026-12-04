@@ -272,9 +272,10 @@ your home directory written out:
 
 The notifier finds your spawner from your launch record, through the turn it
 marks as running, so you name no spawner, PR or handle, and you can ping only
-inside a running turn. It reads nothing from GitHub, so a ping goes through
-while GitHub is down. The text is at most 16 KiB. Send each ping once, and go
-by the exit code:
+inside a running turn. A ping to your spawner is the only message you send:
+a child's turn can't send a text wake. A ping reads nothing from GitHub, so
+it goes through while GitHub is down. The text is at most 16 KiB. Send each
+ping once, and go by the exit code:
 
 - **0** (delivered) or **75** (queued while your spawner is busy): sent.
 - **1**: it failed, and the notifier holds it and retries it itself. Don't
