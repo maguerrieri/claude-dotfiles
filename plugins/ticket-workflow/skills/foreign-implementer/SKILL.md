@@ -200,13 +200,15 @@ Follow START in `SKILL.md`, with these differences:
   *Restack on request*, as written: `git push --force-with-lease` to your own
   branch is the one force push you make. The final self-review is the manual
   read.
-  You run no local reviewer, even under a `Local review:` line
-  (`REVIEW_BOT`'s *Local reviewer*): its `agy` reviewer won't run while any
-  plugin is installed in your Antigravity config, which holds this one, and
-  which reviewer should see a foreign child's head is #428's to settle.
-  Nothing waits on that pass, so the rest of this step stands as written:
-  say in your hand-back that you ran no local review, and hand back with
-  `done:` as usual.
+  You run no local reviewer, even under a `Local review:` line: take
+  `REVIEW_BOT`'s *Local reviewer* as it takes a session that can't run the
+  reviewers, so nothing in that bullet applies to you. Its `agy` reviewer
+  won't run while any plugin is installed in your Antigravity config, which
+  holds this one, and which reviewer should see a foreign child's head is
+  #428's to settle. That pass is an additional one and no gate (the bot
+  review, or the no-bot fallback, stays the gate), so the rest of this step
+  stands as written: say in your hand-back that you ran no local review, and
+  hand back with `done:` as usual.
 - **Step 9:** no ledger and no subscribe. Sweep the PR first (`notifier.md`,
   *Handle a wake*, steps 3 and 4), then request the owner's review with
   `owner-review.sh request`, as written. Post `done: <header>` on the PR, then
