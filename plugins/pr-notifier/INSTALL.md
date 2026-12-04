@@ -405,12 +405,14 @@ says what was tested and what wasn't.
 10. Nothing. The auto-mode classifier refused nothing a spawner needed in #397's run (the
    launch, the wakes, a wait, a raise on the child's PR), nor in #383's spike. One refusal
    comes from Claude Code itself, not from the config: a spawner in a worktree-isolated
-   background session runs under its isolation guard, which refuses a command whose text
-   names `GitHub`, as every foreign launch prompt's spawn cap does, when a later statement
-   expands a variable an earlier one read from a heredoc. The launch forms in SPAWN and the
-   spawn skill's `backends/antigravity.md` have that shape (#397's record has the probes;
-   #433 tracks the forms). #397's runs gave the prompt from a file on stdin instead, which
-   keeps `GitHub` out of the command's text.
+   background session runs under its isolation guard. On Claude Code 2.1.335 that guard
+   refused a launch whose name or prompt held "git" anywhere (`GitHub` and `digital`
+   count, and every foreign launch prompt's spawn cap names GitHub) in the shape the launch
+   forms in SPAWN and the spawn skill's `backends/antigravity.md` use, heredoc reads that a
+   later statement expands. It changed between versions, and #433 tracks the forms (its
+   comments and #397's record have the probes). Until #433 lands, take the name and the
+   prompt from files, each written by a call of its own, as #397's runs did for the
+   prompt.
 
 ## Uninstall
 

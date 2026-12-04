@@ -215,12 +215,14 @@ Each was agreed with the coordinator before the run.
   variable the guard can't resolve, one read from a heredoc or any after an `export`. The
   spawn skill's `backends/antigravity.md`, *Launch*, is that shape: it reads `launch_dir`
   and `name` from heredocs and expands both in the launch. With a stand-in for the launch
-  it was refused whenever the text named `GitHub` and ran when it didn't (also found by
-  #394's session; #433 tracks the launch forms). All of this is consistent with that
-  trigger, not proven. A probe of that form has to keep the launch's expansions: one
-  whose last command expanded nothing passed, and briefly put a wrong "plain statements
-  pass" into #397's PR. Both runs passed because the prompt came from a file on stdin,
-  which keeps `GitHub` out of the command's text.
+  it was refused whenever the text named `GitHub` and ran when it didn't. #394's session
+  found the same, and that any "git" counts (`github.com`, `digital`); #433, which tracks
+  the launch forms, saw the shape pass on 2.1.332, so the guard changed between versions.
+  All of this is consistent with that trigger, not proven. A probe of that form has to
+  keep the launch's expansions: one whose last command expanded nothing passed, and
+  briefly put a wrong "plain statements pass" into #397's PR. Both runs passed because
+  the prompt came from a file on stdin, which keeps `GitHub` out of the command's text; a
+  name that held "git" would need a file too.
 - **Claude Code's own `rm` check** refused an `rm -f "$dir"/*` of a scratch copy; the run used a
   fresh directory instead.
 - **The auto-mode classifier refused nothing** the spawner's side of the launch, the wakes,
