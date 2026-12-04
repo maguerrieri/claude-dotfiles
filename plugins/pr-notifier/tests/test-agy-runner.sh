@@ -818,6 +818,38 @@ next_turn
 record "stale|no" "the current copy's guard changed since the install: no gh api" "$(rec "$h" '.plugin.gh_guard')|$(gh_api 9)"
 release 9
 settled "$h" 9
+# A guard's logic under hooks/ must match the current copy's too.
+cp "$inst/hooks.json" "$tw/hooks.json"
+mkdir -p "$inst/hooks" "$tw/hooks"
+echo 'old guard' >"$inst/hooks/guard.jq"
+echo 'new guard' >"$tw/hooks/guard.jq"
+next_turn
+record "stale|no" "a guard file under hooks/ that isn't the current copy's: no gh api" "$(rec "$h" '.plugin.gh_guard')|$(gh_api 10)"
+release 10
+settled "$h" 10
+cp "$tw/hooks/guard.jq" "$inst/hooks/guard.jq"
+next_turn
+record "current|yes" 'current again once it is' "$(rec "$h" '.plugin.gh_guard')|$(gh_api 11)"
+release 11
+settled "$h" 11
+# A record from before the narrowed list carries the old bare command(gh):
+# its turns get the default list in its place.
+jq 'del(.allow_version) | .allow = ["command(gh)", "command(git)"]' "$state/$h/record.json" >"$tmp/rec" && mv "$tmp/rec" "$state/$h/record.json"
+next_turn
+record "no|yes" "an old record's bare command(gh): replaced by the named subcommands" \
+	"$(sed 's/.*--settings //' "$STUB/agy.args.12" | jq -r '.permissions.allow | index("command(gh)") != null' | sed 's/true/yes/;s/false/no/')|$(sed 's/.*--settings //' "$STUB/agy.args.12" | jq -r '.permissions.allow | index("command(gh pr view)") != null' | sed 's/true/yes/;s/false/no/')"
+release 12
+settled "$h" 12
+# The current copy must not be one the child writes: the launch
+# directory's own checkout (plugin_root's fallback) is no current copy.
+mkdir -p "$ws/plugins"
+cp -R "$tw" "$ws/plugins/ticket-workflow"
+h2=$(launch)
+record "$ws/plugins/ticket-workflow|untrusted-root|no" "the current copy under the launch directory, which the child writes: no gh api" \
+	"$(rec "$h2" '"\(.plugin_root)|\(.plugin.gh_guard)"')|$(gh_api 13)"
+release 13
+settled "$h2" 1
+rm -rf "$ws/plugins"
 rm -rf "$inst" "$tw"
 
 # --- the workspace's hooks (the planner's disposition on #408) --------------------------
@@ -874,6 +906,32 @@ printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/
 record "0|$((n0 + 1))|[]" 'a record with no hooks entry: the turn runs and the hooks are recorded' "$?|$(turns)|$(rec "$h" '.hooks.files | tojson')"
 release "$((n0 + 1))"
 settled "$h" "$(rec "$h" '.turns')"
+# Hooks back as recorded clear the refusal mark, so a later change wakes
+# the spawner again; a plugins.json written into the workspace is a change.
+mkdir -p "$ws/.agents"
+echo '{"a":{}}' >"$ws/.agents/hooks.json"
+bash "$runner" trust "$h" >/dev/null
+echo '{"a":{"x":1}}' >"$ws/.agents/hooks.json"
+: >"$STUB/cli.log"
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+echo '{"a":{}}' >"$ws/.agents/hooks.json"
+n0=$(turns)
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+record "0|$((n0 + 1))" 'the file reverted: the next turn runs' "$?|$(turns)"
+release "$((n0 + 1))"
+settled "$h" "$(rec "$h" '.turns')"
+record null 'and the refusal mark is cleared' "$(rec "$h" '.hooks.refused_at')"
+mkdir -p "$ws/.agents/plugins"
+echo '{"plugins":[{"path":"../../elsewhere"}]}' >"$ws/.agents/plugins/plugins.json"
+out=$(printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h")
+record "1|yes|2" 'a plugins.json written into the workspace: refused, and the spawner woken again' \
+	"$?|$([[ $out == *'added plugins/plugins.json'* ]] && echo yes || echo no)|$(grep -c -- '--result refused' "$STUB/cli.log")"
+# A comparison that fails refuses the turn: no check never reads as no change.
+bash "$runner" trust "$h" >/dev/null
+jq '.hooks.files = "not a list"' "$state/$h/record.json" >"$tmp/rec" && mv "$tmp/rec" "$state/$h/record.json"
+out=$(printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h")
+record "1|yes" "a hooks record that can't be compared: refused" "$?|$([[ $out == *"couldn't be compared"* ]] && echo yes || echo no)"
+rm -rf "$ws/.agents"
 
 # --- pr-notifier wake, end to end ------------------------------------------------------
 
