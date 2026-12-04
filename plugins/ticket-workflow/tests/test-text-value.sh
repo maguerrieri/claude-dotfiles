@@ -221,6 +221,21 @@ for file in "${launch_docs[@]}"; do
 		}' "$file")
 done
 record '' 'every launch and resume passes only heredoc variables' "$bad"
+# A foreign launch goes through the Antigravity runner (#396), which reads its
+# prompt on stdin: its command line takes the name as the same heredoc
+# variable and ends in the prompt's heredoc, with no placeholder of its own.
+bad=''
+for file in "${launch_docs[@]}"; do
+	bad+=$(awk -v f="$(basename "$file")" '
+		/^[ \t]*```/ { in_block = !in_block; next }
+		in_block && /antigravity launch/ {
+			if ($0 ~ /--name "\$name" <<.LAUNCH_PROMPT_EOF_<suffix>.[ \t]*$/ && $0 !~ /<(prefix|ID|desc|briefing)/) next
+			print f ": " $0
+		}' "$file")
+done
+record '' 'every foreign launch passes its name as a heredoc variable and its prompt on a heredoc' "$bad"
+n=$(cat "${launch_docs[@]}" | grep -c 'pr-notifier" antigravity launch .*--name "\$name" <<.LAUNCH_PROMPT_EOF_<suffix>.$')
+record 1 'SPAWN Step 3 shows the foreign launch' "$n"
 n=$(cat "${launch_docs[@]}" | grep -cF "<<'LAUNCH_PROMPT_EOF_<suffix>'")
 [ "$n" -ge 5 ] && got=yes || got=no
 record yes 'the launches read their prompts from LAUNCH_PROMPT_EOF_<suffix> heredocs' "$got"

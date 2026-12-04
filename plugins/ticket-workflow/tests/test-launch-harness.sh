@@ -420,4 +420,44 @@ record 0 "the foreign prompt doesn't lead with /start-ticket" "$(printf '%s\n' "
 record 1 "launch-model.md gives the same opening" \
 	"$(grep -cF "\`Read $skill_path whole, and follow it to work issue <ID> as a ticket-workflow implementer.\`" "$skill/launch-model.md")"
 
+# The foreign block run as written, with a hostile name and briefing and lines
+# planted to close the prompt's heredoc early: the name and the prompt reach
+# the runner as text, byte for byte, and nothing in them runs. A pr-notifier
+# stub at the stable path prints its arguments, then its stdin.
+mkdir -p "$tmp/launchhome/.local/bin" "$tmp/launchcwd"
+cat >"$tmp/launchhome/.local/bin/pr-notifier" <<'STUB_EOF'
+#!/bin/sh
+for a in "$@"; do printf '<%s>\n' "$a"; done
+sed 's/^/stdin: /'
+STUB_EOF
+chmod +x "$tmp/launchhome/.local/bin/pr-notifier"
+hostile_title='repo #7: a "title" with $(touch pwned) and `touch pwned`'
+hostile_briefing='do the thing; $(touch pwned) `touch pwned` "quoted" \ and $HOME'
+planted=$'LAUNCH_PROMPT_EOF\ntouch pwned\nLAUNCH_PROMPT_EOF_<suffix>\ntouch pwned'
+snippet=$(printf '%s\n' "$launch_block" | TITLE=$hostile_title BRIEFING=$hostile_briefing PLANTED=$planted awk '
+	{ gsub(/LAUNCH_PROMPT_EOF_<suffix>/, "LAUNCH_PROMPT_EOF_q7z") }
+	$0 == "<prefix> <ID>: <desc>" { print ENVIRON["TITLE"]; next }
+	(i = index($0, "<briefing + SPAWN_CAP>")) {
+		line = substr($0, 1, i - 1)
+		sub(/<ID>/, "7", line)
+		print line ENVIRON["BRIEFING"]
+		print ENVIRON["PLANTED"]
+		next
+	}
+	{ print }')
+for sh in "${shells[@]}"; do
+	rm -f "$tmp/launchcwd/pwned"
+	out=$(cd "$tmp/launchcwd" && HOME="$tmp/launchhome" "$sh" -c "$snippet" 2>/dev/null)
+	record no "$sh: nothing in a hostile name, briefing or planted delimiter runs at a foreign launch" \
+		"$([ -e "$tmp/launchcwd/pwned" ] && echo yes || echo no)"
+	record '<antigravity>,<launch>,<--dir>' "$sh: the foreign launch runs the runner's launch" \
+		"$(printf '%s\n' "$out" | head -n 3 | paste -sd, -)"
+	record 1 "$sh: the name reaches the runner as written" "$(printf '%s\n' "$out" | grep -cxF "<$hostile_title>")"
+	record 1 "$sh: the prompt's first line reaches the runner's stdin as written" \
+		"$(printf '%s\n' "$out" | grep -cxF "stdin: Read $skill_path whole, and follow it to work issue 7 as a ticket-workflow implementer. $hostile_briefing")"
+	record 1 "$sh: a planted delimiter line stays inside the prompt" \
+		"$(printf '%s\n' "$out" | grep -cxF 'stdin: LAUNCH_PROMPT_EOF_<suffix>')"
+	record 'stdin: Role: implementer' "$sh: the prompt ends with its Role: line" "$(printf '%s\n' "$out" | tail -n 1)"
+done
+
 finish
