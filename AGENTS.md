@@ -192,7 +192,9 @@ roles directory). What an import of a version carrying this folder's form
 does wasn't checked, since that meant replacing the import. The version lives only in
 `.claude-plugin/plugin.json`, which the install copies too, so a bump still
 touches one file. The hooks do
-nothing in a conversation with no role marker. The plugin goes into the
+nothing in a conversation with no role marker, but deny a `role-marker.sh` write
+without `--antigravity` in any conversation, since in an agy shell started
+from a Claude Code session it would write the spawner's marker. The plugin goes into the
 Antigravity config of the user the sessions run as, since `agy` has no per-run
 config switch, and while any plugin is installed there the local review's `agy`
 reviewer (*Local reviews*, below) doesn't run: `local-review.sh` checks for one before the review and reports

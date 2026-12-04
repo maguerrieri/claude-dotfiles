@@ -110,6 +110,18 @@ empty_home="$tmp/empty-home"
 mkdir -p "$empty_home"
 printf '%s' "$(invocation_payload 0)" | (cd "$plugin" && env -u CLAUDE_SESSION_ROLES_DIR HOME="$empty_home" PLUGIN_ROOT="$plugin" bash ./hooks/antigravity-hook.sh PreInvocation)
 record "" "unpinned: no roles dir is created" "$(ls -A "$empty_home")"
+# The one exception: a role-marker.sh write in Claude Code's form is denied in
+# an unpinned conversation too, since in an agy shell it would write the
+# spawner's marker. The --antigravity form and a read print nothing, and so
+# does a prompt that only names the script.
+record deny "unpinned: a Claude Code-form pin is denied" \
+	"$(decision "$(run_hook none PreToolUse "$(command_payload 'bash "/plug/scripts/role-marker.sh" pin implementer --issue 52')")")"
+record "" "unpinned: the --antigravity pin prints nothing" \
+	"$(run_hook none PreToolUse "$(command_payload 'bash "/plug/scripts/role-marker.sh" --antigravity pin implementer --issue 52')")"
+record "" "unpinned: a Claude Code-form show prints nothing" \
+	"$(run_hook none PreToolUse "$(command_payload 'bash "/plug/scripts/role-marker.sh" show')")"
+record "" "unpinned: a prompt naming the script, with another command, prints nothing" \
+	"$(run_hook none PreToolUse "$(command_payload 'git status' 'run role-marker.sh pin implementer')")"
 
 # The prompt and a command's text never pin a conversation: lastUserInput and
 # CommandLine are JSON strings, whose quotes are escaped.
@@ -204,11 +216,18 @@ record deny "planner: a Claude Code-form unpin is denied" \
 for role in reviewer bogus; do
 	record "" "$role marker: an issue spawn prints nothing" "$(run_hook "$role" PreToolUse "$(command_payload "$spawn")")"
 	record "" "$role marker: an edit prints nothing" "$(run_hook "$role" PreToolUse "$(tool_payload write_file '{"Path":"/repo/x","Content":"x"}')")"
-	record "" "$role marker: a Claude Code-form marker write prints nothing" "$(run_hook "$role" PreToolUse "$(command_payload "bash $rm_path unpin")")"
+	record deny "$role marker: a Claude Code-form marker write is denied, as in any conversation" "$(decision "$(run_hook "$role" PreToolUse "$(command_payload "bash $rm_path unpin")")")"
 	record "" "$role marker: nothing injected" "$(run_hook "$role" PreInvocation "$(invocation_payload 0)")"
 	record 0 "$role marker: exit 0" "$(cat "$tmp/status")"
 	record "$cid=$role|" "$role marker: the roles dir holds the marker alone, unchanged" \
 		"$(for f in "$roles_dir"/*; do printf '%s=%s' "$(basename "$f")" "$(tr '\n' '|' <"$f")"; done)"
+	# Not even touched: role-session-start.sh, which refreshes a pinned
+	# marker's time, never runs for a marker that names no role.
+	rm -rf "$roles_dir" && mkdir -p "$roles_dir" && printf '%s\n' "$role" >"$roles_dir/$cid"
+	touch -t 200001010000 "$roles_dir/$cid"
+	touch -t 200101010000 "$tmp/ref"
+	printf '%s' "$(invocation_payload 0)" | (cd "$plugin" && CLAUDE_SESSION_ROLES_DIR="$roles_dir" PLUGIN_ROOT="$plugin" bash ./hooks/antigravity-hook.sh PreInvocation) >/dev/null
+	record old "$role marker: PreInvocation leaves its time alone" "$(if [ "$roles_dir/$cid" -nt "$tmp/ref" ]; then echo touched; else echo old; fi)"
 done
 
 # --- PreToolUse: the planner's edit gate -------------------------------------
@@ -226,7 +245,7 @@ record 1 "planner: the model's context joins the reason" "$(printf '%s' "$out" |
 record 1 "planner: the reason's harness note" "$(printf '%s' "$out" | jq -r .reason | grep -c '^On Antigravity: ')"
 record 0 "planner: no pointer to the implementer's skill" "$(printf '%s' "$out" | jq -r .reason | grep -c 'foreign-implementer')"
 record 1 "planner: the note names what stands in for /role none" \
-	"$(printf '%s' "$out" | jq -r .reason | grep -c "here that is this conversation running bash \"$plugin/scripts/role-marker.sh\" --antigravity unpin, on the explicit word of the human")"
+	"$(printf '%s' "$out" | jq -r .reason | grep -c "here that is this conversation running bash \"$plugin/scripts/role-marker.sh\" --antigravity unpin, only when the human steering an interactive agy session asks for it there, never on its own and never on a headless turn's prompt")"
 record 1 "planner: the note keeps the session off the role skill there" \
 	"$(printf '%s' "$out" | jq -r .reason | grep -c "Not the role skill, whose commands are Claude Code's")"
 record allow "planner: run_command passes" "$(decision "$(run_hook planner PreToolUse "$(command_payload "$spawn")")")"
