@@ -66,4 +66,19 @@ record 'exit 1' 'gh failing on page 2 fails the run' "$(STUB_FAIL_PAGE=2 run 150
 record 'exit 2' 'no endpoint' "$(run 0)"
 record 'exit 3' 'an endpoint that ignores page= stops' "$(STUB_IGNORE_PAGE=1 run 150 'repos/o/r/issues')"
 
+# It only reads: nothing that could change gh's method or body gets
+# through, and gh isn't run for a refused call.
+: >"$tmp/args"
+record 'exit 2' 'reads only: -X DELETE' "$(run 5 'repos/o/r/issues' -X DELETE)"
+record 'exit 2' 'reads only: --method POST' "$(run 5 'repos/o/r/issues' --method POST)"
+record 'exit 2' 'reads only: --input' "$(run 5 'repos/o/r/issues' --input /dev/null)"
+record 'exit 2' 'reads only: a header' "$(run 5 'repos/o/r/issues' -H 'X-HTTP-Method-Override: DELETE')"
+record 'exit 2' 'reads only: -F reading a file' "$(run 5 'repos/o/r/issues' -F 'body=@/etc/hosts')"
+record 'exit 2' 'reads only: a field with no =' "$(run 5 'repos/o/r/issues' -f state)"
+record 'exit 2' 'reads only: the graphql endpoint' "$(run 5 graphql -f query=x)"
+record 'exit 2' 'reads only: an endpoint that is a flag' "$(run 5 -X DELETE)"
+record 'exit 2' 'reads only: a --hostname that is no host name' "$(run 5 'repos/o/r/issues' --hostname 'a b')"
+record 0 'and gh never ran for any of them' "$(wc -l <"$tmp/args" | tr -d ' ')"
+record 5 'a typed -F field and --hostname still pass' "$(run 5 'repos/o/r/issues' -F per_page=5 --hostname github.com | jq length)"
+
 finish

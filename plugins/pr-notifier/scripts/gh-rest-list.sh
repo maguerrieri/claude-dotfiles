@@ -20,16 +20,33 @@
 #
 # The docs run it as `bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/gh-rest-list.sh" …`,
 # the same way as role-marker.sh. GH_REST_LIST_GH overrides the gh binary (tests).
+#
+# It only ever reads (GET). An Antigravity child may run it unreviewed
+# (pr-notifier's runner grants the workflow's scripts by path), so it takes
+# nothing that could change gh's method or body: only query parameters,
+# -f/--raw-field key=value, and -F/--field key=value whose value isn't
+# @<file> (which would read a local file into the request), and
+# --hostname <host>. Anything else,
+# such as -X, --method, --input or a header, and an endpoint that is
+# graphql or starts with -, exits 2.
 set -euo pipefail
 
 usage() {
-	echo "usage: gh-rest-list.sh <endpoint> [--key <field>] [--pages] [gh api args...]" >&2
+	echo "usage: gh-rest-list.sh <endpoint> [--key <field>] [--pages] [-f key=value]..." >&2
+	exit 2
+}
+
+refuse() {
+	echo "gh-rest-list.sh: reads only (GET): $*" >&2
 	exit 2
 }
 
 [ $# -ge 1 ] || usage
 endpoint=$1
 shift
+case $endpoint in
+'' | -* | graphql | /graphql) refuse "'$endpoint' isn't a REST list endpoint" ;;
+esac
 key=
 pages=false
 gh_args=()
@@ -37,7 +54,27 @@ while [ $# -gt 0 ]; do
 	case $1 in
 	--key) [ $# -ge 2 ] || usage; key=$2; shift 2 ;;
 	--pages) pages=true; shift ;;
-	*) gh_args+=("$1"); shift ;;
+	-f | --raw-field | -F | --field)
+		[ $# -ge 2 ] || usage
+		case $2 in
+		*=*) ;;
+		*) refuse "$1 takes key=value, not '$2'" ;;
+		esac
+		case $1:${2#*=} in
+		-F:@* | --field:@*) refuse "$1 $2 would read a file into the request" ;;
+		esac
+		gh_args+=("$1" "$2")
+		shift 2
+		;;
+	--hostname)
+		# Which GitHub host to read (pr-wait.sh passes its own): a name, no
+		# more.
+		[ $# -ge 2 ] || usage
+		[[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]+)?$ ]] || refuse "--hostname '$2' isn't a host name"
+		gh_args+=("$1" "$2")
+		shift 2
+		;;
+	*) refuse "only query parameters (-f key=value) may follow the endpoint, not '$1'" ;;
 	esac
 done
 
