@@ -392,4 +392,20 @@ done
 bad=$(grep -rnE --include='*.md' -e '--name "[^$]' "$skill" "$plugin/skills/spawn-epic" "$spawn_skill" || true)
 record '' 'no doc shows a literal --name argument' "$bad"
 
+
+# A foreign child's edge is local messages through the pr-notifier (#393, the
+# owner's call on #374): its pings aren't PR comments, no comment mailbox
+# comes back, and neither side reads the other's lines from a login on GitHub.
+# (Main's "file mailbox", which SendMessage's degrade rules out, is another
+# thing.)
+top=$(cd "$plugin/../.." && pwd)
+bad=$(grep -rniE --include='*.md' -e 'mailbox' -e 'pings?,? (are|as|in|posted as) (pr )?comments' \
+	"$plugin/skills" "$top/AGENTS.md" "$top/README.md" | grep -vi 'file mailbox' || true)
+record '' 'no doc describes a foreign child'"'"'s pings as comments or names a comment mailbox' "$bad"
+section=$(awk '/^## A child on another harness/ { on = 1; next } on && /^## / { exit } on' "$skill/messaging.md")
+printf '%s\n' "$section" | grep -qE 'issues/<[^>]*>/comments|gh api user' && got=yes || got=no
+record no 'messaging.md'"'"'s foreign section reads no comments and no login' "$got"
+grep -qF 'pr-notifier ping <kind> < <path>' "$plugin/skills/foreign-implementer/SKILL.md" && got=yes || got=no
+record yes 'the foreign skill sends its pings with pr-notifier ping' "$got"
+
 finish

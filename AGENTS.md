@@ -140,14 +140,17 @@ marker.
 
 An implementer on another harness (Antigravity first, epic #374) follows the
 plugin's own `foreign-implementer` skill, not `SKILL.md`: START for one issue
-without Claude Code's tools, its pings posted as comments on its PR (the
-header with no session part), its waits held by `pr-notifier wait
---harness`, and no merge, since no merge authority crosses to a foreign
-harness. It is a skill rather than a phase file because both harnesses load a
-plugin's skills natively: `agy plugin install` converts this plugin, and
-`codex plugin marketplace add` reads this marketplace (#383's spike). The
-spawner's side, reading those pings from the tree's own login and waking the
-child through the notifier, is `messaging.md`'s *A child on another
+without Claude Code's tools, its pings sent to its spawner as local messages
+through `pr-notifier ping` (the header with no session part), its waits held
+by `pr-notifier wait --harness`, and no merge, since no merge authority
+crosses to a foreign harness. Nothing on that edge is posted to GitHub: the
+owner chose local messages over PR comments on #374, since the comments were
+noise on the PR and exposed the tree's traffic on a public repo. It is a skill
+rather than a phase file because both harnesses load a plugin's skills
+natively: `agy plugin install` converts this plugin, and `codex plugin
+marketplace add` reads this marketplace (#383's spike). The spawner's side,
+taking those pings as wakes and sending its own lines to the child as a
+`pr-notifier wake`'s text, is `messaging.md`'s *A child on another
 harness*. The plugin goes into the Antigravity config of the user the sessions
 run as, since `agy` has no per-run config switch, and while any plugin is
 installed there the local review's `agy` reviewer (*Local reviews*, below)
