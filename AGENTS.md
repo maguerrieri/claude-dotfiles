@@ -277,6 +277,12 @@ into a function and call that (`test-local-review.sh`, #379). Found while
 writing #358's tests; `test-gh-verified.sh` still fails under 3.2 for this
 reason.
 
+The other way round, Linux's `ps` cuts a piped `ps -o command=` at 80
+columns, and macOS's doesn't: a match on the end of a command line (a
+handle after a long checkout path) passes every macOS run and fails in
+CI's ubuntu job. Ask for the whole line with `ps -ww -o command=`, which
+both accept. Found by #392's CI on `agy-runner.sh`'s `holder_live`.
+
 ## Prompts built from outside text: an at sign attaches a file
 
 Claude Code attaches the file that an at sign followed by a path names to the
