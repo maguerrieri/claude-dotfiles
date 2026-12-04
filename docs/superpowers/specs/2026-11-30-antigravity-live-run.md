@@ -220,9 +220,11 @@ Each was agreed with the coordinator before the run.
   the launch forms, saw the shape pass on 2.1.332, so the guard changed between versions.
   All of this is consistent with that trigger, not proven. A probe of that form has to
   keep the launch's expansions: one whose last command expanded nothing passed, and
-  briefly put a wrong "plain statements pass" into #397's PR. Both runs passed because
-  the prompt came from a file on stdin, which keeps `GitHub` out of the command's text; a
-  name that held "git" would need a file too.
+  briefly put a wrong "plain statements pass" into #397's PR. Both runs' launches ran
+  with the prompt from a file on stdin, which keeps `GitHub` out of the command's text,
+  and neither name held "git". What a refused spawner does is the spawn skill's
+  `backends/antigravity.md`'s to say (it reports the unit as not launched), and #433
+  picks the form.
 - **Claude Code's own `rm` check** refused an `rm -f "$dir"/*` of a scratch copy; the run used a
   fresh directory instead.
 - **The auto-mode classifier refused nothing** the spawner's side of the launch, the wakes,
