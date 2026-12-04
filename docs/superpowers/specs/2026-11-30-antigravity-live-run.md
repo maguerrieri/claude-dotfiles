@@ -12,12 +12,13 @@ harness line, and the child registering its own wait and handing back. It also f
 spawner's turn-end wake held for two hours (#429, since fixed by PR #434). *What is left*,
 at the end, lists what neither run exercised.
 
-**Since the runs** (2026-12-01): the code under these docs moved on, and dated notes below
+**Since the runs** (2026-12-01 to 12-03): the code under these docs moved on, and dated notes below
 mark where. In short: PR #388's local review is an additional, non-gating pass, which
 reports itself unavailable while any plugin is installed in `agy`'s config and which a
 foreign child doesn't run; PR #434 fixed #429; the runner reads an installed plugin at any
-other version as `mismatch`, launches with a warning, and leaves that install's scripts to
-`agy`'s reviewers; a turn's notifier rule no longer covers `status`, only `wait`,
+other version as `mismatch`, and one at the same version whose scripts differ from the
+spawner's copy as `modified`, launches with a warning on either, and leaves that install's
+scripts to `agy`'s reviewers; a turn's notifier rule no longer covers `status`, only `wait`,
 `unwait`, `subscribe` and `unsubscribe`; PR #326 made ticket-workflow's typed entry points
 skills, which Antigravity lists under their own names rather than as
 `ticket-workflow-cmd-<name>`; and bot's `agy` config held 14 plugins imported from Claude

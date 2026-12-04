@@ -1139,14 +1139,15 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   children* has the steps.
 - **`agy` on `PATH`**, the spawner's and the launchd job's, signed in as the user the
   notifier runs as.
-- **ticket-workflow installed in `agy`'s global config, at the spawner's version.** The
+- **ticket-workflow installed in `agy`'s global config, matching the spawner's copy.** The
   prompt SPAWN and EPIC write names the global `agy plugin install`'s `SKILL.md`, and each
   turn's script rules cover that copy's scripts when it reads `match` (*The installed
-  plugin*, above). An install at any other version reads `mismatch`: the launch goes ahead
-  with a warning, and its script calls go to `agy`'s reviewers. The check compares versions
-  only, so an import from Claude Code's own plugins reads `mismatch` at another version and
-  `match` at the same one, with no warning, though its hooks, Claude Code's own wired in
-  unconverted, fire no role hook for the child. Never install or uninstall over an install that is
+  plugin*, above). An install at any other version reads `mismatch`, and one at the same
+  version whose scripts differ reads `modified`: either way the launch goes ahead with a
+  warning, and its script calls go to `agy`'s reviewers. That holds for an import from
+  Claude Code's own plugins too, which reads `match` only at the same version with every
+  script byte-identical, and then with no warning, though its hooks, Claude Code's own
+  wired in unconverted, fire no role hook for the child. Never install or uninstall over an install that is
   already there, imported or not ([INSTALL.md](INSTALL.md), *Antigravity children*, step
   4). A copy in the launch directory's `.agents/plugins/ticket-workflow/`
   also loads, with its skills and hooks, but only a launch written by hand can name it, and
