@@ -857,7 +857,11 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   review of ddf9b7d): `gh` sends one to any host that isn't github.com, so an allowed `gh
   pr view -R <host>/…` or `gh-rest-list.sh --hostname <host>` would hand it to a host the
   child names. A child on an Enterprise host signs in through `gh`'s own store (`gh auth
-  login --hostname`), whose token `gh` sends to that host alone. The print timeout is an
+  login --hostname`), whose token `gh` sends to that host alone. Nor `CODESPACES`, under
+  which `gh` sends `GITHUB_TOKEN` to an Enterprise host too. `GH_TOKEN` and `GITHUB_TOKEN`
+  stay, since a child needs GitHub: `gh` sends them only to github.com and to a GHE.com
+  tenant (a `*.ghe.com` host, which GitHub runs), so a spawner that would rather not
+  expose even that keeps its token in `gh`'s own store. The print timeout is an
   hour by default (at most six), since `agy`'s default waits forever; a hard stop five
   minutes past it covers an `agy` that hangs. The allow list is `command(git)` and the
   named `gh` subcommands a ticket-workflow child runs (*What the rules approve*, below),

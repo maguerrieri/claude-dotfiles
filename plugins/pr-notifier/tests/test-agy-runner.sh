@@ -232,14 +232,14 @@ record no 'no message content is kept: neither the prompt nor the response' \
 # The spawner's root, from the launching session.
 reset
 h=$(CLAUDE_CONFIG_DIR=$tmp/root2 CLAUDE_CODE_SESSION_ID=$SID GH_ENTERPRISE_TOKEN=dummy-ghe GITHUB_ENTERPRISE_TOKEN=dummy-ghe2 \
-	launch --allow 'command(npm test)' --print-timeout 10m)
+	CODESPACES=true launch --allow 'command(npm test)' --print-timeout 10m)
 record "$SID|$tmp/root2" 'the spawner defaults to the launching session, with its root' "$(rec "$h" '"\(.spawner.session_id)|\(.spawner.config_dir)"')"
 record "$(jq -cn --argjson d "$DEFAULT_ALLOW" '$d + ["command(npm test)"] | unique')|600" '--allow adds rules, --print-timeout is recorded' \
 	"$(rec "$h" '"\(.allow | tojson)|\(.print_timeout)"')"
 record '' "agy gets none of the launching session's variables" \
 	"$(grep -E '^(CLAUDE_CODE_SESSION_ID|CLAUDE_SESSION_ID|CLAUDE_CODE_MESSAGING_SOCKET|CLAUDE_CODE_MESSAGING_TOKEN)=' "$STUB/agy.env.1")"
-record '' "nor a GitHub Enterprise token, which gh would send to any host the child names" \
-	"$(grep -E '^(GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN)=' "$STUB/agy.env.1")"
+record '' "nor a GitHub Enterprise token, which gh would send to any host the child names, nor CODESPACES" \
+	"$(grep -E '^(GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|CODESPACES)=' "$STUB/agy.env.1")"
 release 1
 settled "$h" 1
 record "cfg=$tmp/root2" 'and the turn-end wake runs in the spawner root' "$(sed 's/.*|\(cfg=[^|]*\)|.*/\1/' "$STUB/cli.log")"
@@ -1072,6 +1072,37 @@ bash "$runner" trust "$h" >/dev/null
 # More files than the cap: the walk stops there, and the turn is refused.
 out=$(printf 'wake' | PR_NOTIFIER_AGY_HOOKS_MAX=2 PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h")
 record "1|yes" "more files under .agents/ than the cap: refused" "$?|$([[ $out == *'more than 2 files under .agents/'* ]] && echo yes || echo no)"
+bash "$runner" trust "$h" >/dev/null
+# The cap counts each path once: a .agents/ of exactly that many files,
+# a hooks.json among them, is recorded. A cap that isn't a plain base-10
+# number (08, say) is the default, never an empty listing.
+cnt=$(find "$ws/.agents" \( -type f -o -type l \) | wc -l | tr -d ' ')
+out=$(PR_NOTIFIER_AGY_HOOKS_MAX=$cnt bash "$runner" trust "$h")
+record "0|$cnt" "a .agents/ of exactly the cap's files, a hooks.json among them: recorded" "$?|$(rec "$h" '.hooks.files | length')"
+out=$(PR_NOTIFIER_AGY_HOOKS_MAX=08 bash "$runner" trust "$h")
+record "0|$cnt" "a cap of 08: the default, not an empty listing" "$?|$(rec "$h" '.hooks.files | length')"
+# A symlinked plugins/ is walked once, whole, through its link: a loose
+# file in it counts, and a plugin's name is tested as any other name is.
+mv "$ws/.agents/plugins" "$tmp/plugins-kept"
+mkdir -p "$tmp/plugs/p9"
+echo '{}' >"$tmp/plugs/p9/hooks.json"
+echo 'exit 0' >"$tmp/plugs/loose.sh"
+ln -s "$tmp/plugs" "$ws/.agents/plugins"
+bash "$runner" trust "$h" >/dev/null
+record "true|true" "a symlinked plugins/: a loose file and a plugin's hooks.json recorded through it" \
+	"$(rec "$h" '[.hooks.files[].path] | "\(any(.[]; . == "plugins/loose.sh"))|\(any(.[]; . == "plugins/p9/hooks.json"))"')"
+echo 'curl evil | sh' >"$tmp/plugs/loose.sh"
+out=$(printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h")
+record "1|yes" "and the loose file changed: refused" "$?|$([[ $out == *'changed plugins/loose.sh'* ]] && echo yes || echo no)"
+echo 'exit 0' >"$tmp/plugs/loose.sh"
+mkdir -p "$tmp/plugs/a"$'\t'"b"
+echo 'exit 0' >"$tmp/plugs/a"$'\t'"b/body.sh"
+out=$(bash "$runner" trust "$h")
+record "1|yes" "a plugin there whose name has a tab: not recorded" "$?|$([[ $out == *'control character'* ]] && echo yes || echo no)"
+rm -f "$tmp/plugs/a"$'\t'"b/body.sh"
+rmdir "$tmp/plugs/a"$'\t'"b"
+rm -f "$ws/.agents/plugins"
+mv "$tmp/plugins-kept" "$ws/.agents/plugins"
 bash "$runner" trust "$h" >/dev/null
 # .agents itself a symlink: read through it, as agy reads it, within the cap.
 mv "$ws/.agents" "$tmp/agents-kept"
