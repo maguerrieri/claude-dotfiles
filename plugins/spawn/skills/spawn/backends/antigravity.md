@@ -22,7 +22,9 @@ git worktree list --porcelain | head -n 1 | sed 's/^worktree //'
 and write the path it prints as the `<launch dir>` line of the lookup's and the
 launch's `LAUNCH_DIR_EOF_<suffix>` heredoc below, as printed. A path can hold
 an apostrophe or a space, which a single-quoted heredoc keeps as written, and
-the read into `launch_dir` drops the line's end. Shell state doesn't carry from one Bash call to the next,
+the read into `launch_dir` (`IFS= read -r`, one line) takes the line whole,
+a space at its end included, and drops only the line break. Write nothing
+else on that line, not even a trailing space: the read keeps it. Shell state doesn't carry from one Bash call to the next,
 and a spawner that is worktree-isolated (a background session inside its own
 worktree, as a coordinator or an implementer running a spawn usually is) can't
 run `git` inside a compound command: Claude Code's isolation guard refuses
@@ -50,7 +52,7 @@ else
     echo "the pr-notifier at $pn has no Antigravity runner or wake (it predates #392)"
   elif [ "$rc" -ne 0 ]; then
     echo "the pr-notifier at $pn failed (exit $rc): $(printf '%s\n' "$err" | head -n 1)"
-  elif ! command -v agy >/dev/null 2>&1; then echo "agy isn't on PATH"
+  elif [ "$(command -v agy 2>/dev/null | cut -c 1)" != / ]; then echo "agy isn't on PATH"
   else echo ok; fi
 fi
 ```
@@ -69,7 +71,9 @@ report it, and the owner looks at that record. Never fall back to a Claude
 session for the unit: the caller chose the harness, and a session on another
 one does other work under the same name.
 
-The `agy` check covers this session's `PATH` only. A wake the notifier held
+The `agy` check wants a program on `PATH`, since the runner, a bash script,
+runs `agy` by name: an alias or a function in this session's shell profile
+reads as no `agy`. It covers this session's `PATH` only. A wake the notifier held
 while a turn ran is delivered later by its launchd job, which runs under its
 `wake_path` (the `PATH` a fresh login shell has; the pr-notifier's
 `INSTALL.md`), and the runner calls `agy` by name. So an `agy` this session
@@ -98,9 +102,12 @@ caller launching ticket work checks it, and `pr-notifier antigravity status
 <handle>`'s `.plugin.state` shows what the runner found.
 
 **Only an install that is provably the current copy counts** (`.plugin.state`
-`match`): the runner compares it with the spawning session's own copy, and
-needs the same version and every script the install has byte-identical to
-that copy's script of the same name. The other states:
+`match`): the runner compares it with the spawning session's own copy (its
+`CLAUDE_TICKET_WORKFLOW_ROOT`), or, when that isn't set, with the launch
+dir's own checkout of the plugin, where it has one. It needs the same version
+and every script the install has byte-identical to that copy's script of the
+same name. So from a session with no plugin root, the states describe the
+launch dir's working copy, not a plugin this session ran. The other states:
 
 - `mismatch`: another version, older or newer. So does an install `agy`
   imported from Claude Code's own plugins once either side moves on, since an
@@ -144,12 +151,15 @@ oldest first. **List once per run**, and match every unit against that one
 listing.
 
 Match on the launch dir and the name prefix, as `backends/local.md` does, or on
-the handle when you recorded one at launch, since it survives anything. The
+the handle when you recorded one at launch, since it survives anything:
+`pr-notifier antigravity status <handle>` prints that one record, with the
+`running` and `conversation_id` the classes below go by (exit 1 for a handle
+it has no readable record of: report it, and launch nothing). The
 runner records the launch dir's physical path (`cd -P`), so resolve yours the
 same way before comparing, or a path through a symlink matches nothing:
 
 ```bash
-read -r -d '' launch_dir <<'LAUNCH_DIR_EOF_<suffix>'
+IFS= read -r launch_dir <<'LAUNCH_DIR_EOF_<suffix>'
 <launch dir>
 LAUNCH_DIR_EOF_<suffix>
 read -r -d '' prefix <<'LAUNCH_NAME_EOF'
@@ -224,7 +234,9 @@ The classes decide in this order, first match wins:
   the session this request replaces (a restart, a fresh coordinator). Report
   it, and name the other matches.
 - **Else a `resumable` match**: resume it (below), the newest when there are
-  several, and name the others in the report.
+  several, and name the others in the report. If its last two turns ended
+  `cutoff` (`.last.result`, then the turn before it in its `runner.log`), it
+  is stuck: wake nothing, and report it stuck (*How a turn ends*).
 - **Else, only `unstarted` matches**: launch fresh, and name their handles in
   the report. Nothing can wake one (the notifier would drop it, as below), so a
   fresh launch beside it starts no second conversation.
@@ -232,7 +244,9 @@ The classes decide in this order, first match wins:
 
 Several units with one name pair with the matching rows one-to-one, as on the
 local backend: `running` rows first, then the newest. Each unit then goes by
-the order above with its own row.
+the order above with its own row alone. A running row bars a wake only for
+the unit it is paired with, since the other rows are other units'
+conversations.
 
 **Resume by adopting it, then a wake**, never by a second launch:
 
@@ -290,7 +304,7 @@ One Bash call per unit, **all in a single message**, since each waits up to a
 minute for its first turn to start:
 
 ```bash
-read -r -d '' launch_dir <<'LAUNCH_DIR_EOF_<suffix>'
+IFS= read -r launch_dir <<'LAUNCH_DIR_EOF_<suffix>'
 <launch dir>
 LAUNCH_DIR_EOF_<suffix>
 read -r -d '' name <<'LAUNCH_NAME_EOF'
