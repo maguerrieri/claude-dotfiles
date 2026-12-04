@@ -347,11 +347,21 @@ LAUNCH_PROMPT_EOF_<suffix>
   nothing, and resolve the path again.
 - **Plain statements only.** The reads and the launch are plain statements,
   with nothing around them: no `if`, no `$(git …)`, no `;` joining them, and
-  nothing after the launch's heredoc. A worktree-isolated spawner's guard
-  refused a heredoc inside a compound command once its text named GitHub, as a
-  spawn cap's does, and refused this launch with a statement after it, while it
-  passed this shape with the same text (all tested; the first hit in #397's
-  live run).
+  nothing after the launch's heredoc.
+- **A worktree-isolated spawner may be refused anyway** when the text names
+  git. Claude Code's isolation guard refused this launch for two such sessions
+  (#394's and #397's, on Claude Code 2.1.335) whenever its name or prompt held
+  `git` anywhere: `GitHub`, `github.com`, `git status`, even `digital`. It ran
+  the same launch when the text held none. The lookup is refused the same way
+  when its prefix names git. What triggers it isn't proven. Both sessions'
+  results are consistent with the guard refusing a later statement that
+  expands a variable read from a heredoc once the text names git. A launch
+  that took its name and prompt from files written beforehand, each in a
+  call of its own, ran. The guard has changed between versions (#433 saw this
+  shape pass on 2.1.332), and #433 designs one form for this backend and
+  `backends/local.md` together. Until then, a refused spawner reports the unit
+  as not launched, with the guard's message, rather than improvising a form.
+  A spawner in the main checkout isn't isolated, and none of this applies.
 - **What the runner does.** It issues the session's handle, `agy-` and 8 hex
   digits, before the first turn (`agy` shows its conversation id only once a
   turn is under way), writes the launch record, and starts the first turn in
@@ -547,7 +557,7 @@ form *Where the owner can look* found:
 Scope names the harness and the handle, marks a resumed unit *resumed* (and
 says whether its wake exited 0 or 75, and any adopt that exited non-zero), and says when a launch
 ignored a `model`. A unit that wasn't launched (the check before any lookup, a
-`lookup failed:` line, a launch or wake that exited non-zero) gets a row saying why, and so
+`lookup failed:` line, a launch or wake that exited non-zero, a lookup or launch the isolation guard refused) gets a row saying why, and so
 does a handle the where-to-look read answered `?` for. A unit found whose last
 turn ended `cutoff` or `timeout` says so too, as the reason it needed a wake,
 with `.last.denied` for a `cutoff`; a second `cutoff` in a row is reported
