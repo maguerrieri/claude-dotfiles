@@ -144,16 +144,18 @@ holder_live() { # holder_live <handle>: 0 while the conversation's lock is held 
 	# turn would share the conversation with it. A pid another process took
 	# since (a reboot) is neither: the runner's must be this handle's own
 	# turn, and either must be at least as old as the file that names it,
-	# since each process wrote its own pid once it was running.
+	# since each process wrote its own pid once it was running. ps -ww: Linux
+	# procps cuts a piped command line at 80 columns, which would cut the
+	# handle off the runner's (macOS's ps doesn't).
 	local d=$state/$1/lock pid
 	pid=$(cat "$d/pid" 2>/dev/null) || pid=
 	if [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null && ! pid_reused "$pid" "$d/pid"; then
-		case $(ps -o command= -p "$pid" 2>/dev/null) in *"agy-runner.sh turn $1") return 0 ;; esac
+		case $(ps -ww -o command= -p "$pid" 2>/dev/null) in *"agy-runner.sh turn $1") return 0 ;; esac
 	fi
 	pid=$(cat "$d/agy-pid" 2>/dev/null) || return 1
 	[[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null || return 1
 	! pid_reused "$pid" "$d/agy-pid" || return 1
-	case $(ps -o command= -p "$pid" 2>/dev/null) in *agy* | *antigravity*) return 0 ;; esac
+	case $(ps -ww -o command= -p "$pid" 2>/dev/null) in *agy* | *antigravity*) return 0 ;; esac
 	return 1
 }
 
@@ -177,10 +179,13 @@ spawner_cfg() { # spawner_cfg <spawner id, lowercased> <--spawner-root's value o
 	# root named explicitly counts as unset) is the spawner's only when the
 	# spawner is the caller. Another session named by --spawner is in
 	# --spawner-root, or the default root.
+	# Stored as an absolute path: the turn-end wake's claude runs from /
+	# (claude_env), where a relative one would name another directory.
 	local c=
 	if [ -n "$2" ]; then c=$2
 	elif [ -n "$1" ] && [ "$1" = "$(lc "${CLAUDE_CODE_SESSION_ID:-}")" ]; then c=${CLAUDE_CONFIG_DIR:-}
 	fi
+	case $c in '' | /*) ;; *) c=$(cd "$c" 2>/dev/null && pwd) || c= ;; esac
 	[ "${c%/}" != "$HOME/.claude" ] || c=
 	printf '%s' "$c"
 }
@@ -192,7 +197,7 @@ release_lock() { # release_lock <handle>: frees the conversation's lock, unless 
 	local d=$state/$1/lock pid
 	pid=$(cat "$d/agy-pid" 2>/dev/null) || pid=
 	if [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
-		case $(ps -o command= -p "$pid" 2>/dev/null) in *agy* | *antigravity*) return 0 ;; esac
+		case $(ps -ww -o command= -p "$pid" 2>/dev/null) in *agy* | *antigravity*) return 0 ;; esac
 	fi
 	rm -rf "$d"
 }
