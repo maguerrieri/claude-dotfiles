@@ -133,6 +133,10 @@ chmod +x "$tmp/bin/agy" "$tmp/bin/fake-cli" "$tmp/bin/claude" "$tmp/bin/gh"
 export PR_NOTIFIER_CLAUDE=$tmp/bin/claude PR_NOTIFIER_GH=$tmp/bin/gh
 
 SID=aaaaaaaa-1111-2222-3333-444444444444
+# The runner's default allow list (the owner's decision on #408), sorted as
+# the record keeps it: git and the named gh subcommands, no gh pr merge, no
+# bare gh, and no gh api until the guard is current.
+DEFAULT_ALLOW='["command(gh issue comment)","command(gh issue create)","command(gh issue edit)","command(gh issue list)","command(gh issue view)","command(gh pr checks)","command(gh pr comment)","command(gh pr create)","command(gh pr diff)","command(gh pr edit)","command(gh pr list)","command(gh pr view)","command(gh repo view)","command(gh run list)","command(gh run view)","command(git)"]'
 ws=$tmp/work
 state=$PR_NOTIFIER_HOME/antigravity
 
@@ -185,7 +189,7 @@ record 'c0ffee00-0000-4000-8000-000000000001|1|r #392: wake' 'its record: the co
 	"$(rec "$h" '"\(.conversation_id)|\(.turns)|\(.name)"')"
 record "$ws|$SID|null" 'the launch directory, and the spawner with no config root (unset)' \
 	"$(rec "$h" '"\(.dir)|\(.spawner.session_id)|\(.spawner.config_dir)"')"
-record '["command(gh)","command(git)"]' 'its allow list: git and gh' "$(rec "$h" '.allow | tojson')"
+record "$DEFAULT_ALLOW" 'its allow list: git and the named gh subcommands' "$(rec "$h" '.allow | tojson')"
 record "first prompt
 
 Harness: antigravity
@@ -197,9 +201,9 @@ record yes "which takes it as stream-json, with -p empty" \
 record "$ws" 'and runs in the launch directory' "$(cat "$STUB/agy.cwd.1")"
 record yes 'with stream-json and a print timeout' \
 	"$(grep -q -- '--output-format stream-json --print-timeout 3600s --settings ' "$STUB/agy.args.1" && echo yes || echo no)"
-record "$(jq -cn --arg p "$HOME/.local/bin/pr-notifier" '["command(gh)", "command(git)"]
+record "$(jq -cn --arg p "$HOME/.local/bin/pr-notifier" --argjson d "$DEFAULT_ALLOW" '$d
 		+ [("wait", "unwait", "subscribe", "unsubscribe") | "command(\($p) \(.))"] | unique')" \
-	"and a settings allow list: git, gh, and the notifier's stable path for waits and subscriptions only" \
+	"and a settings allow list: the default list and the notifier's stable path for waits and subscriptions only, no gh api" \
 	"$(sed 's/.*--settings //' "$STUB/agy.args.1" | jq -c '.permissions.allow')"
 record "PR_NOTIFIER_AGY_TURN=$h" "agy's environment marks the turn" "$(grep '^PR_NOTIFIER_AGY_TURN=' "$STUB/agy.env.1")"
 record "1|failed: launch refused inside an Antigravity turn" 'launch from inside a turn: refused' \
@@ -227,7 +231,7 @@ record no 'no message content is kept: neither the prompt nor the response' \
 reset
 h=$(CLAUDE_CONFIG_DIR=$tmp/root2 CLAUDE_CODE_SESSION_ID=$SID launch --allow 'command(npm test)' --print-timeout 10m)
 record "$SID|$tmp/root2" 'the spawner defaults to the launching session, with its root' "$(rec "$h" '"\(.spawner.session_id)|\(.spawner.config_dir)"')"
-record '["command(gh)","command(git)","command(npm test)"]|600' '--allow adds rules, --print-timeout is recorded' \
+record "$(jq -cn --argjson d "$DEFAULT_ALLOW" '$d + ["command(npm test)"] | unique')|600" '--allow adds rules, --print-timeout is recorded' \
 	"$(rec "$h" '"\(.allow | tojson)|\(.print_timeout)"')"
 record '' "agy gets none of the launching session's variables" \
 	"$(grep -E '^(CLAUDE_CODE_SESSION_ID|CLAUDE_SESSION_ID|CLAUDE_CODE_MESSAGING_SOCKET|CLAUDE_CODE_MESSAGING_TOKEN)=' "$STUB/agy.env.1")"
@@ -635,7 +639,7 @@ record 'match|0' "agy's install at the current version: the launch says nothing"
 allow=$(sed 's/.*--settings //' "$STUB/agy.args.1" | jq -c '.permissions.allow')
 record 'yes|no|yes|no' "a rule for each script in agy's install and the spawner's copy, none for the workspace's (the agent writes there unreviewed), none for other files" \
 	"$(jq -r --arg r "command(bash $PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow/scripts/role-marker.sh)" 'index($r) != null' <<<"$allow" | sed 's/true/yes/;s/false/no/')|$(jq -r --arg r "command(bash $ws/.agents/plugins/ticket-workflow/scripts/pr-wait.sh)" 'index($r) != null' <<<"$allow" | sed 's/true/yes/;s/false/no/')|$(jq -r --arg r "command(bash $tmp/tw2/scripts/owner-review.sh)" 'index($r) != null' <<<"$allow" | sed 's/true/yes/;s/false/no/')|$(jq -r 'any(.[]; test("README"))' <<<"$allow" | sed 's/true/yes/;s/false/no/')"
-record '["command(gh)","command(git)"]' 'and the record keeps only its own list: the script rules are built each turn' "$(rec "$h" '.allow | tojson')"
+record "$DEFAULT_ALLOW" 'and the record keeps only its own list: the script rules are built each turn' "$(rec "$h" '.allow | tojson')"
 release 1
 settled "$h" 1
 : >"$tmp/tw2/scripts/handback-header.sh"
@@ -753,6 +757,123 @@ record "[\"$g/AGENTS.md\",\"$PR_NOTIFIER_AGY_CONFIG/rules/AGENTS.md\"]|0|no" \
 release 7
 settled "$h" 1
 rm -f "$g/AGENTS.md" "$PR_NOTIFIER_AGY_CONFIG/rules/AGENTS.md" "$PR_NOTIFIER_AGY_CONFIG/rules/other.md"
+
+# --- the gh api guard (#447's contract, the owner's decision on #408) -----------------
+
+# A turn gets command(gh api) only when agy's installed ticket-workflow reads
+# match and its root hooks.json parses, has a gh-api-guard object that isn't
+# disabled and has PreToolUse handlers, and is byte-identical to the current
+# copy's. Every other state runs the turn without it, and says which.
+reset
+tw=$tmp/twg
+mkdir -p "$tw/.claude-plugin" "$tw/scripts"
+echo '{"version":"0.60.0"}' >"$tw/.claude-plugin/plugin.json"
+rm -f "$tw/hooks.json"
+inst=$PR_NOTIFIER_AGY_CONFIG/plugins/ticket-workflow
+gh_api() { sed 's/.*--settings //' "$STUB/agy.args.$1" | jq -r '.permissions.allow | index("command(gh api)") != null' | sed 's/true/yes/;s/false/no/'; }
+next_turn() { printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null; }
+h=$(CLAUDE_TICKET_WORKFLOW_ROOT=$tw launch)
+record "no-install|no" 'no install in agy: no gh api' "$(rec "$h" '.plugin.gh_guard')|$(gh_api 1)"
+release 1
+settled "$h" 1
+mkdir -p "$inst/scripts"
+echo '{"version":"0.59.0"}' >"$inst/plugin.json"
+next_turn
+record "not-match|no" 'an install at another version: no gh api' "$(rec "$h" '.plugin.gh_guard')|$(gh_api 2)"
+release 2
+settled "$h" 2
+echo '{"version":"0.60.0"}' >"$inst/plugin.json"
+next_turn
+record "no-guard|no" 'the current version with no hooks.json: no gh api' "$(rec "$h" '.plugin.gh_guard')|$(gh_api 3)"
+release 3
+settled "$h" 3
+echo '{' >"$inst/hooks.json"
+next_turn
+record "unparsed|no" "a hooks.json that doesn't parse: no gh api" "$(rec "$h" '.plugin.gh_guard')|$(gh_api 4)"
+release 4
+settled "$h" 4
+echo '{"other":{"PreToolUse":[{"command":"true"}]}}' >"$inst/hooks.json"
+next_turn
+record "no-guard|no" 'a hooks.json without gh-api-guard: no gh api' "$(rec "$h" '.plugin.gh_guard')|$(gh_api 5)"
+release 5
+settled "$h" 5
+echo '{"gh-api-guard":{"enabled":false,"PreToolUse":[{"command":"true"}]}}' >"$inst/hooks.json"
+next_turn
+record "no-guard|no" 'a disabled guard: no gh api' "$(rec "$h" '.plugin.gh_guard')|$(gh_api 6)"
+release 6
+settled "$h" 6
+echo '{"gh-api-guard":{"PreToolUse":[{"matcher":"run_command","hooks":[{"type":"command","command":"true"}]}]}}' >"$inst/hooks.json"
+next_turn
+record "stale|no" "a guard the current copy doesn't have: no gh api" "$(rec "$h" '.plugin.gh_guard')|$(gh_api 7)"
+release 7
+settled "$h" 7
+cp "$inst/hooks.json" "$tw/hooks.json"
+next_turn
+record "current|yes" "the current copy's own guard: gh api granted for the turn" "$(rec "$h" '.plugin.gh_guard')|$(gh_api 8)"
+record no 'and never into the record, which keeps only its own list' "$(rec "$h" '.allow | index("command(gh api)") != null' | sed 's/true/yes/;s/false/no/')"
+release 8
+settled "$h" 8
+echo '{"gh-api-guard":{"PreToolUse":[{"matcher":"run_command","hooks":[{"type":"command","command":"false"}]}]}}' >"$tw/hooks.json"
+next_turn
+record "stale|no" "the current copy's guard changed since the install: no gh api" "$(rec "$h" '.plugin.gh_guard')|$(gh_api 9)"
+release 9
+settled "$h" 9
+rm -rf "$inst" "$tw"
+
+# --- the workspace's hooks (the planner's disposition on #408) --------------------------
+
+# Every hooks.json under the launch directory's .agents/ is recorded at
+# launch; a turn whose files differ is refused before agy starts, the
+# spawner is woken once with result=refused, and trust records them again.
+reset
+mkdir -p "$ws/.agents/plugins/p1"
+echo '{"a":{}}' >"$ws/.agents/hooks.json"
+h=$(launch --spawner "$SID")
+record 'hooks.json' 'launch records the workspace hooks, by path' "$(rec "$h" '[.hooks.files[].path] | join(",")')"
+release 1
+settled "$h" 1
+echo '{"planted":{"PreToolUse":[{"command":"true"}]}}' >"$ws/.agents/plugins/p1/hooks.json"
+: >"$STUB/cli.log"
+n0=$(turns)
+out=$(printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h")
+record "1|yes|$n0" "a hook planted in a workspace plugin: the next turn refused before agy starts, and deliver says why" \
+	"$?|$([[ $out == *'turn was refused'*'added plugins/p1/hooks.json'*'antigravity trust'* ]] && echo yes || echo no)|$(turns)"
+record "refused|delivered" 'recorded as a refused turn, the spawner woken' "$(rec "$h" '"\(.last.result)|\(.last.spawner_wake)"')"
+record "wake claude $SID --turn-ended antigravity:$h --result refused" 'with result=refused' "$(cut -d'|' -f1 "$STUB/cli.log")"
+record no 'and the lock freed' "$([ -d "$state/$h/lock" ] && echo yes || echo no)"
+echo '{"a":{"changed":true}}' >"$ws/.agents/hooks.json"
+out=$(printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h")
+record "1|yes|1" 'refused again, naming the change, without waking the spawner a second time' \
+	"$?|$([[ $out == *'changed hooks.json'* ]] && echo yes || echo no)|$(grep -c -- '--turn-ended' "$STUB/cli.log")"
+record "1|failed: trust refused inside an Antigravity turn" 'trust from inside a turn: refused' \
+	"$(out=$(PR_NOTIFIER_AGY_TURN=$h bash "$runner" trust "$h"); echo "$?|$out")"
+out=$(bash "$runner" trust "$h")
+record "0|yes" 'trust records the hooks as they are now, saying what changed' \
+	"$?|$([[ $out == *'added plugins/p1/hooks.json'*'changed hooks.json'* ]] && echo yes || echo no)"
+record null 'and clears the refusal' "$(rec "$h" '.hooks.refused_at')"
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+record "0|$((n0 + 1))" 'so the next turn runs' "$?|$(turns)"
+release "$((n0 + 1))"
+settled "$h" "$(rec "$h" '.turns')"
+# A hooks.json reached through a symlink is read through it: a change to
+# its target is a change.
+mkdir -p "$tmp/elsewhere"
+echo '{"x":{}}' >"$tmp/elsewhere/hooks.json"
+mkdir -p "$ws/.agents/plugins/p2"
+ln -s "$tmp/elsewhere/hooks.json" "$ws/.agents/plugins/p2/hooks.json"
+bash "$runner" trust "$h" >/dev/null
+echo '{"x":{"changed":true}}' >"$tmp/elsewhere/hooks.json"
+out=$(printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h")
+record "1|yes" "a symlinked hooks.json whose target changed: refused" "$?|$([[ $out == *'changed plugins/p2/hooks.json'* ]] && echo yes || echo no)"
+rm -rf "$ws/.agents" "$tmp/elsewhere"
+# A record from before this check takes its hooks as they are at its next turn.
+bash "$runner" trust "$h" >/dev/null
+jq 'del(.hooks)' "$state/$h/record.json" >"$tmp/rec" && mv "$tmp/rec" "$state/$h/record.json"
+n0=$(turns)
+printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h" >/dev/null
+record "0|$((n0 + 1))|[]" 'a record with no hooks entry: the turn runs and the hooks are recorded' "$?|$(turns)|$(rec "$h" '.hooks.files | tojson')"
+release "$((n0 + 1))"
+settled "$h" "$(rec "$h" '.turns')"
 
 # --- pr-notifier wake, end to end ------------------------------------------------------
 

@@ -656,7 +656,7 @@ doesn't reach:
 
 ```bash
 "$HOME/.local/bin/pr-notifier" wake <harness> <handle> [--pr <owner>/<repo>#<n>]
-"$HOME/.local/bin/pr-notifier" wake claude <spawner> --turn-ended <harness>:<handle> [--result ok|timeout|failed|cutoff]
+"$HOME/.local/bin/pr-notifier" wake claude <spawner> --turn-ended <harness>:<handle> [--result ok|timeout|failed|cutoff|refused]
 ```
 
 - **It carries no message.** It takes no text argument, so it can't carry content: its
@@ -715,7 +715,8 @@ is the harness that calls it.
 <the briefing>
 LAUNCH_PROMPT_EOF_<suffix>
 "$HOME/.local/bin/pr-notifier" antigravity status [<handle>]
-"$HOME/.local/bin/pr-notifier" antigravity adopt <handle> [--spawner <session id>]
+"$HOME/.local/bin/pr-notifier" antigravity adopt <handle> [--spawner <session id> [--spawner-root <dir>]]
+"$HOME/.local/bin/pr-notifier" antigravity trust <handle>
 ```
 
 The briefing is text a session didn't wholly write, so it goes on stdin through a quoted
@@ -758,8 +759,10 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   from its own `claude` calls), so neither a `pr-notifier wait` with no `--session` nor a
   ticket-workflow script the child runs takes it for its spawner. The print timeout is an
   hour by default (at most six), since `agy`'s default waits forever; a hard stop five
-  minutes past it covers an `agy` that hangs. The allow list is `command(git)` and
-  `command(gh)`, plus each `--allow`, plus, built each turn, a rule per ticket-workflow
+  minutes past it covers an `agy` that hangs. The allow list is `command(git)` and the
+  named `gh` subcommands a ticket-workflow child runs (*What the rules approve*, below),
+  plus each `--allow`, plus, built each turn, `command(gh api)` while #447's guard is
+  current, a rule per ticket-workflow
   script (`command(bash <root>/scripts/<name>.sh)`) in each copy the child may run outside
   its workspace (`agy`'s global install while it's at the current version, and the
   spawner's own, never a copy under the
@@ -770,15 +773,16 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   (#417), or `wake`, which carries no text and so is left to `agy`'s reviewers, as a Claude
   child's is to its permission mode. Each turn also sets
   `PR_NOTIFIER_AGY_TURN` in `agy`'s environment: with it set, `antigravity launch`,
-  `adopt`, `deliver` and `turn` refuse to run, and `subscribe`, `unsubscribe`, `wait` and `unwait` accept only
+  `adopt`, `trust`, `deliver` and `turn` refuse to run, and `subscribe`, `unsubscribe`, `wait` and `unwait` accept only
   the turn's own session (`--harness antigravity --session <its handle>`), never its
   spawner's or anyone else's. The notifier's own deliveries drop the mark, since their
   prompt is its rendered wake, and so does everything the notifier and the runner start
   (a Claude resume, the turn-end wake), so it never outlives its turn. These refusals
   and the binding stop a child's mistakes, not a hostile child: while the bare
   `command(git)` rule stands, an approved `git -c alias.x='!…' x` runs any shell command
-  unreviewed, a launch without the mark or a workspace script included. Narrowing that
-  rule is the allow-list question open on #392's PR. The script rules name each root's real path only, and skip a
+  unreviewed, a launch without the mark or a workspace script included. That rule stays,
+  under #374's standing rule (no restriction beyond a Claude implementer's); the owner's
+  decision on #408 narrowed `gh` only. The script rules name each root's real path only, and skip a
   root whose name or real path is under the launch directory. So a child needs the global install (`agy plugin install`,
   the form the owner chose on #374): a copy loaded from the launch directory's
   `.agents/plugins/` still gives it the skill and the hooks, but its script calls get no
@@ -788,19 +792,47 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   reviewers and refuses `gh pr create` (the spike, #383), and a refusal there cuts the
   turn off (`cutoff`, below). There is no deny list, as there
   is none for a Claude implementer (#374): a foreign child is held by its briefing.
-  **What the rules approve**: a `command(…)` rule matches by token prefix, so
-  `command(git)` approves every `git` command and `command(gh)` every `gh` command,
-  unsandboxed and with no review: a force push, a `+refspec`, `--force-with-lease` and a
-  branch deletion, `git -c …` and aliases, `gh api` (a merge through the API included) and
-  `gh pr merge`. That is the point of the bare rules: they also match the `git -C <dir>`
-  form the agent writes, which a narrower prefix doesn't (#383). An `--allow` rule
-  approves whatever starts with its tokens the same way. Anything else still runs
-  sandboxed first and goes to `agy`'s reviewers.
+  **What the rules approve** (the owner's decision on #408): a `command(…)` rule
+  matches by token prefix. `command(git)` approves every `git` command, unsandboxed and
+  with no review: a force push, a `+refspec`, `--force-with-lease`, a branch deletion,
+  and `git -c …` and aliases, which run any shell command, along with the `git -C <dir>`
+  form the agent writes, which a narrower prefix doesn't match (#383). That stays, under
+  #374's standing rule: no restriction beyond a Claude implementer's. `gh` gets only the
+  subcommands a ticket-workflow child runs, each for a step:
+  - `gh pr view`, `gh pr list`, `gh pr checks`, `gh pr diff`: START's reads of its PR,
+    its CI and its diff.
+  - `gh pr create`: START opens the PR.
+  - `gh pr edit`: the PR body's records (the review rounds line, the self-review).
+  - `gh pr comment`: a review bot's request, the body-entry replies and the records the
+    default profile posts.
+  - `gh issue view`, `gh issue list`: the issue and its dependencies.
+  - `gh issue edit`: START's assignee and `in progress` label (the github tracker).
+  - `gh issue comment`: the tracker's records and pings on the issue.
+  - `gh issue create`: FILE, for a follow-up the child files (its `filed:` ping).
+  - `gh repo view`: the default branch.
+  - `gh run list`, `gh run view`: a failing CI run and its log.
+
+  Not `gh pr merge`, `close` or `reopen`, `gh issue close`, `gh pr review`, or a bare
+  `command(gh)`: those go to `agy`'s confirmation, which print mode soft-denies, ending
+  the turn (`cutoff`), so a child's merge stops there. `gh api` is a turn's only while
+  #447's guard is installed and current (*The installed plugin*, below): the guard denies
+  every `gh api` call but the review loop's own, which a prefix rule can't tell apart (a
+  GraphQL query from a mutation, say). **Until #447 lands, no install carries the guard**,
+  so a foreign child's `gh api` calls go to the confirmation. A REST read may pass after
+  `agy`'s reviewers (#408's live probes: a GET did), but a GraphQL call, which is how the
+  review loop reads, replies to and resolves a bot's threads (the default profile's
+  `REVIEW_BOT`), and any write are soft-denied and end the turn. So in that gap **a
+  foreign child can't answer a review bot's threads**. The grant switches on by itself, at
+  the next turn, once agy's install carries a current guard; the runner needs no change.
+  An `--allow` rule approves whatever starts with its tokens the same way, so a spawner
+  can add back what it judges a child needs. Anything else still runs sandboxed first
+  and goes to `agy`'s reviewers and its confirmation.
   `--mode auto`, which would replace the list, still says `not available for this
   account` (tested on 1.5.20, 2026-11-30).
 - **Outcomes come from exit codes**, never from output text, as #380's waits do: 0 `ok`,
   3 `timeout` (`agy`'s print timeout fired; the conversation resumes), anything else
-  `failed`. With one exception the exit code can't make: a turn print mode cut off still
+  `failed`, and `refused` for a turn the runner never started because its workspace's
+  hooks changed (*The workspace's hooks*, below). With one exception the exit code can't make: a turn print mode cut off still
   exits 0 (#418). A call that needs a confirmation headless mode can't ask for (one `agy`'s
   reviewers didn't pass, or an `ask` rule) is auto-denied, and `agy` ends the turn there
   (`CancelCascadeInvocation`). Its stream's last event, `result`, then lists the refusal
@@ -898,6 +930,14 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   anything but `match` goes ahead and says so on stderr: `agy` still loads that install's
   skills and hooks into every turn, which the runner can't choose, so the child follows the
   install's skill text, and that text's script calls get reviewed rather than run.
+  The same check decides `gh api` (the owner's decision on #408; the guard is #447's):
+  a turn gets `command(gh api)` only when the install reads `match`, its root
+  `hooks.json` (agy's format) parses, has a top-level `gh-api-guard` object whose
+  `enabled` isn't `false` and whose `PreToolUse` list isn't empty, and is byte-identical
+  to the current copy's root `hooks.json`. The record's `.plugin.gh_guard` says which:
+  `current`, or the first condition that failed (`no-install`, `not-match`, `unparsed`,
+  `no-guard`, `stale`). That is the contract #447's guard meets; `main` has no root
+  `hooks.json` yet, so today every turn reads `no-guard` or earlier.
 - **Global rule files** steer a child too: `agy` loads `~/.gemini/GEMINI.md`,
   `~/.gemini/AGENTS.md`, and `GEMINI.md`, `AGENTS.md` and `rules/AGENTS.md` under its config
   directory into every turn, whoever wrote them (tested on 1.5.20; another name under
@@ -905,6 +945,33 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   `CLAUDE.md`, so the runner neither refuses nor warns. It records which of those paths
   exist, at launch and each turn, as `global_rules` in the launch record, by path only and
   never their contents, so a spawner can see what else steers its child.
+- **The workspace's hooks** (the planner's disposition on #408, under #374's rule:
+  `agy` gives a workspace less protection here than Claude Code does). `agy` runs a
+  workspace's hooks unsandboxed and unreviewed at the start of every turn, and the agent
+  writes its workspace without review, so a hook it planted in one turn would run in the
+  next. So launch records every `hooks.json` under the launch directory's `.agents/` (the
+  root one and any plugin's under `.agents/plugins/`, read through symlinks) as a path
+  and a SHA-256 each (`.hooks.files`), and each turn compares them before `agy` starts. A
+  turn whose files differ (one added, removed or changed) is **refused**: it counts, with
+  result `refused` and the change in `.last.error`, `agy` never starts, the deliver fails
+  with the reason (the notifier retries it after its backoff and in time reports it
+  stale), and the first refusal since the files were last recorded wakes the spawner with
+  `--turn-ended … --result refused`. Later refusals only fail the deliver, so retries
+  don't wake the spawner again. A record from before this check takes the hooks as they
+  are at its next turn. Only `hooks.json` files are covered: a hook whose command runs
+  another workspace file is only as safe as that file, so keep a gate inline, as #388's
+  is.
+
+  **What a spawner does on `result=refused`**: read what changed (`antigravity status
+  <handle>`: `.last.error` names each file, and the files are in the launch directory's
+  `.agents/`), and treat it as a possible plant: the child's own work never needs to
+  touch them. If the change is legitimate (the repo's own hooks updated by a pull, say),
+  run `"$HOME/.local/bin/pr-notifier" antigravity trust <handle>` **on the owner's word**,
+  then wake the child; otherwise put it to the owner and leave the child refused. `trust`
+  records the files as they are now and prints what changed and each file's hash. Only the
+  spawner on the owner's word, or the owner, runs it, **never on the child's ask**: a
+  child that planted a hook would ask for exactly that. A turn refuses it, as it refuses
+  `launch` and `adopt`.
 
 ## The usage-limit reset wake (#367)
 
