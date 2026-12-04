@@ -523,6 +523,8 @@ record "0|$SID|null" "adopt --spawner naming another session: the default root, 
 mkdir -p "$tmp/root3"
 CLAUDE_CONFIG_DIR=$tmp/root2 CLAUDE_CODE_SESSION_ID=$SID2 bash "$runner" adopt "$h" --spawner "$SID" --spawner-root "$tmp/root3" >/dev/null
 record "0|$SID|$tmp/root3" 'and with --spawner-root, that root' "$?|$(rec "$h" '"\(.spawner.session_id)|\(.spawner.config_dir)"')"
+(cd "$tmp" && CLAUDE_CONFIG_DIR=$tmp/root2 CLAUDE_CODE_SESSION_ID=$SID2 bash "$runner" adopt "$h" --spawner "$SID" --spawner-root root3 >/dev/null)
+record "$(cd "$tmp/root3" && pwd)" 'a relative --spawner-root is stored absolute (the turn-end wake runs from /)' "$(rec "$h" '.spawner.config_dir')"
 record 1 'adopt: a --spawner-root that is not a directory' "$(bash "$runner" adopt "$h" --spawner "$SID" --spawner-root "$tmp/nope" >/dev/null; echo $?)"
 CLAUDE_CONFIG_DIR=$tmp/root2 CLAUDE_CODE_SESSION_ID=$SID2 bash "$runner" adopt "$h" >/dev/null
 record 1 'adopt: an unknown handle' "$(bash "$runner" adopt agy-00000000 --spawner "$SID" >/dev/null; echo $?)"
