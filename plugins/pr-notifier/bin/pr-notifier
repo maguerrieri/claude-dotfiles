@@ -850,7 +850,7 @@ cmd_unwait() {
 # retried after the usual backoff), or failed: dropped (<reason>) (69: the
 # session can't be woken again, and its records went).
 cmd_wake() {
-	local harness= handle= pr= ended= result= key kind id cfg= h err before
+	local harness= handle= pr= ended= result= key kind id cfg= path= h err before
 	while [ $# -gt 0 ]; do
 		case $1 in
 		--pr | --turn-ended | --result) [ $# -ge 2 ] || usage ;;
@@ -896,8 +896,20 @@ cmd_wake() {
 	# A Claude session's root: the caller's CLAUDE_CONFIG_DIR, under subscribe's
 	# rule, rides on the event, so a session with no other record (a spawner
 	# that never subscribed to anything) still wakes in its own root. A runner
-	# sets it to the root its spawner launched it from.
-	[ "$harness" != claude ] || cfg=$(claude_cfg)
+	# sets it to the root its spawner launched it from. So does its PATH, under
+	# subscribe's rule for that: the caller's own when the caller is the
+	# session, else the one a runner relays (PR_NOTIFIER_WAKE_PATH, its
+	# spawner's, recorded at launch or adopt). A call from inside an
+	# Antigravity turn records neither: a child could set them to put a
+	# directory of its own in its spawner's resume.
+	if [ "$harness" = claude ] && [ -z "${PR_NOTIFIER_AGY_TURN:-}" ]; then
+		cfg=$(claude_cfg)
+		if [ "$(lc "$handle")" = "$(lc "${CLAUDE_CODE_SESSION_ID:-}")" ]; then
+			path=${PATH:-}
+		else
+			path=${PR_NOTIFIER_WAKE_PATH:-}
+		fi
+	fi
 	load_settings
 	lock 300 || wake_fail "another pr-notifier command has held $lock_dir for five minutes"
 	load_files
@@ -913,13 +925,14 @@ cmd_wake() {
 		| select(.session_id == $s) | {pr, at: (.registered_at // (.subscribed_at | fromdateiso8601? // 0))}]
 		| sort_by(.at) | last | .pr // empty' "$work_registry" 2>/dev/null)
 	edit "$work_state" --arg s "$key" --arg k "$kind" --arg id "$id" --arg iso "$now_iso" --argjson now "$now" \
-		--arg pr "$pr" --arg e "$ended" --arg r "$result" --arg cfg "$cfg" '
+		--arg pr "$pr" --arg e "$ended" --arg r "$result" --arg cfg "$cfg" --arg path "$path" '
 		({} + (if $e == "" then {} else {session: $e} end) + (if $r == "" then {} else {result: $r} end)
 		    + (if $pr == "" then {} else {pr: $pr} end)) as $d
 		| .pending[$s] //= {first_at: $now, events: []}
 		| .pending[$s].events = [.pending[$s].events[]
 			| select((.kind == $k and .details.session == $d.session and .details.pr == $d.pr) | not)]
 			+ [{kind: $k, key: "\($k):\($id)", at: $iso, details: $d, config_dir: (if $cfg == "" then null else $cfg end)}
+			   + (if $path == "" then {} else {path: $path} end)
 			   + (if $k == "turn-ended" then {in_place: false} else {} end)]
 		# A new event earns the session fresh relay tries, as examine gives one.
 		| .pending[$s] |= del(.relay_unconfirmed)' ||
@@ -1504,7 +1517,7 @@ pr_unreadable() { # pr_unreadable <ref>: after a failed read
 session_vars=(CLAUDE_SESSION_ID CLAUDE_CODE_SESSION_ID CLAUDE_CODE_MESSAGING_SOCKET
 	CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_BRIDGE_SESSION_ID CLAUDE_CODE_CHILD_SESSION
 	CLAUDE_CODE_SESSION_ATTENDED CLAUDE_PID CLAUDECODE CLAUDE_JOB_DIR
-	PR_NOTIFIER_AGY_TURN) # an Antigravity turn's mark (agy-runner.sh): never passed on to a session this starts
+	PR_NOTIFIER_AGY_TURN PR_NOTIFIER_WAKE_PATH) # an Antigravity turn's mark and a runner's relayed PATH (agy-runner.sh): never passed on to a session this starts
 claude_timeout=120 # no claude call holds the lock longer than this
 
 # Every claude call runs from /, which must stay untrusted. A --resume that

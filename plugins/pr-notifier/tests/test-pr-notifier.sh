@@ -4382,6 +4382,22 @@ nt $((T + 15)) check
 record "1|yes" 'relayed once it is open again' "$(relays)|$(relayed | grep -q '^turn-ended session=fake:child-1 result=ok' && echo yes || echo no)"
 unset PR_NOTIFIER_HARNESS_DIR
 
+# A runner relays its spawner's own PATH, recorded at launch (Codex on
+# 71356c8): a spawner with no record of its own resumes under it, then the
+# configured PATH's other entries; one wake from inside a turn takes no
+# PATH or root from its caller.
+wreset
+settings '{"wake_path": "/wake/bin:'"$PATH"'"}'
+PR_NOTIFIER_WAKE_PATH="/spawner/bin:$PATH" nt "$T" wake claude "$SID" --turn-ended "$SID2" --result ok >/dev/null
+record "path=$(dedup "/spawner/bin:$PATH:/wake/bin:$PATH")" "a turn-ended wake with the spawner's relayed PATH: the resume runs under it" \
+	"$(grep -- '--bg' "$STUB/claude.log" | tail -n 1 | cut -d'|' -f3)"
+wreset
+settings '{"wake_path": "/wake/bin:'"$PATH"'"}'
+PR_NOTIFIER_AGY_TURN=agy-0000aaaa PR_NOTIFIER_WAKE_PATH="/child/bin:$PATH" CLAUDE_CONFIG_DIR=$tmp/child-root \
+	nt "$T" wake claude "$SID" --turn-ended "$SID2" --result ok >/dev/null
+record "path=$(dedup "/wake/bin:$PATH")|cfg=<unset>" "from inside a turn: neither the caller's PATH nor its root" \
+	"$(grep -- '--bg' "$STUB/claude.log" | tail -n 1 | cut -d'|' -f3)|$(grep -- '--bg' "$STUB/claude.log" | tail -n 1 | cut -d'|' -f2)"
+
 # Rendering: a direct wake's lines come after the PR blocks, under the PR
 # header when there is GitHub activity, and every value is checked.
 wreset
