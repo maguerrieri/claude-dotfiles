@@ -4290,8 +4290,9 @@ record "subscription o/r#7 session=fake:child-1 name=\"\" harness=fake root=defa
 timeline 7 "$(comment 7 101 mari User "$T1" "$T1" 'please rename the file')"
 nt "$T" check
 record "1|1" 'an owner comment wakes both: the Claude session by a resume, the other by its delivery' "$(wakes)|$(cat "$STUB/fakes")"
-record "fake:child-1|$(prompt)" "the same wake text, the owner's words quoted alike" "$(cat "$STUB/fake.1")"
-record "  > please rename the file" 'quoted' "$(grep '^  > ' "$STUB/fake.1")"
+record "  > please rename the file" "the Claude session's resume quotes the owner's words" "$(prompt | grep '^  > ')"
+record "fake:child-1|$(prompt | grep -v '^  > ' | sed 's/ text=full$/ text=withheld/')" \
+	"the other gets the same wake text, with the quote withheld, as a relay's is (#354)" "$(cat "$STUB/fake.1")"
 record null 'and its events go' "$(jq -c '.pending["fake:child-1"]' "$PR_NOTIFIER_HOME/state.json")"
 record "$tmp/child-wt" 'and its subscription stays' "$(fsub .dir)"
 

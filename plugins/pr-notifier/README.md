@@ -664,9 +664,10 @@ reaches its session once `lib/wake.jq` renders it and `rendered_def` admits it.
 the PR in (an existing directory, one line, at most 1,024 characters; a Claude session's is
 refused, since its row names its cwd). Its PR's activity then wakes it as it wakes a Claude
 session: the same filter, the same events, and the same wake text, handed to its harness's
-delivery, quoting none of the owner's text (above). That wake is a pointer, carrying no text
-from GitHub: the session reads each item there. Each guard on the subscribe path that reads a
-Claude row means this for it:
+delivery, except that it never quotes the owner's text: where `owner_text` quotes it at all
+(#444), a foreign session's wake marks those items `text=withheld`, as a relay's does (#354),
+so the session reads each item from GitHub. It stays a pointer, with none of a message
+wake's text. Each guard on the subscribe path that reads a Claude row means this for it:
 
 - **Only a background session subscribes** (ticket-workflow's `pr-subscription.sh`), since a
   resume would bring a terminal one back in the background. Nothing resumes another harness's
