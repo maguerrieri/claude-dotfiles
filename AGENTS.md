@@ -150,8 +150,8 @@ spawner's side, reading those pings from the tree's own login and waking the
 child through the notifier, is `messaging.md`'s *A child on another
 harness*. The plugin goes into the Antigravity config of the user the sessions
 run as, since `agy` has no per-run config switch, and while any plugin is
-installed there PR #388's local Antigravity reviewer refuses to run, until its
-check allows this one. The install is a converted snapshot, not a link, so a
+installed there the local review's `agy` reviewer (*Local reviews*, below)
+refuses to run, until its check allows this one. The install is a converted snapshot, not a link, so a
 change here reaches Antigravity only once the plugin is installed again
 (`agy plugin uninstall ticket-workflow`, then `agy plugin install
 <checkout>/plugins/ticket-workflow`). The skill's frontmatter sets
@@ -168,7 +168,7 @@ where it used to list `ticket-workflow-cmd-start-ticket` and so on. Each
 still hands off to the `ticket-workflow` skill, whose description sends a
 session on another harness to this one.
 A test can hold the install, and with it
-the block on PR #388's reviewer, to seconds: install, copy the
+the block on that reviewer, to seconds: install, copy the
 converted plugin (`~/.gemini/config/plugins/ticket-workflow`) into a scratch
 folder's `.agents/plugins/ticket-workflow/`, uninstall at once (and delete the
 `import_manifest.json` the install leaves), then run `agy -p` from that folder.
