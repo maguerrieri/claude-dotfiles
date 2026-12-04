@@ -1,6 +1,7 @@
 # Is this PreToolUse payload a subagent's Bash command that writes the role
 # marker? Called by role-guard.sh (with -e) for a call whose payload carries an
-# agent_id and names role-marker.sh.
+# agent_id and names role-marker.sh, and by hooks/antigravity-hook.sh, with a
+# stand-in agent_id, for an Antigravity run_command that names it.
 #
 # scripts/role-marker.sh makes every marker write the docs describe, and finds
 # the session id and the roles directory itself. So the rule is an allow-list:
@@ -84,9 +85,11 @@ def normalize:
 
 # The path, then a word that isn't `show`: one whose text doesn't show (it holds
 # a $, a backtick or an emptied quoted string), or any plain word that isn't a
-# path or an option. (role-guard.sh drops the script's one option,
-# --antigravity, before this runs, so the subcommand after it is the word
-# tested.)
+# path or an option. (Of the script's one option, --antigravity: role-guard.sh
+# drops it before this runs, so the subcommand after it is the word tested;
+# antigravity-hook.sh leaves it in, so the foreign skill's form, whose first
+# word after the path is that option, passes, and only Claude Code's form is
+# flagged. A change that flagged the option would deny the skill's form.)
 def write_re:
   "ROLE_MARKER_SH(?![\\w.-])[ \\t]+(?!show(?![^\\s;&|()<>]))"
   + "(?:[^\\s;&|()<>]*(?:[$`]|\"\"|'')|(?![-+])[^\\s;&|()<>/.]+(?![^\\s;&|()<>]))";

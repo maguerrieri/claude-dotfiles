@@ -28,7 +28,10 @@
 # builtins only, so an unpinned run starts no jq. A marker whose first line is
 # none of the three roles (a hand-written `reviewer` one: roles/reviewer.md is
 # a charter, not a role, and role-marker.sh won't pin it) gets nothing either,
-# since every script this runs reads such a marker as no role. Antigravity
+# not even the touch and cleanup role-session-start.sh gives a pinned marker.
+# The one exception is a role-marker.sh write in Claude Code's form (below),
+# denied in every conversation; a payload that never names the script starts
+# no jq for it. Antigravity
 # reads any JSON object without a "decision" from a PreToolUse hook as a deny,
 # so this prints nothing at all when it has no opinion.
 #
@@ -56,6 +59,27 @@ case "$event" in
 PreToolUse | PreInvocation) ;;
 *) exit 0 ;;
 esac
+
+# A marker write in Claude Code's form, without --antigravity, is denied in
+# every conversation, pinned or not. In an agy shell started from a Claude Code
+# session the script would take the session id inherited from the spawner and
+# write the spawner's marker, before this conversation's first pin as much as
+# after, and START's own Step 1, the role skill and the charter this injects
+# all show the script in that form. The shared write rule
+# (role-guard-marker-write.jq, run as for a subagent's call) flags the script's
+# path followed by a word that isn't `show`, a path or an option, so the
+# --antigravity form, whose first word is that option, passes, and so do
+# reads. The substring test comes first, so a payload that never names the
+# script starts no jq here.
+if [ "$event" = PreToolUse ] && [[ $input == *role-marker.sh* ]] && command -v jq >/dev/null 2>&1 &&
+	printf '%s' "$input" | jq -c '(.toolCall // {}) as $t | select($t.name == "run_command")
+		| {tool_name: "Bash", agent_id: "antigravity", tool_input: {command: ($t.args.CommandLine // "")}}' 2>/dev/null |
+	jq -e -f "$hook_dir/role-guard-marker-write.jq" >/dev/null 2>&1; then
+	root=$(cd "$hook_dir/.." 2>/dev/null && pwd) || exit 0
+	jq -nc --arg r "On Antigravity, run the role-marker script only as bash \"$root/scripts/role-marker.sh\" --antigravity <subcommand>, the foreign-implementer skill's form. Without --antigravity it keys on the Claude Code session id this shell may have inherited from your spawner, so it would write your spawner's marker, not this conversation's. Where START, the role skill or a charter shows the script without it, that is Claude Code's form." \
+		'{decision: "deny", reason: $r}'
+	exit 0
+fi
 
 # Is this conversation pinned? Every "conversationId" field the payload holds
 # is tried, since a tool's arguments could carry one too, and jq then reads the
@@ -94,7 +118,7 @@ fi
 # in. Antigravity lists the plugin's `role` skill too (#322 made it a skill),
 # but its commands are Claude Code's: in this shell they could take the
 # spawner's inherited session id and reach the spawner's marker.
-harness_note="$harness_note Where it names '/role none' as the human's override, here that is this conversation running bash \"$root/scripts/role-marker.sh\" --antigravity unpin, on the explicit word of the human steering it and never on its own. Not the role skill, whose commands are Claude Code's and could reach your spawner's marker from this shell."
+harness_note="$harness_note Where it names '/role none' as the human's override, here that is this conversation running bash \"$root/scripts/role-marker.sh\" --antigravity unpin, only when the human steering an interactive agy session asks for it there, never on its own and never on a headless turn's prompt, which can be your spawner's. Not the role skill, whose commands are Claude Code's and could reach your spawner's marker from this shell."
 
 case "$event" in
 PreToolUse)
@@ -112,27 +136,6 @@ PreToolUse)
 		  else empty end
 		| . + {session_id: $cid, hook_event_name: "PreToolUse"}' 2>/dev/null) || exit 0
 	[ -n "$claude_input" ] || exit 0
-	# A marker write in Claude Code's form, without --antigravity. In an agy
-	# shell started from a Claude Code session the script would take the
-	# session id inherited from the spawner and write the spawner's marker, and
-	# the charter this adapter injects shows the script in that form. The
-	# shared write rule (role-guard-marker-write.jq, run as for a subagent's
-	# call) flags the script's path followed by a word that isn't `show`, a
-	# path or an option, so the --antigravity form, whose first word is that
-	# option, passes it. Only for a marker holding one of the three roles, so
-	# a marker that names none still gets nothing; and only once pinned, like
-	# every check here, so the first pin's form is the foreign skill's to get
-	# right.
-	case "$(marker_role "$marker")" in
-	planner | epic-coordinator | implementer)
-		if printf '%s' "$claude_input" | jq -c 'select(.tool_name == "Bash") | . + {agent_id: "antigravity"}' 2>/dev/null |
-			jq -e -f "$hook_dir/role-guard-marker-write.jq" >/dev/null 2>&1; then
-			jq -nc --arg r "On Antigravity, run the role-marker script only as bash \"$root/scripts/role-marker.sh\" --antigravity <subcommand>, the foreign-implementer skill's form. Without --antigravity it keys on the Claude Code session id this shell may have inherited from your spawner, so it would write your spawner's marker, not this conversation's. Where the charter shows the script without it, that is Claude Code's form." \
-				'{decision: "deny", reason: $r}'
-			exit 0
-		fi
-		;;
-	esac
 	# The planner's edit gate exempts scratch, Claude Code's job directory
 	# among it. Here that is the conversation's own artifact directory, where
 	# agy keeps its plan and task files. An inherited CLAUDE_JOB_DIR names the
@@ -181,8 +184,16 @@ PreInvocation)
 	# at most one copy per that much conversation. No transcript, or one that
 	# can't be read, injects.
 	recharter_bytes=262144
-	charter=$(printf '{"session_id":"%s","source":"resume","hook_event_name":"SessionStart"}' "$cid" |
-		env -u CLAUDE_ENV_FILE CLAUDE_PLUGIN_ROOT="$root" bash "$hook_dir/role-session-start.sh" 2>/dev/null)
+	# Only for one of the three roles: role-session-start.sh touches the marker
+	# and runs its 30-day cleanup before it reads the role, and a marker that
+	# names none is left as it is.
+	charter=
+	case "$(marker_role "$marker")" in
+	planner | epic-coordinator | implementer)
+		charter=$(printf '{"session_id":"%s","source":"resume","hook_event_name":"SessionStart"}' "$cid" |
+			env -u CLAUDE_ENV_FILE CLAUDE_PLUGIN_ROOT="$root" bash "$hook_dir/role-session-start.sh" 2>/dev/null)
+		;;
+	esac
 	if [ -n "$charter" ]; then
 		opening=${charter%%$'\n'*}
 		opening=${opening%% (*}
