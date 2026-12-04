@@ -380,19 +380,28 @@ done
 
 # --- taking a foreign session over ---------------------------------------------------------------
 
-# A resumed foreign session wakes the spawner its launch record names, so
-# SPAWN and EPIC adopt it before they wake it, and go by the wake's exit code:
-# 69 is a session the notifier dropped, gone for good; 1 a wake it holds and
-# retries (pr-notifier, #392). The printed line is only for the report.
+# A resumed foreign session's pings and turns' ends go to the spawner its
+# launch record names, and a line from anyone else reaches it as from=other,
+# so SPAWN and EPIC adopt it before they wake it. What changed goes as the
+# wake's text, never as a record on its PR (the owner's call on #374), and
+# they go by the wake's exit code: 69 is a session the notifier dropped, gone
+# for good, and SPAWN, which states the codes, takes 1 as a wake the notifier
+# holds and retries, and 73 as one to send again (pr-notifier, #392). The
+# printed line is only for the report.
 for doc in "$skill/phases/spawn.md" "$skill/phases/epic.md"; do
 	name=$(basename "$doc")
 	record 1 "$name: adopt comes before the first wake" \
 		"$(tr '\n' ' ' <"$doc" | awk '{ a = index($0, "antigravity adopt <handle>"); w = index($0, "wake antigravity <handle>"); print (a && w > a) ? 1 : 0 }')"
 	record 1 "$name: exit 69 is the dropped session, gone and re-spawned" \
 		"$(grep -cE '[Ee]xit(s)? 69 \(`failed: dropped' "$doc" | awk '{ print ($1 > 0) ? 1 : 0 }')"
-	record 1 "$name: exit 1 is a held wake, reported, not re-spawned" \
-		"$(grep -cE '[Ee]xit(s)? 1 \(`failed: <why>`\)' "$doc" | awk '{ print ($1 > 0) ? 1 : 0 }')"
+	record 1 "$name: what changed goes as the wake's text" \
+		"$(grep -c "as the wake's text" "$doc" | awk '{ print ($1 > 0) ? 1 : 0 }')"
+	record 0 "$name: nothing is put on a foreign child's PR as records" "$(grep -c 'on its PR as records\|on its PR as the records' "$doc")"
 done
+record 1 "spawn.md: exit 1 is a held wake, the resume, not sent again" \
+	"$(grep -cF 'or 1 (`failed: <why>`, held and retried) is the resume' "$skill/phases/spawn.md")"
+record 1 "spawn.md: exit 73 wasn't queued, so it goes once more" \
+	"$(grep -cF 'Exit 73 (`failed: not queued: <why>`) wasn'"'"'t queued: send it once more' "$skill/phases/spawn.md")"
 
 # --- the foreign launch prompt ------------------------------------------------------------------
 

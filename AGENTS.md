@@ -179,8 +179,9 @@ sends a session on another harness to this one. Which harness a launch picks is 
 Step 3 and EPIC Step 5 launch a foreign child through the pr-notifier's
 Antigravity runner (`pr-notifier antigravity launch`), find a stopped one in
 its launch records rather than `claude agents`, and resume it with
-`pr-notifier antigravity adopt` (so its turns' ends wake the new spawner) and
-then `pr-notifier wake`. The resolver's tests, which also run the docs' lookup over
+`pr-notifier antigravity adopt` (so its pings and turns' ends reach the new
+spawner, and its lines reach the child as the spawner's) and then a
+`pr-notifier wake` that carries what changed as its text. The resolver's tests, which also run the docs' lookup over
 the runner's records: `bash plugins/ticket-workflow/tests/test-launch-harness.sh`.
 
 The plugin's folder is itself a native Antigravity plugin (#395).
