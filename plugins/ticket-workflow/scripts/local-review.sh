@@ -99,9 +99,11 @@
 # the repository this script came from) or in the clone of this repository
 # Claude Code keeps beside the plugin cache this script runs from (at its
 # checked-out commit, its marketplace's tip as Claude Code last fetched it). Any version that
-# history holds will do, the one it was installed from, so a release doesn't
-# stale the install. What that establishes is narrower than it sounds: the
-# copy is a version the clone's origin/HEAD reaches, and origin/HEAD is the
+# history's first-parent line holds will do (a state the branch itself held,
+# a merge's result included, not a merged branch's own commits), the one it
+# was installed from, so a release doesn't stale the install. What that
+# establishes is narrower than it sounds: the copy is a version the clone's
+# origin/HEAD held, and origin/HEAD is the
 # clone's own setting (`git remote set-head` moves it), over branches anyone
 # who can push to the repository can push. It rules out a hand-edited,
 # third-party or imported copy, and one only the change holds. It doesn't
@@ -385,10 +387,12 @@ in_repo() { # in_repo <path>: succeeds when <path> is the repository under revie
 }
 # Antigravity's sandboxed terminal can write /tmp (tested), and so whatever
 # sits in a shared temporary directory.
-hops() { # hops <absolute path>: the path, then each spelling its links lead to, link by link, ending resolved; fails on a loop
+hops() { # hops <absolute path>: the path, every directory and link its resolution passes through, and each spelling its links lead to, ending resolved; fails on a loop
 	# Every hop counts, not just the end: a link in /tmp that points back out
 	# is one the reviewer's terminal can re-point, and a dangling one, one it
-	# can fill. A part that doesn't exist yet stays as spelled.
+	# can fill. A part that doesn't exist yet stays as spelled. Each step is
+	# printed as it is taken, so a '..' that walks back out of /tmp (as in
+	# /usr/../tmp/x/../../usr/bin) still shows the /tmp it passed through.
 	local todo=${1#/} done_='' comp t n=0
 	printf '%s\n' "$1"
 	while [ -n "$todo" ]; do
@@ -402,6 +406,7 @@ hops() { # hops <absolute path>: the path, then each spelling its links lead to,
 			continue
 			;;
 		esac
+		printf '%s/%s\n' "$done_" "$comp"
 		if [ -L "$done_/$comp" ]; then
 			n=$((n + 1))
 			[ "$n" -le 40 ] || return 1
@@ -668,9 +673,12 @@ marketplace_clone() { # prints the clone of this repository Claude Code keeps be
 	printf '%s\n' "$c"
 }
 norm_url() { # norm_url <remote url>: host/owner/repo, lowercased, so two spellings of one remote compare equal; nothing for none
+	# git's scp-like form (host:path, no scheme and no slash before the colon)
+	# names the same path as a URL's host/path, whatever the path starts with;
+	# a URL keeps its port.
 	[ -n "$1" ] || return 0
 	printf '%s\n' "$1" | LC_ALL=C tr 'A-Z' 'a-z' |
-		LC_ALL=C sed -E -e 's#^[a-z][a-z0-9+.-]*://##' -e 's#^[^@/]*@##' -e 's#^([^/:]+):([^/0-9])#\1/\2#' -e 's#/+$##' -e 's#\.git$##' |
+		LC_ALL=C sed -E -e '/^[a-z][a-z0-9+.-]*:\/\//!s#^([^@/]*@)?([^/:]+):#\1\2/#' -e 's#^[a-z][a-z0-9+.-]*://##' -e 's#^[^@/]*@##' -e 's#/+$##' -e 's#\.git$##' |
 		LC_ALL=C tr -cd 'a-z0-9._/:~-'
 }
 self_origin() { # the origin of the repository this script came from, normalized, or nothing
@@ -701,9 +709,13 @@ tree_listing() { # tree_listing <repo dir> <tree id>: the same lines for a tree 
 		LC_ALL=C sort
 }
 match_in() { # match_in <repo dir> <ref> <label>: sets hit, hit_repo when <ref>'s history holds the installed copy
-	# Every commit on <ref> that changed plugins/ticket-workflow and whose
-	# .claude-plugin/plugin.json, the version, is the installed one's, newest
-	# first, is a candidate: one compare of the whole folder each.
+	# Every commit on <ref>'s first-parent line that changed
+	# plugins/ticket-workflow and whose .claude-plugin/plugin.json, the
+	# version, is the installed one's, newest first, is a candidate: one
+	# compare of the whole folder each. The first-parent line is the states
+	# <ref> itself held, a merge's result included. A merged branch's own
+	# commits are work it never held, and git's default walk follows that
+	# branch instead of <ref> wherever a merge's folder matches its side.
 	local r=$1 ref=$2 label=$3 tip commits pairs cands c t l seen=''
 	tip=$(gr "$r" rev-parse --verify --quiet "$ref^{commit}" 2>/dev/null) || return 1
 	searched="${searched:+$searched; }$label at $tip"
@@ -712,7 +724,7 @@ match_in() { # match_in <repo dir> <ref> <label>: sets hit, hit_repo when <ref>'
 	gr "$r" cat-file -e "$tip:plugins/ticket-workflow" 2>/dev/null || return 1
 	# A clone whose history can't be read is this machine's setup, as the
 	# install is: unavailable, naming it.
-	commits=$(gr "$r" rev-list "$tip" -- plugins/ticket-workflow) || unavailable "can't read the history of $label, to compare agy's ticket-workflow with"
+	commits=$(gr "$r" rev-list --first-parent "$tip" -- plugins/ticket-workflow) || unavailable "can't read the history of $label, to compare agy's ticket-workflow with"
 	[ -n "$commits" ] || return 1
 	pairs=$(printf '%s\n' "$commits" |
 		awk '{ print $0 ":plugins/ticket-workflow/.claude-plugin/plugin.json"; print $0 ":plugins/ticket-workflow" }' |
@@ -784,7 +796,7 @@ agy_plugin_check() { # unavailable unless agy has no plugin, or ticket-workflow 
 	# a dotfiles directory), so it is compared resolved, but the folder in it
 	# must be a folder, not a link elsewhere. Every hop is then checked below.
 	real='' want=''
-	[ -z "$lpath" ] || real=$(cd / && cd -P -- "$lpath" 2>/dev/null && pwd -P) || real=''
+	case $lpath in /*) real=$(cd / && cd -P -- "$lpath" 2>/dev/null && pwd -P) || real='' ;; esac
 	want=$(cd "$home/$(dirname "$tw_install")" 2>/dev/null && pwd -P) && want="$want/$(basename "$tw_install")" || want=''
 	[ -n "$real" ] && [ "$real" = "$want" ] && [ ! -L "$home/$tw_install" ] ||
 		unavailable "agy's ticket-workflow ($named) isn't installed at $home/$tw_install, where 'agy plugin install' copies it, but elsewhere or through a link, which this script doesn't check"
