@@ -483,6 +483,11 @@ record allow "subagent --antigravity, a tab, show" "$(decide_raw planner "$(jq -
 # the subcommand unindented joins them into a single word, no option.)
 record deny "subagent --antigravity, a line continuation, pin" "$(decide_raw planner "$(jq -n --arg sid "$sid" --arg c "bash \"$R\" --antigravity\\"$'\n'"  pin implementer" '{session_id: $sid, agent_id: "a1", tool_name: "Bash", tool_input: {command: $c}}')" )"
 record deny "subagent --anti, a line continuation, gravity unpin" "$(decide_raw planner "$(jq -n --arg sid "$sid" --arg c "bash \"$R\" --anti\\"$'\n'"gravity unpin" '{session_id: $sid, agent_id: "a1", tool_name: "Bash", tool_input: {command: $c}}')" )"
+# Inside double quotes, too, the shell removes a backslash and the newline
+# after it, so "\<newline>" is nothing: within the option or ending it.
+record deny "subagent --anti, a quoted line continuation, gravity pin" "$(decide_raw planner "$(jq -n --arg sid "$sid" --arg c "bash \"$R\" --anti\"\\"$'\n'"\"gravity pin implementer" '{session_id: $sid, agent_id: "a1", tool_name: "Bash", tool_input: {command: $c}}')" )"
+record deny "subagent --antigravity, a quoted line continuation, unpin" "$(decide_raw planner "$(jq -n --arg sid "$sid" --arg c "bash \"$R\" --antigravity\"\\"$'\n'"\" unpin" '{session_id: $sid, agent_id: "a1", tool_name: "Bash", tool_input: {command: $c}}')" )"
+record allow "subagent --anti, a quoted line continuation, gravity show" "$(decide_raw planner "$(jq -n --arg sid "$sid" --arg c "bash \"$R\" --anti\"\\"$'\n'"\"gravity show" '{session_id: $sid, agent_id: "a1", tool_name: "Bash", tool_input: {command: $c}}')" )"
 # A word spelled --antigravity that is a redirection's target is no option:
 # the shell sends output to a file of that name and passes the script only the
 # subcommand, so these write.
