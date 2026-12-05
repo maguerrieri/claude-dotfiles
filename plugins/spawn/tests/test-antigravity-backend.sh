@@ -321,8 +321,16 @@ printf '[%s]\n' "$@" >"$STUB_DIR/pn-args"
 printf '%s\n' "$*" >>"$STUB_DIR/pn-calls"
 case "$1 $2" in
 "wake antigravity")
+	cat >"$STUB_DIR/wake-stdin"
 	rc=$(cat "$STUB_DIR/wake-rc" 2>/dev/null || echo 0)
-	case $rc in 0) echo delivered ;; 75) echo queued ;; 69) echo "failed: dropped (gone): it can't be woken, so its records went" ;; *) echo "failed: busy elsewhere" ;; esac
+	case $rc in
+	0) echo delivered ;;
+	75) echo queued ;;
+	69) echo "failed: dropped (gone): it can't be woken, so its records went" ;;
+	73) echo "failed: not queued: its lock was held for five minutes" ;;
+	2) echo "failed: no Antigravity session has the handle" ;;
+	*) echo "failed: busy elsewhere" ;;
+	esac
 	exit "$rc" ;;
 "antigravity adopt")
 	[ ! -f "$STUB_DIR/adopt-fails" ] || { echo "failed: no session id"; exit 1; }
@@ -332,9 +340,30 @@ case "$1 $2" in
 esac
 PN_EOF
 chmod +x "$tmp/pn-stub"
-wake=$(extract_block "$md" 'wake antigravity <handle>' | sed 's/<handle>/agy-00000002/')
-adopt=$(printf '%s\n' "$wake" | grep 'antigravity adopt')
-wake_only=$(printf '%s\n' "$wake" | grep 'wake antigravity')
+wake_raw=$(extract_block "$md" 'wake antigravity <handle>')
+# The resume's wake carries the re-brief through a suffixed heredoc, as the
+# launch's prompt does, so a planted line can't close it early.
+record 2 "the resume's wake text comes from a WAKE_TEXT_EOF_<suffix> heredoc" \
+	"$(printf '%s\n' "$wake_raw" | grep -c 'WAKE_TEXT_EOF_<suffix>')"
+record 1 "the resume's wake text placeholder is there" "$(printf '%s\n' "$wake_raw" | grep -cx '<the re-brief>')"
+# Nothing follows the wake's heredoc, as nothing follows the launch's: a
+# worktree-isolated spawner's guard refused any statement after a heredoc on
+# Claude Code 2.1.335. The wake's code is the call's own exit status.
+record "WAKE_TEXT_EOF_<suffix>" "nothing follows the wake's heredoc" "$(printf '%s\n' "$wake_raw" | tail -n 1)"
+record 0 "the wake line has nothing after its heredoc's opening" "$(printf '%s\n' "$wake_raw" | grep -c "<<'WAKE_TEXT_EOF_<suffix>'.")"
+# rc_of <shell> <script>: the script's output, then the line the doc tells a
+# spawner to read off the call's result, its exit status.
+rc_of() { in_env "$1" "$2"; echo "wake exit $?"; }
+wake_raw=$(printf '%s\n' "$wake_raw" | sed -e 's/<handle>/agy-00000002/' -e 's/_EOF_<suffix>/_EOF_q7z/g')
+adopt=$(printf '%s\n' "$wake_raw" | grep 'antigravity adopt')
+# wake_with <text file>: the resume's wake, from its wake line on, with the
+# re-brief line replaced by the file's lines.
+wake_with() {
+	printf '%s\n' "$wake_raw" | sed -n '/wake antigravity/,$p' |
+		awk -v f="$1" '$0 == "<the re-brief>" { while ((getline l < f) > 0) print l; next } { print }'
+}
+printf 'restack: a line for the unit\n' >"$tmp/rebrief-plain"
+wake_only=$(wake_with "$tmp/rebrief-plain")
 launch=$(extract_block "$md" 'antigravity launch --dir')
 # The launch is one plain command for a worktree-isolated spawner's guard: no
 # if or fi, no ; and no command substitution around its heredoc.
@@ -353,7 +382,7 @@ record yes "the doc says to check that no line of the prompt is the delimiter" "
 record 2 "the launch's name comes from a LAUNCH_NAME_EOF heredoc" "$(printf '%s\n' "$launch" | grep -c 'LAUNCH_NAME_EOF')"
 record 2 "the launch's prompt comes from a LAUNCH_PROMPT_EOF_<suffix> heredoc" "$(printf '%s\n' "$launch" | grep -c 'LAUNCH_PROMPT_EOF_<suffix>')"
 launch=$(printf '%s\n' "$launch" | sed -e 's/_EOF_<suffix>/_EOF_q7z/g')
-record yes "wake and launch snippets found" "$([ -n "$wake" ] && [ -n "$launch" ] && echo yes || echo no)"
+record yes "wake and launch snippets found" "$([ -n "$wake_raw" ] && [ -n "$launch" ] && echo yes || echo no)"
 # The prompt line is replaced with a prompt a shell would mangle, holding the
 # lines a planted text would use to close the heredoc early (the old fixed
 # delimiter, the unsuffixed word, the doc's placeholder spelling), each
@@ -370,6 +399,10 @@ LAUNCH_PROMPT_EOF_<suffix>
 touch $tmp/pwned
 PROMPT_EOF_x9
 hostile_name='toolbox #26: $(touch '"$tmp"'/pwned) `touch '"$tmp"'/pwned`'
+# The resume's re-brief: the same hostile text, with the wake's own delimiter
+# planted too, bare and in the doc's placeholder spelling.
+{ cat "$tmp/prompt"; printf 'WAKE_TEXT_EOF\ntouch %s/pwned\nWAKE_TEXT_EOF_<suffix>\ntouch %s/pwned\n' "$tmp" "$tmp"; } >"$tmp/rebrief"
+wake=$(printf '%s\n' "$adopt"; wake_with "$tmp/rebrief")
 launch=$(printf '%s\n' "$launch" | awk -v n="$hostile_name" -v f="$tmp/prompt" '
 	$0 == "<context> <desc>" { print n; next }
 	$0 == "<prompt>" { while ((getline l < f) > 0) print l; next } { print }')
@@ -379,21 +412,26 @@ launch_at() { # launch_at <dir>: the launch with its dir line filled
 }
 for sh in $shells; do
 	ln -sf "$tmp/pn-stub" "$pn_path"
-	rm -f "$STUB_DIR/pn-calls" "$STUB_DIR/wake-rc" "$STUB_DIR/adopt-fails"
-	got=$(in_env "$sh" "$wake")
+	rm -f "$STUB_DIR/pn-calls" "$STUB_DIR/wake-rc" "$STUB_DIR/adopt-fails" "$STUB_DIR/wake-stdin" "$tmp/pwned"
+	got=$(rc_of "$sh" "$wake")
 	record "agy-00000002 adopt exit 0 delivered wake exit 0|antigravity adopt agy-00000002 wake antigravity agy-00000002" \
 		"$sh: resume: adopt, then the wake, each with its exit code" \
 		"$(printf '%s' "$got" | tr '\n' ' ')|$(tr '\n' ' ' <"$STUB_DIR/pn-calls" | sed 's/ $//')"
-	# The code each wake answer comes with is what the resume prints last,
+	# The re-brief is the wake's text: on stdin, byte for byte, with nothing
+	# in it run, planted delimiters included.
+	record same "$sh: resume: the re-brief reaches the wake on stdin byte for byte" \
+		"$(cmp -s "$tmp/rebrief" "$STUB_DIR/wake-stdin" && echo same || echo differs)"
+	record no "$sh: resume: nothing in the re-brief runs" "$([ -e "$tmp/pwned" ] && echo ran || echo no)"
+	# The code each wake answer comes with is the resume's own exit status,
 	# since the doc decides by it; a failed adopt still lets the wake run.
-	for rc in 75 69 1; do
+	for rc in 75 1 73 69 2; do
 		echo "$rc" >"$STUB_DIR/wake-rc"
-		record "wake exit $rc" "$sh: resume: a wake answering $rc prints its code" "$(in_env "$sh" "$wake" | tail -n 1)"
+		record "wake exit $rc" "$sh: resume: a wake answering $rc exits with its code" "$(rc_of "$sh" "$wake" | tail -n 1)"
 	done
 	rm -f "$STUB_DIR/wake-rc"
 	: >"$STUB_DIR/adopt-fails"
 	record "failed: no session id adopt exit 1 delivered wake exit 0" "$sh: resume: a failed adopt still wakes" \
-		"$(in_env "$sh" "$wake" | tr '\n' ' ' | sed 's/ $//')"
+		"$(rc_of "$sh" "$wake" | tr '\n' ' ' | sed 's/ $//')"
 	rm -f "$STUB_DIR/adopt-fails"
 	rm -f "$STUB_DIR/pn-stdin" "$tmp/pwned"
 	got=$(in_env "$sh" "$(launch_at "$tmp/launch/it's \$HOME here")")
@@ -419,18 +457,19 @@ for sh in $shells; do
 		"$got|$(jq -r '"\(.spawner.session_id)|\(.spawner.config_dir)|\(.spawner.path)"' "$agy_home/agy-00000002/record.json")"
 done
 
-# The wake line against this repo's real notifier: 69 for a unit nothing can
-# wake again (its first turn never showed a conversation id), so the doc's
-# "launch fresh" is keyed on a code the notifier gives, and 1 for a handle it
-# has no record of, which the doc reports and launches nothing for.
+# The wake line, with a text, against this repo's real notifier: 69 for a
+# unit nothing can wake again (its first turn never showed a conversation
+# id), so the doc's "launch fresh" is keyed on a code the notifier gives, and
+# 2 for a handle it has no record of, which the doc reports and launches
+# nothing for.
 for sh in $shells; do
 	rec agy-00000009 "toolbox #26: fix it" "$launch_phys" - 2026-11-30T07:00:00Z
 	wake9=$(printf '%s\n' "$wake_only" | sed 's/agy-00000002/agy-00000009/')
 	record "wake exit 69" "$sh: wake (real notifier): an unwakeable unit answers 69" \
-		"$(PR_NOTIFIER_AGY_TMP_OK=1 in_env "$sh" "$wake9" 2>/dev/null | tail -n 1)"
+		"$(PR_NOTIFIER_AGY_TMP_OK=1 rc_of "$sh" "$wake9" 2>/dev/null | tail -n 1)"
 	wake_none=$(printf '%s\n' "$wake_only" | sed 's/agy-00000002/agy-0000dead/')
-	record "wake exit 1" "$sh: wake (real notifier): a handle with no record answers 1" \
-		"$(PR_NOTIFIER_AGY_TMP_OK=1 in_env "$sh" "$wake_none" 2>/dev/null | tail -n 1)"
+	record "wake exit 2" "$sh: wake (real notifier): a handle with no record answers 2" \
+		"$(PR_NOTIFIER_AGY_TMP_OK=1 rc_of "$sh" "$wake_none" 2>/dev/null | tail -n 1)"
 done
 
 # --- 4. where the owner can look ------------------------------------------------------
@@ -572,8 +611,30 @@ record no "the doc grants no bare command(gh)" "$(grep -qF '`command(gh)`' "$md"
 # refusing there, so a unit can't be told it may trust its own hooks.
 for c in $(grep -o '^[a-z]*) shift; refuse_in_turn' "$runner" | cut -d')' -f1); do
 	record yes "What it may run says $c refuses inside a turn" \
-		"$(printf '%s' "$may_run" | grep -q "$c\`[^.]*refuse to run inside a turn" && echo yes || echo no)"
+		"$(printf '%s' "$may_run" | grep -qE "$c\`[^.]*refuse to run inside a turn|refuse to run inside a turn, as do the runner's internal [^.(]*\`$c\`" && echo yes || echo no)"
 done
+# Each command the runner allows the unit at the notifier's stable path (its
+# own waits and subscriptions, and its ping) is named in that rule's own
+# bullet, not just somewhere in the section.
+nrules=$(sed -n 's/^[[:space:]]*for f in \(wait[a-z ]*\); do$/\1/p' "$runner" | head -n 1)
+record yes "the runner names the notifier commands a unit may run" "$([ -n "$nrules" ] && echo yes || echo no)"
+nrule=$(awk '/One for the pr-notifier.s stable path/,/^$/' "$md" | tr '\n' ' ' | tr -s ' ')
+record yes "What it may run has the notifier's rule" "$([ -n "$nrule" ] && echo yes || echo no)"
+for c in $nrules; do
+	record yes "the notifier's rule names its $c" "$(printf '%s' "$nrule" | grep -qF "\`$c\`" && echo yes || echo no)"
+done
+# Every exit code the notifier's wake answers with (its README's table) has
+# its line in the resume's list, and the edge is never a PR comment or a
+# mailbox: the owner moved it to local messages (#374).
+wcodes=$(awk '/^## Wake and ping/,/^## Antigravity/' "$repo/plugins/pr-notifier/README.md" | sed -n 's/^| \([0-9][0-9]*\) | .*/\1/p')
+record yes "the notifier's README lists the wake's exit codes" "$([ -n "$wcodes" ] && echo yes || echo no)"
+wlist=$(awk '/^\*\*The wake\*\*, by its exit code/,/^## Launch/' "$md")
+record yes "the resume has its list of the wake's exit codes" "$([ -n "$wlist" ] && echo yes || echo no)"
+for w in $wcodes; do
+	record yes "the resume explains wake exit $w" "$(printf '%s\n' "$wlist" | grep -qE "^- (.*)?\*\*$w\*\* \(" && echo yes || echo no)"
+done
+record no "the doc names no mailbox" "$(grep -qi 'mailbox' "$md" && echo yes || echo no)"
+record no "the doc sends nothing down the edge as a comment" "$(grep -qiE 'as a comment on its|posts its pings|post the record' "$md" && echo yes || echo no)"
 # A refused turn is a possible plant: trust only on the owner's word, never
 # on the unit's ask, and the lookup wakes no refused unit before that.
 record yes "the doc says to trust only on the owner's word" \
