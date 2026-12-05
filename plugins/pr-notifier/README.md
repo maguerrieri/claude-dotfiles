@@ -757,11 +757,11 @@ which every header allows, and never loses one.
 | Exit | Line | What happened |
 | --- | --- | --- |
 | 0 | `delivered` | a wake carried the event |
-| 75 | `queued` | held: the session is busy (a turn running, a relay not yet confirmed, a closed terminal), and a check delivers it later; no failure counted |
-| 1 | `failed: <why>` | held, and retried after the usual backoff (a refused resume, a harness's failed delivery, a backoff in force, a root that lists no such session), so don't send it again |
+| 75 | `queued` | held, and a check delivers it later, with no failed wake counted: the session is busy (a turn running, a relay not yet confirmed, a closed terminal), or delivery was held some other way (a relay that failed or is backing off, since relays back off on their own; a session list or a stop that failed) |
+| 1 | `failed: <why>` | held, and retried after the usual backoff: a failed wake was counted (a refused resume, a harness's failed delivery) or a wake backoff is in force, or the root lists no such session; so don't send it again |
 | 69 | `failed: dropped (<reason>)` | the session can't be woken again, so the notifier dropped it with its records; a spawner re-spawns from the pushed branch rather than retrying. For `ping`, also `failed: no spawner recorded …` |
 | 2 | `failed: <why>` | not queued: the caller's mistake (a usage error, an unknown handle, a bad `--pr`, text for a Claude session or from a child's turn, a text over 16 KiB or with a NUL, a ping outside a turn or with no text) |
-| 73 | `failed: not queued: <why>` | not queued: the notifier couldn't queue it (its lock held for five minutes, no temp file, a registry, state file or launch record it can't read, 20 messages with text already waiting), so the caller may send it again |
+| 73 | `failed: not queued: <why>` | not queued: the notifier couldn't queue it (its own setup, such as no `jq` on `PATH`; its lock held for five minutes; no private directory for its text under the notifier's home; a registry, state file or launch record it can't read, 20 messages with text already waiting), so the caller may send it again |
 
 The answer comes from what delivery did, never from its log or a harness's output.
 `queued` with no check for `wait_liveness` says on stderr that the wake waits for one.
@@ -852,7 +852,9 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   session (`setsid`), with none of a Claude session's variables (`CLAUDE_CODE_SESSION_ID`,
   `CLAUDE_SESSION_ID`, the messaging socket and token, and the rest the notifier strips
   from its own `claude` calls), so neither a `pr-notifier wait` with no `--session` nor a
-  ticket-workflow script the child runs takes it for its spawner. Nor does it get a GitHub
+  ticket-workflow script the child runs takes it for its spawner, and none of the
+  spawner's roots (`CLAUDE_CONFIG_DIR`, `CLAUDE_TICKET_WORKFLOW_ROOT`), which the launch
+  record keeps, so a turn the spawner starts sees what one the notifier starts does. Nor does it get a GitHub
   Enterprise token (`GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`; Codex's security
   review of ddf9b7d): `gh` sends one to any host that isn't github.com, so an allowed `gh
   pr view -R <host>/…` or `gh-rest-list.sh --hostname <host>` would hand it to a host the
@@ -1047,14 +1049,17 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   install's skill text, and that text's script calls get reviewed rather than run.
   The same check decides `gh api` (the owner's decision on #408; the guard is #447's):
   a turn gets `command(gh api)` only when the install reads `match`, there is a current
-  copy to compare it with, that copy isn't one the child can write (at or under the launch
-  directory, as `plugin_root`'s fallback is), and the install's root `hooks.json` (agy's
-  format) is there and is a JSON object, has a top-level `gh-api-guard` object whose
-  `enabled` isn't `false` and whose `PreToolUse` list isn't empty, and is byte-identical
-  to the current copy's root `hooks.json`; and the install's `hooks/` (where a guard's
-  logic may live; `scripts/` the match already compared) and the current copy's hold the
-  same files, each byte-identical, compared both ways, so an install that lacks a file the
-  current copy has (the guard's own script, say) isn't current. The record's
+  copy to compare it with, neither that copy nor the install is one the child can write (at
+  or under the launch directory by its real path, as `plugin_root`'s fallback is, or an
+  install symlinked into the checkout; nor an install with a symlink in its `hooks.json`,
+  `hooks/` or `scripts/`, which `agy plugin install`'s copy never has), and the install's
+  root `hooks.json` (agy's format) is there and is a JSON object, has a top-level
+  `gh-api-guard` object whose `enabled` isn't `false` and whose `PreToolUse` list isn't
+  empty, and is byte-identical to the current copy's root `hooks.json`; and the install's
+  `hooks/` and `scripts/` (where a guard's logic may live, and what a hook sources) and the
+  current copy's hold the same files, each byte-identical, compared both ways, so an
+  install that lacks a file the current copy has (the guard's own script, or one a hook
+  sources with `|| exit 0`, say) isn't current. The record's
   `.plugin.gh_guard` says which: `current`, or the first condition that failed, in that
   order: `no-install`, `not-match`, `no-current`, `untrusted-root`, `unparsed` (the
   root `hooks.json` missing or not an object), `no-guard`, `stale`. That is the contract #447's guard meets; `main` has no root

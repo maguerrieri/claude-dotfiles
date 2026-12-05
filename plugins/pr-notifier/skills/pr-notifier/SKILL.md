@@ -136,15 +136,16 @@ spawner. Neither command calls GitHub.
 Each prints one line, and the exit code says the same. Act on the code, never on the text:
 
 - `delivered` (0).
-- `queued` (75): the session is busy (mid-turn, say) and gets it next. A busy session is
-  never refused, and every message with text waiting for it arrives, in order, in one
-  prompt.
+- `queued` (75): held, and a check delivers it: the session is busy (mid-turn, say) and
+  gets it next, or a relay to it failed or is backing off. A busy session is never
+  refused, and every message with text waiting for it arrives, in order, in one prompt.
 - `failed: <why>` (1): held, and retried after a backoff, so don't send it again.
 - `failed: dropped (<reason>)` (69): the session can't be woken again and its records
   are gone, so re-spawn it from its pushed branch. For a ping, also `failed: no spawner
   recorded …`: nobody to tell, though the ping is noted on the turn.
-- `failed: <why>` (2): your mistake, nothing queued (a bad handle or `--pr`, text for a
-  Claude session or from a child's turn, a ping outside a turn or with no text).
+- `failed: <why>` (2): your mistake, nothing queued (an argument it doesn't take, a bad
+  handle or `--pr`, text for a Claude session or from a child's turn, a ping outside a
+  turn or with no text).
 - `failed: not queued: <why>` (73): the notifier couldn't queue it (its lock busy, a
   file it can't read, 20 messages with text already waiting), so send it again later.
 

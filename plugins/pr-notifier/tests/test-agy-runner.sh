@@ -232,7 +232,7 @@ record no 'no message content is kept: neither the prompt nor the response' \
 # The spawner's root, from the launching session.
 reset
 h=$(CLAUDE_CONFIG_DIR=$tmp/root2 CLAUDE_CODE_SESSION_ID=$SID GH_ENTERPRISE_TOKEN=dummy-ghe GITHUB_ENTERPRISE_TOKEN=dummy-ghe2 \
-	CODESPACES=true launch --allow 'command(npm test)' --print-timeout 10m)
+	CODESPACES=true CLAUDE_TICKET_WORKFLOW_ROOT=$tmp/tw-env launch --allow 'command(npm test)' --print-timeout 10m)
 record "$SID|$tmp/root2" 'the spawner defaults to the launching session, with its root' "$(rec "$h" '"\(.spawner.session_id)|\(.spawner.config_dir)"')"
 record "$(jq -cn --argjson d "$DEFAULT_ALLOW" '$d + ["command(npm test)"] | unique')|600" '--allow adds rules, --print-timeout is recorded' \
 	"$(rec "$h" '"\(.allow | tojson)|\(.print_timeout)"')"
@@ -240,6 +240,8 @@ record '' "agy gets none of the launching session's variables" \
 	"$(grep -E '^(CLAUDE_CODE_SESSION_ID|CLAUDE_SESSION_ID|CLAUDE_CODE_MESSAGING_SOCKET|CLAUDE_CODE_MESSAGING_TOKEN)=' "$STUB/agy.env.1")"
 record '' "nor a GitHub Enterprise token, which gh would send to any host the child names, nor CODESPACES" \
 	"$(grep -E '^(GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|CODESPACES)=' "$STUB/agy.env.1")"
+record '' "nor the spawner's Claude root or plugin root, which a turn the notifier starts never has (the record keeps the root)" \
+	"$(grep -E '^(CLAUDE_CONFIG_DIR|CLAUDE_TICKET_WORKFLOW_ROOT)=' "$STUB/agy.env.1")"
 release 1
 settled "$h" 1
 record "cfg=$tmp/root2" 'and the turn-end wake runs in the spawner root' "$(sed 's/.*|\(cfg=[^|]*\)|.*/\1/' "$STUB/cli.log")"
@@ -872,6 +874,43 @@ record "$ws/plugins/ticket-workflow|untrusted-root|no" "the current copy under t
 release 14
 settled "$h2" 1
 rm -rf "$ws/plugins"
+# Nor an install the child writes (the Gemini local review of ec5542f):
+# one whose real path is under the launch directory, or one with a symlink
+# among the files compared, which cmp would follow, is untrusted-root.
+guard_turn() { # guard_turn <want> <name>: the next turn's guard state and gh api, against <want>
+	local n
+	next_turn
+	n=$(turns)
+	record "$1" "$2" "$(rec "$h" '.plugin.gh_guard')|$(gh_api "$n")"
+	release "$n"
+	settled "$h" "$n"
+}
+mkdir -p "$ws/agy-copy"
+mv "$inst" "$ws/agy-copy/ticket-workflow"
+ln -s "$ws/agy-copy/ticket-workflow" "$inst"
+guard_turn "untrusted-root|no" "an install symlinked into the launch directory, which the child writes: no gh api"
+rm -f "$inst"
+mv "$ws/agy-copy/ticket-workflow" "$inst"
+rm -rf "$ws/agy-copy"
+rm -f "$inst/hooks/guard.jq"
+ln -s "$tw/hooks/guard.jq" "$inst/hooks/guard.jq"
+guard_turn "untrusted-root|no" "an install whose hooks/ file is a symlink, even to the current copy's: no gh api"
+rm -f "$inst/hooks/guard.jq"
+cp "$tw/hooks/guard.jq" "$inst/hooks/guard.jq"
+rm -f "$inst/hooks.json"
+ln -s "$tw/hooks.json" "$inst/hooks.json"
+guard_turn "untrusted-root|no" "an install whose hooks.json is a symlink: no gh api"
+rm -f "$inst/hooks.json"
+cp "$tw/hooks.json" "$inst/hooks.json"
+# scripts/ is compared both ways as hooks/ is: a hook that sources a script
+# the install lacks would pass everything.
+echo 'a sourced script' >"$tw/scripts/role-lib.sh"
+guard_turn "stale|no" "the install missing a scripts/ file the current copy has: no gh api"
+cp "$tw/scripts/role-lib.sh" "$inst/scripts/role-lib.sh"
+echo 'an extra' >"$inst/scripts/extra.txt"
+guard_turn "stale|no" "the install with a scripts/ file the current copy lacks: no gh api"
+rm -f "$inst/scripts/extra.txt"
+guard_turn "current|yes" 'current again once they match'
 rm -rf "$inst" "$tw"
 
 # --- the workspace's hooks (the planner's disposition on #408) --------------------------
@@ -1003,6 +1042,18 @@ rm -f "$ws/.agents/scripts/dangling.sh"
 ln -s "$tmp/somewhere-else" "$ws/.agents/scripts/dangling.sh"
 out=$(printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h")
 record "1|yes" "a link naming no file, pointed elsewhere: refused" "$?|$([[ $out == *'changed scripts/dangling.sh'* ]] && echo yes || echo no)"
+# A link whose name reads as an option is read by its name (the Gemini
+# local review of ec5542f): readlink -n would print nothing either time, so
+# a repointed one would hash the same.
+bash "$runner" trust "$h" >/dev/null
+ln -s "$tmp/first-target" "$ws/.agents/-n"
+bash "$runner" trust "$h" >/dev/null
+rm -f "$ws/.agents/-n"
+ln -s "$tmp/second-target" "$ws/.agents/-n"
+out=$(printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h")
+record "1|yes" "a link named -n, repointed: refused" "$?|$([[ $out == *'changed -n'* ]] && echo yes || echo no)"
+rm -f "$ws/.agents/-n"
+bash "$runner" trust "$h" >/dev/null
 # A scripts/ that is itself a symlink is one entry, hashed by its target's
 # text and never walked, so one naming / can't hold a turn's start; and
 # repointing it is a change.
