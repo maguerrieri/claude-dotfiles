@@ -4218,6 +4218,8 @@ deliver_fake() { # copies the wake file, and answers $STUB/fake.rc
 	echo "$n" >"$STUB/fakes"
 	printf '%s|' "$1" >"$STUB/fake.$n"
 	cat "$2" >>"$STUB/fake.$n"
+	dirname "$2" >"$STUB/fake.dir" # where the notifier rendered it, and who can open that
+	ls -ld "$(dirname "$2")" | cut -c1-10 >"$STUB/fake.dirmode"
 	# A save that fails after the delivery: the notifier's home made read-only.
 	[ ! -f "$STUB/fake.lockdown" ] || chmod u-w "$PR_NOTIFIER_HOME"
 	return "$(cat "$STUB/fake.rc" 2>/dev/null || echo 0)"
@@ -4318,10 +4320,8 @@ record '' 'and nothing is queued for a refused one' "$(wake_held "$SID")$(wake_h
 # The notifier's own failures to queue: 73.
 # Its text is kept in a private directory under the notifier's home, never
 # in TMPDIR, which an Antigravity turn's sandboxed terminal reads and writes
-# (the Gemini local review of ec5542f): with no TMPDIR to write, it gets as
-# far as the queue's own copy.
-record "73|failed: not queued: can't make a temp dir" "wake: its text kept without TMPDIR, then no temp dir for the queue: 73, not 1" \
-	"$(out=$(printf 'some words' | TMPDIR=$tmp/nowhere nt "$T" wake fake child-1 2>/dev/null); echo "$?|$out")"
+# (the Gemini local review of ec5542f); and so is its working copy of the
+# state, which carries the text to delivery (Codex's review of 7678ff6).
 chmod 500 "$PR_NOTIFIER_HOME"
 record "73|failed: not queued: can't make a private directory in $PR_NOTIFIER_HOME" "wake: no private directory for its text: 73, not 1" \
 	"$(out=$(printf 'some words' | nt "$T" wake fake child-1 2>/dev/null); echo "$?|$out")"
@@ -4365,6 +4365,15 @@ record "73|yes" "wake: the notifier's lock held past its wait: 73, not 1" \
 	"$(out=$(PR_NOTIFIER_LOCK_WAIT=1 nt "$T" wake fake child-1); echo "$?|$([[ $out == 'failed: not queued: another pr-notifier command has held '* ]] && echo yes || echo no)")"
 rm -rf "$PR_NOTIFIER_HOME/lock"
 record '' 'nothing queued by any of them' "$(wake_held fake:child-1)"
+# With no TMPDIR it can write, a text wake still goes: neither its text nor
+# its working state nor the rendered wake is there, all of them sit in
+# private directories under the home, and none is left once it exits.
+rm -f "$STUB/fakes" "$STUB/fake.1"
+out=$(printf 'some words' | TMPDIR=$tmp/nowhere nt "$T" wake fake child-1 2>/dev/null)
+record "0|delivered" "wake: delivered with no TMPDIR it can write" "$?|$out"
+record "yes|drwx------|yes" "its rendered wake in a private directory under the home, its text in it" \
+	"$([[ $(cat "$STUB/fake.dir" 2>/dev/null) == "$PR_NOTIFIER_HOME"/.run.* ]] && echo yes || echo no)|$(cat "$STUB/fake.dirmode" 2>/dev/null)|$(grep -q 'some words' "$STUB/fake.1" 2>/dev/null && echo yes || echo no)"
+record "" "and none of its private directories left" "$(cd "$PR_NOTIFIER_HOME" && ls -d .run.* .text.* 2>/dev/null)"
 
 # A stopped background session: resumed with a textless message wake, naming
 # its PR (the newest it has a subscription or wait on, without --pr). Its

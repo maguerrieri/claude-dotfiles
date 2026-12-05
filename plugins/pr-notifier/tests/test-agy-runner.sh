@@ -1204,6 +1204,36 @@ release "$((n0 + 1))"
 settled "$h" "$(rec "$h" '.turns')"
 record 0 'and accepted once it has ended' "$(bash "$runner" trust "$h" >/dev/null; echo $?)"
 rm -rf "$ws/.agents" "$tmp/elsewhere"
+# A listing larger than one argument may be (Codex's review of 7678ff6):
+# 128 KiB on Linux, 1 MiB in all on macOS. 1200 files with long names make
+# one over 1 MiB, well inside the 2000-file cap. Launch, a turn's check and
+# trust pass it to jq from a private file, never as an argument; and a whole
+# tree removed refuses the turn with its reason cut short.
+reset
+long=$(printf '%0200d' 0 | tr 0 d)
+deep=$ws/.agents/plugins/workflow/skills/$long/$long/$long
+mkdir -p "$deep"
+i=0
+while [ "$i" -lt 1200 ]; do
+	: >"$deep/$(printf '%04d' "$i")-$long.md"
+	i=$((i + 1))
+done
+# Hashing 1200 files takes about ten seconds (shasum starts once a file),
+# and the first turn hashes them before agy starts: wait for it as the
+# default does, not the suite's ten seconds.
+h=$(PR_NOTIFIER_AGY_START_WAIT=120 launch --spawner "$SID")
+record "1200|yes" "a listing over 1 MiB: launched, every file recorded" \
+	"$(rec "$h" '.hooks.files | length')|$([ "$(rec "$h" -c '.hooks.files' | wc -c)" -gt 1048576 ] && echo yes || echo no)"
+release 1
+settled "$h" 1
+record ok "and the first turn's check passes it: the turn ran" "$(rec "$h" '.last.result')"
+record "" "no listing file left behind" "$(ls -A "$state/$h" | grep '^\.files\.')"
+rm -rf "$ws/.agents/plugins/workflow"
+out=$(printf 'wake' | PR_NOTIFIER_CLI=$tmp/bin/fake-cli bash "$runner" deliver "$h")
+record "1|refused|true|true" "the whole tree removed: refused, its reason cut short" \
+	"$?|$(rec "$h" '.last.result')|$(rec "$h" '.last.error | length < 2300')|$(rec "$h" '.last.error | contains(", and more); review it")')"
+record 0 "and trust records it" "$(bash "$runner" trust "$h" >/dev/null; echo $?)"
+rm -rf "$ws/.agents"
 
 # --- pr-notifier wake, end to end ------------------------------------------------------
 
