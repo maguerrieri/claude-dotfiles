@@ -124,7 +124,7 @@ record yes "launch-dir snippet found" "$([ -n "$ldir" ] && echo yes || echo no)"
 common=$(cd "$repo" && cd "$(git rev-parse --git-common-dir)" && pwd -P)
 for sh in $shells; do
 	got=$(cd "$repo" && run "$sh" "$ldir")
-	record "$(dirname "$common")" "$sh: the launch-dir pipeline prints the main checkout" "$(cd "$got" 2>/dev/null && pwd -P)"
+	record "$(dirname "$common")" "$sh: the launch-dir pipeline prints the main checkout" "$([ -n "$got" ] && cd "$got" 2>/dev/null && pwd -P)"
 done
 
 # --- 1. the check before any lookup ------------------------------------------------
@@ -166,6 +166,12 @@ $check")"
 	record "agy isn't on PATH" "$sh: check: an agy alias, not on PATH" "$(in_env "$sh" "alias agy=/usr/bin/true
 $check")"
 	record ok "$sh: check: notifier with the runner, and agy" "$(extra_path="$tmp/agybin:" in_env "$sh" "$check")"
+	# An alias or a function named agy beside the program on PATH doesn't hide
+	# it: `command -v` would name the alias or the function first.
+	record ok "$sh: check: an agy function beside agy on PATH" "$(extra_path="$tmp/agybin:" in_env "$sh" "agy() { :; }
+$check")"
+	record ok "$sh: check: an agy alias beside agy on PATH" "$(extra_path="$tmp/agybin:" in_env "$sh" "alias agy=/usr/bin/true
+$check")"
 	# A launch record the runner can't read fails the whole listing (exit 1),
 	# wherever it sorts, and is named: not called old either.
 	record "the pr-notifier at $pn_path failed (exit 1): agy-runner: agy-0000000b's launch record can't be read" \
@@ -207,6 +213,17 @@ no_turn agy-00000008
 rec agy-0000000d "toolbox #26: fix it" "$launch_phys" - "$(jq -nr 'now - 90 | floor | todate')"
 no_turn agy-0000000d
 rec agy-0000000e "toolbox user's fix" "$launch_phys" conv-000e 2026-11-30T09:10:00Z
+# Records whose .handle the runner never issued, under directories it lists:
+# the unit's user can write its own record, and the spawner carries a handle
+# from the lookup into its commands unquoted.
+set_handle() { # set_handle <dir handle> <jq value>: the record's .handle replaced
+	jq --argjson v "$2" '.handle = $v' "$agy_home/$1/record.json" >"$agy_home/$1/record.json.new" &&
+		mv "$agy_home/$1/record.json.new" "$agy_home/$1/record.json"
+}
+rec agy-000000a1 "toolbox #27: planted" "$launch_phys" conv-00a1 2026-11-30T09:20:00Z
+set_handle agy-000000a1 "$(jq -n --arg t "$tmp" '"agy-000000a1; touch \($t)/pwned"')"
+rec agy-000000a2 "toolbox #28: planted" "$launch_phys" conv-00a2 2026-11-30T09:25:00Z
+set_handle agy-000000a2 17
 # A live runner holds agy-00000001's lock. The runner counts a holder only
 # while its pid is alive, no younger than the pid file, and its command line
 # ends `agy-runner.sh turn <handle>`, as a detached turn's does (holder_live),
@@ -238,6 +255,8 @@ record yes "lookup snippet found" "$([ -n "$lookup" ] && echo yes || echo no)"
 # spawner following both bullets wakes a second conversation on the unit.
 record yes "the doc says a running match wins over a resumable one beside it" \
 	"$(grep -qF '**Any `running` match**, whatever else matches' "$md" && grep -qF 'not even a `resumable` match beside it' "$md" && echo yes || echo no)"
+record yes "the doc says a handle goes into a command only in the runner's shape" \
+	"$(grep -qF '**A handle goes into a command only in the runner'"'"'s shape**' "$md" && echo yes || echo no)"
 record 0 "the lookup's placeholders were filled" "$(printf '%s' "$lookup" | grep -cE '<prefix>|<launch dir>|<suffix>')"
 # A launch dir with an apostrophe and a space in its name, linked to the real one.
 ln -s "$tmp/launch/real" "$tmp/launch/it's \$HOME here"
@@ -248,8 +267,9 @@ mkdir "$tmp/launch/trail"
 printf '#!/usr/bin/env bash\necho "not json"\n' >"$tmp/not-json"
 printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp/empty"
 printf '#!/usr/bin/env bash\necho "{}"\n' >"$tmp/object"
+printf '#!/usr/bin/env bash\necho "[]"\n' >"$tmp/array"
 printf '#!/usr/bin/env bash\nexit 1\n' >"$tmp/fails-silently"
-chmod +x "$tmp/not-json" "$tmp/empty" "$tmp/object" "$tmp/fails-silently"
+chmod +x "$tmp/not-json" "$tmp/empty" "$tmp/object" "$tmp/array" "$tmp/fails-silently"
 expected='[{"handle":"agy-00000008","class":"unstarted"},{"handle":"agy-00000003","class":"unstarted"},{"handle":"agy-00000001","class":"running"},{"handle":"agy-00000002","class":"resumable"},{"handle":"agy-0000000d","class":"unstarted"},{"handle":"agy-00000007","class":"unstarted"}]'
 real_cli
 # Said on its own, so a runner whose holder rule moves on names this as the
@@ -294,6 +314,21 @@ $(lookup_at "$tmp/launch/real" | sed '1,3d')" 2>/dev/null)
 	got=$(in_env "$sh" "$(lookup_at "$tmp/launch/real" 'toolbox $(touch '"$tmp"'/pwned) `touch '"$tmp"'/pwned`')" | jq -c '[.[] | .handle]')
 	record '[]|no' "$sh: lookup: a hostile prefix runs nothing" "$got|$([ -e "$tmp/pwned" ] && echo ran || echo no)"
 	# A prefix that starts with a dash is a prefix, not one of jq's options.
+	# An empty prefix would match every record in the dir: a failure. An empty
+	# alternate beside a real prefix matches nothing more.
+	for p in '' '   '; do
+		got=$(in_env "$sh" "$(lookup_at "$tmp/launch/real" "$p")" 2>/dev/null)
+		record "lookup failed: no name prefix" "$sh: lookup: an empty prefix ('$p') is a failure, not every record" "$got"
+	done
+	got=$(in_env "$sh" "$(lookup_at "$tmp/launch/real" | sed 's/--args -- "\$prefix"$/--args -- "$prefix" ""/')" | jq -c '[.[] | {handle, class}]')
+	record "$expected" "$sh: lookup: an empty alternate prefix adds no match" "$got"
+	# A match whose handle isn't the runner's shape fails the lookup, and the
+	# line names no handle, so none of it reaches a command.
+	for p in 'toolbox #27:' 'toolbox #28:'; do
+		got=$(in_env "$sh" "$(lookup_at "$tmp/launch/real" "$p")" 2>/dev/null)
+		record "lookup failed: a matching launch record holds a handle the runner never issues|no" \
+			"$sh: lookup: a match whose handle isn't agy- and 8 hex digits ($p) is a failure" "$got|$([ -e "$tmp/pwned" ] && echo ran || echo no)"
+	done
 	got=$(in_env "$sh" "$(lookup_at "$tmp/launch/real" '-x #26:')" 2>&1)
 	record '[]' "$sh: lookup: a prefix starting with a dash matches as text" "$(printf '%s' "$got" | jq -c . 2>/dev/null || printf '%s' "$got")"
 	got=$(PR_NOTIFIER_HOME="$tmp/broken" in_env "$sh" "$lookup" 2>/dev/null)
@@ -563,11 +598,28 @@ for sh in $shells; do
 	record "$(local_form "Labs Box")" "$sh: a pipe and backticks leave the machine's name" "$(in_env "$sh" "$where")"
 	rm -f "$STUB_DIR/computername" "$STUB_DIR/hostname"
 	record "$(local_form "this machine")" "$sh: no name at all" "$(in_env "$sh" "$where")"
+	# A status that exits 0 with anything but one record (a broken notifier)
+	# is `?`, never `-`, which would show the unit as waiting for its id.
+	for listing in not-json empty array; do
+		ln -sf "$tmp/$listing" "$pn_path"
+		record "$(printf 'agy-00000011\t?\nagy-00000012\t?\nagy-00000013\t?\nagy-00000014\t?\nagy-00000015\t?')" \
+			"$sh: where: a status that answers $listing is ? for every handle" "$(in_env "$sh" "$where")"
+	done
+	real_cli
 done
 
 # --- 5. SKILL.md routes the unit here ------------------------------------------------
 record yes "SKILL.md names the backend" "$(grep -q 'backends/antigravity.md' "$skill_md" && echo yes || echo no)"
 record yes "SKILL.md names the antigravity harness" "$(grep -q '`antigravity`' "$skill_md" && echo yes || echo no)"
+# Projects mode returns before step 1 reads a harness, so it says itself that a
+# foreign task gets no thread, rather than becoming a Claude one.
+record yes "SKILL.md's Projects mode starts no thread for another harness" \
+	"$(grep -qF "(step 1's \`harness\`) gets no thread" "$skill_md" && echo yes || echo no)"
+# Units of one name pair with resumable rows before unstarted ones, which
+# nothing can wake; and a run that only launched reads the global rules.
+record yes "the doc pairs unstarted rows last" "$(grep -qF '`unstarted` ones last' "$md" && echo yes || echo no)"
+record yes "the doc says where a launch-only run reads the global rules" \
+	"$(grep -qF 'No launch line prints them' "$md" && echo yes || echo no)"
 # The runner's interface the doc builds on, as this repo's pr-notifier states it.
 runner="$repo/plugins/pr-notifier/scripts/agy-runner.sh"
 record yes "the runner takes launch --dir and --name" \
@@ -609,7 +661,9 @@ GH_LIST_EOF
 record no "the doc grants no bare command(gh)" "$(grep -qF '`command(gh)`' "$md" && echo yes || echo no)"
 # Each command the runner refuses inside a turn at its dispatch is named as
 # refusing there, so a unit can't be told it may trust its own hooks.
-for c in $(grep -o '^[a-z]*) shift; refuse_in_turn' "$runner" | cut -d')' -f1); do
+refused=$(sed -n 's/^[[:space:]]*\([a-z]*\)) shift; refuse_in_turn .*/\1/p' "$runner")
+record yes "the runner's dispatch names commands it refuses inside a turn" "$([ -n "$refused" ] && echo yes || echo no)"
+for c in $refused; do
 	record yes "What it may run says $c refuses inside a turn" \
 		"$(printf '%s' "$may_run" | grep -qE "$c\`[^.]*refuse to run inside a turn|refuse to run inside a turn, as do the runner's internal [^.(]*\`$c\`" && echo yes || echo no)"
 done
