@@ -50,12 +50,20 @@
 # and ping wait for the lock.
 set -uo pipefail
 
+# wake and ping answer 73 for any failure before their event is saved, this
+# script's own setup included (no jq on PATH, say), since exit 1 claims a
+# held event that a check retries (die; the Gemini local review of ec5542f).
+case ${1:-} in wake | ping) die_code=73 ;; *) die_code= ;; esac
+
 self=${BASH_SOURCE[0]}
 while [ -L "$self" ]; do
 	link=$(readlink "$self")
 	case $link in /*) self=$link ;; *) self=$(dirname "$self")/$link ;; esac
 done
-root=$(cd "$(dirname "$self")/.." && pwd) || exit 1
+root=$(cd "$(dirname "$self")/.." && pwd) || {
+	[ "$die_code" != 73 ] || { echo "failed: not queued: can't find its own directory"; exit 73; }
+	exit 1
+}
 
 home=${PR_NOTIFIER_HOME:-$HOME/.local/state/pr-notifier}
 registry=$home/registry.json
@@ -1010,8 +1018,10 @@ cmd_wake() {
 	die_code=73
 	while [ $# -gt 0 ]; do
 		case $1 in
-		--pr | --turn-ended | --result | --pinged | --last-ping | --last-ping-at) [ $# -ge 2 ] || usage ;;
+		--pr | --turn-ended | --result | --pinged | --last-ping | --last-ping-at) [ $# -ge 2 ] || direct_usage "$1 needs a value" ;;
 		esac
+		# An argument error is one line on stdout too, as every other answer
+		# is (the Gemini local review of ec5542f), never the usage on stderr.
 		case $1 in
 		--pr) pr=$2 ;;
 		--turn-ended) ended=$2 ;;
@@ -1019,20 +1029,20 @@ cmd_wake() {
 		--pinged) pinged=$2 ;;
 		--last-ping) lk=$2 ;;
 		--last-ping-at) la=$2 ;;
-		-*) usage ;;
+		-*) direct_usage "wake takes no option '$(printf '%s' "$1" | tr -d '[:cntrl:]' | cut -c1-40)'" ;;
 		*)
 			if [ -z "$harness" ]; then harness=$1
 			elif [ -z "$handle" ]; then handle=$1
-			else usage; fi
+			else direct_usage "wake takes a harness and a handle, and nothing more"; fi
 			shift
 			continue
 			;;
 		esac
 		shift 2
 	done
-	[ -n "$harness" ] && [ -n "$handle" ] || usage
-	[ -z "$result$pinged$lk$la" ] || [ -n "$ended" ] || usage
-	{ [ -z "$lk" ] && [ -z "$la" ]; } || { [ -n "$lk" ] && [ -n "$la" ]; } || usage
+	[ -n "$harness" ] && [ -n "$handle" ] || direct_usage "wake takes a harness and a handle: wake <harness> <handle> [--pr <owner>/<repo>#<n>]"
+	[ -z "$result$pinged$lk$la" ] || [ -n "$ended" ] || direct_usage "--result, --pinged and --last-ping go with --turn-ended"
+	{ [ -z "$lk" ] && [ -z "$la" ]; } || { [ -n "$lk" ] && [ -n "$la" ]; } || direct_usage "--last-ping and --last-ping-at go together"
 	# session_key prints the key, or only its reason on stderr.
 	key=$(session_key "$harness" "$handle" 2>&1) || {
 		err=${key%%$'\n'*}
@@ -1126,16 +1136,26 @@ ping_kind() { # ping_kind <word>: 0 for a kind a child pings its spawner with (t
 }
 
 clean_text() { # clean_text <file>: the text in the file cleaned in place (lib/text.jq), as a quote shows it; empty when it cleans to nothing
-	jq -Rjs -L "$root/lib" 'include "text"; clean | join("\n")' <"$1" >"$1.clean" 2>/dev/null ||
+	(umask 077 && jq -Rjs -L "$root/lib" 'include "text"; clean | join("\n")' <"$1" >"$1.clean" 2>/dev/null) ||
 		direct_unqueued "can't clean its text"
 	mv -f "$1.clean" "$1" || direct_unqueued "can't keep its text"
 }
 
 text_file=
-load_tmp_text() { # sets text_file: a private file for a direct wake's text, gone at exit with run_tmp's parent
+text_dir=
+load_tmp_text() { # sets text_file: a private file for a direct wake's text, in a private directory under the notifier's home, gone at exit
+	# Never in ${TMPDIR:-/tmp}: an Antigravity turn's sandboxed terminal reads
+	# and writes /tmp as this user, so a child there could read a message, or
+	# change it or plant a link at its name before it's queued (the Gemini
+	# local review of ec5542f). The notifier's home is under the home
+	# directory, which that terminal can't reach.
 	[ -z "$text_file" ] || return 0
-	text_file=$(mktemp "${TMPDIR:-/tmp}/pr-notifier-text.XXXXXX") || direct_unqueued "can't make a temp file"
-	trap 'rm -f "$text_file" "$text_file.clean"; cleanup' EXIT
+	(umask 077 && mkdir -p "$home") || direct_unqueued "can't make $home"
+	text_dir=$(umask 077 && mktemp -d "$home/.text.XXXXXX") || direct_unqueued "can't make a private directory in $home"
+	text_file=$text_dir/text
+	trap 'rm -rf "$text_dir"; cleanup' EXIT
+	# Made empty here, as mktemp made it: a turn-ended wake writes none.
+	(umask 077 && : >"$text_file") || direct_unqueued "can't make a private file in $home"
 }
 
 cmd_ping() { # ping <kind>: a foreign child's message to the session that spawned it, its text on stdin
@@ -1152,7 +1172,7 @@ cmd_ping() { # ping <kind>: a foreign child's message to the session that spawne
 	# anything keeps it.
 	local kind=${1:-} h out rc sp cfg path tf details
 	die_code=73
-	[ $# -eq 1 ] || usage
+	[ $# -eq 1 ] || direct_usage "ping takes one kind, its text on stdin: ping <kind>"
 	ping_kind "$kind" || direct_usage "'$kind' isn't a ping kind: pushed, done, blocked, filed, resumed, merged or declined"
 	h=${PR_NOTIFIER_AGY_TURN:-}
 	[ -n "$h" ] || direct_usage "ping runs only inside an Antigravity turn, which names the session that sends it"

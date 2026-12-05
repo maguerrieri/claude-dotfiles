@@ -116,8 +116,11 @@ session_vars=(CLAUDE_SESSION_ID CLAUDE_CODE_SESSION_ID CLAUDE_CODE_MESSAGING_SOC
 # sends to that host alone. Nor CODESPACES, under which gh sends
 # GITHUB_TOKEN to an Enterprise host too. GH_TOKEN and GITHUB_TOKEN stay:
 # gh sends them only to github.com and to a GHE.com tenant (a *.ghe.com
-# host), which GitHub runs.
-turn_unset_vars=(GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN CODESPACES)
+# host), which GitHub runs. Nor the spawner's Claude root or plugin root
+# (CLAUDE_CONFIG_DIR, CLAUDE_TICKET_WORKFLOW_ROOT; the Gemini local review
+# of ec5542f): a turn the notifier starts never had them, so one the
+# spawner starts mustn't either. The launch record keeps both.
+turn_unset_vars=(GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN CODESPACES CLAUDE_CONFIG_DIR CLAUDE_TICKET_WORKFLOW_ROOT)
 
 usage() {
 	sed -n '/^#   pr-notifier antigravity launch/,/^#   in the default root\./p' "$self" | sed 's/^#//' >&2
@@ -322,36 +325,51 @@ gh_guard() { # gh_guard <installed dir> <plugin state> <current root> <launch di
 	# match, its root hooks.json (agy's format) parses, carries a top-level
 	# "gh-api-guard" object that isn't disabled and has PreToolUse handlers,
 	# and is byte-identical to the current copy's root hooks.json; and the
-	# install's hooks/ (where a guard's logic may live; its scripts/ match
-	# already compared) holds the same files as the current copy's, each
+	# install's hooks/ and scripts/ (where a guard's logic may live, and what
+	# a hook sources) hold the same files as the current copy's, each
 	# byte-identical, compared both ways, so an install missing the guard's
-	# own file isn't current. The current copy must not be one the child can
-	# write: one at or under the launch directory (plugin_root's fallback)
-	# is no current copy here, as script_rules treats it. The guard denies
+	# own file isn't current. Neither copy may be one the child can write:
+	# one at or under the launch directory (plugin_root's fallback, or an
+	# install symlinked into the checkout) is untrusted-root, as script_rules
+	# treats it, and so is an install with a symlink among the files compared.
+	# The guard denies
 	# every gh api call but the review loop's own; without it, gh api goes
 	# to agy's confirmation like any unlisted command. Prints current, or
 	# the first condition that failed, in the README's order: no-install,
 	# not-match, no-current (no current copy to compare with), untrusted-root,
 	# unparsed (the install's hooks.json missing or not a JSON object),
 	# no-guard or stale.
-	local dir=$1 st=$2 root=$3 ws=$4 hj=$1/hooks.json real= f
+	local dir=$1 st=$2 root=$3 ws=$4 hj=$1/hooks.json real= ireal= f d
 	[ -z "$root" ] || real=$(cd -P "$root" 2>/dev/null && pwd -P) || real=
+	ireal=$(cd -P "$dir" 2>/dev/null && pwd -P) || ireal=
 	if [ ! -d "$dir" ]; then echo no-install
 	elif [ "$st" != match ]; then echo not-match
 	elif [ -z "$real" ]; then echo no-current
 	elif [ -n "$ws" ] && case $real/ in "$ws"/*) true ;; *) false ;; esac; then echo untrusted-root
+	# Nor the install the child can write (the Gemini local review of
+	# ec5542f): one whose real path is at or under the launch directory (an
+	# install symlinked into the checkout it works on), or whose hooks.json,
+	# hooks/ or scripts/ holds a symlink, which cmp would follow to wherever
+	# it names. agy plugin install copies the tree, so its copy has none.
+	elif [ -n "$ws" ] && case $ireal/ in "$ws"/*) true ;; *) false ;; esac; then echo untrusted-root
+	elif [ -L "$hj" ] || [ -n "$(find "$dir/hooks" "$dir/scripts" -type l 2>/dev/null | head -n 1)" ]; then echo untrusted-root
 	elif [ ! -f "$hj" ] || ! jq -e 'type == "object"' "$hj" >/dev/null 2>&1; then echo unparsed
 	elif ! jq -e '.["gh-api-guard"] | type == "object" and .enabled != false
 		and ((.PreToolUse // null) | type == "array" and length > 0)' "$hj" >/dev/null 2>&1; then echo no-guard
 	elif [ ! -f "$real/hooks.json" ] || ! cmp -s "$hj" "$real/hooks.json"; then echo stale
 	else
-		# Every file either side's hooks/ has, compared with the other's: one
-		# missing on a side fails cmp as a difference does.
+		# Every file either side's hooks/ or scripts/ has, compared with the
+		# other's: one missing on a side fails cmp as a difference does. The
+		# match compares only the install's own *.sh scripts, and a hook that
+		# sources a script with `|| exit 0`, as the role hooks do, would let
+		# everything through on an install missing it.
 		while IFS= read -r f; do
 			[ -n "$f" ] || continue
-			cmp -s "$dir/hooks/$f" "$real/hooks/$f" || { echo stale; return; }
-		done < <(for f in "$dir/hooks" "$real/hooks"; do
-			[ ! -d "$f" ] || (cd "$f" && find . \( -type f -o -type l \) | sed 's|^\./||')
+			cmp -s "$dir/$f" "$real/$f" || { echo stale; return; }
+		done < <(for d in hooks scripts; do
+			for f in "$dir/$d" "$real/$d"; do
+				[ ! -d "$f" ] || (cd "$f" && find . \( -type f -o -type l \) | sed "s|^\./|$d/|")
+			done
 		done | LC_ALL=C sort -u)
 		echo current
 	fi
@@ -933,7 +951,10 @@ hooks_files() ( # hooks_files <launch dir>: the workspace files that decide whic
 			s=$(shasum -a 256 2>/dev/null <"$f") && [ -n "$s" ] || { echo "can't read .agents/$f"; exit 1; }
 			s=${s%% *}
 		else
-			s=$(readlink "$f" | shasum -a 256)
+			# Read as ./<name>, since a name such as -n reads as an option
+			# (the Gemini local review of ec5542f), and failing closed.
+			t=$(readlink "./$f") || { echo "can't read the link .agents/$f"; exit 1; }
+			s=$(printf '%s\n' "$t" | shasum -a 256)
 			s=link:${s%% *}
 		fi
 		tsv=$tsv$f$'\t'$s$'\n'

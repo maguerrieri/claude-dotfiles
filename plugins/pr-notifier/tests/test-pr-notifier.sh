@@ -4270,11 +4270,23 @@ wreset
 # Nothing queued exits 2 (the caller's mistake) or 73 (the notifier couldn't
 # queue it), never 1, which says the event is held and retried (the #374
 # coordinator's request, from #393's self-review).
-record 2 'wake: no handle is a usage error' "$(nt "$T" wake claude >/dev/null 2>&1; echo $?)"
-record 2 'wake: --result needs --turn-ended' "$(nt "$T" wake claude "$SID" --result ok >/dev/null 2>&1; echo $?)"
-record 2 'wake: --pinged needs --turn-ended' "$(nt "$T" wake claude "$SID" --pinged none >/dev/null 2>&1; echo $?)"
-record 2 'wake: --last-ping-at needs --last-ping' \
-	"$(nt "$T" wake claude "$SID" --turn-ended fake:child-1 --last-ping-at 2026-12-04T20:00:00Z >/dev/null 2>&1; echo $?)"
+# An argument error is one line on stdout and nothing on stderr, as every
+# other answer is (the Gemini local review of ec5542f), never the usage.
+argerr() { # argerr <args...>: "<exit>|<stdout>|<stderr>" of the CLI with these arguments
+	local out rc
+	out=$(nt "$T" "$@" 2>"$tmp/argerr.err" </dev/null)
+	rc=$?
+	printf '%s|%s|%s' "$rc" "$out" "$(cat "$tmp/argerr.err")"
+}
+record "2|failed: wake takes a harness and a handle: wake <harness> <handle> [--pr <owner>/<repo>#<n>]|" 'wake: no handle is a usage error, on one line' "$(argerr wake claude)"
+record "2|failed: --result, --pinged and --last-ping go with --turn-ended|" 'wake: --result needs --turn-ended' "$(argerr wake claude "$SID" --result ok)"
+record "2|failed: --result, --pinged and --last-ping go with --turn-ended|" 'wake: --pinged needs --turn-ended' "$(argerr wake claude "$SID" --pinged none)"
+record "2|failed: --last-ping and --last-ping-at go together|" 'wake: --last-ping-at needs --last-ping' \
+	"$(argerr wake claude "$SID" --turn-ended fake:child-1 --last-ping-at 2026-12-04T20:00:00Z)"
+record "2|failed: --pr needs a value|" 'wake: an option with no value' "$(argerr wake claude "$SID" --pr)"
+record "2|failed: wake takes no option '--soon'|" 'wake: an option it has none of, named' "$(argerr wake claude "$SID" --soon x)"
+record "2|failed: wake takes no option '--soonx'|" 'wake: and named without its control characters' "$(argerr wake claude "$SID" $'--soon\nx')"
+record "2|failed: wake takes a harness and a handle, and nothing more|" 'wake: a third word' "$(argerr wake claude "$SID" more)"
 record "2|failed: 'nope' isn't a full session id" 'wake: a handle its harness refuses' "$(out=$(nt "$T" wake claude nope); echo "$?|$out")"
 record "2|failed: no delivery for harness 'nope' here" 'wake: a harness with no delivery' "$(out=$(nt "$T" wake nope x); echo "$?|$out")"
 record "2|failed: 'o/r#x' isn't <owner>/<repo>#<n>" 'wake: a --pr that is not a ref, named' "$(out=$(nt "$T" wake claude "$SID" --pr 'o/r#x'); echo "$?|$out")"
@@ -4304,8 +4316,44 @@ record "2|failed: its text is over 16 KiB" 'wake: text over 16 KiB' \
 record "2|failed: its text holds a NUL" 'wake: text with a NUL' "$(out=$(printf 'a\0b' | nt "$T" wake fake child-1); echo "$?|$out")"
 record '' 'and nothing is queued for a refused one' "$(wake_held "$SID")$(wake_held fake:child-1)"
 # The notifier's own failures to queue: 73.
-record "73|failed: not queued: can't make a temp file" "wake: no temp file for its text: 73, not 1" \
-	"$(out=$(TMPDIR=$tmp/nowhere nt "$T" wake fake child-1 2>/dev/null); echo "$?|$out")"
+# Its text is kept in a private directory under the notifier's home, never
+# in TMPDIR, which an Antigravity turn's sandboxed terminal reads and writes
+# (the Gemini local review of ec5542f): with no TMPDIR to write, it gets as
+# far as the queue's own copy.
+record "73|failed: not queued: can't make a temp dir" "wake: its text kept without TMPDIR, then no temp dir for the queue: 73, not 1" \
+	"$(out=$(printf 'some words' | TMPDIR=$tmp/nowhere nt "$T" wake fake child-1 2>/dev/null); echo "$?|$out")"
+chmod 500 "$PR_NOTIFIER_HOME"
+record "73|failed: not queued: can't make a private directory in $PR_NOTIFIER_HOME" "wake: no private directory for its text: 73, not 1" \
+	"$(out=$(printf 'some words' | nt "$T" wake fake child-1 2>/dev/null); echo "$?|$out")"
+chmod 700 "$PR_NOTIFIER_HOME"
+# Seen while it waits on the lock: the text in a directory only this user
+# can open, under the home, and not in TMPDIR; and gone once it exits.
+mkdir -p "$tmp/tmpwatch"
+mkdir "$PR_NOTIFIER_HOME/lock"
+echo $$ >"$PR_NOTIFIER_HOME/lock/pid"
+printf 'private words' | TMPDIR=$tmp/tmpwatch PR_NOTIFIER_LOCK_WAIT=3 nt "$T" wake fake child-1 >/dev/null 2>&1 &
+wpid=$!
+i=0
+while [ "$i" -lt 50 ] && ! grep -rqs 'private words' "$PR_NOTIFIER_HOME"; do
+	sleep 0.1
+	i=$((i + 1))
+done
+tdir=$(grep -rls 'private words' "$PR_NOTIFIER_HOME" | head -n 1)
+tdir=${tdir%/*}
+record "yes|drwx------|no" "wake: its text in a private directory under the home, not in TMPDIR" \
+	"$([[ $tdir == "$PR_NOTIFIER_HOME"/.text.* ]] && echo yes || echo no)|$(ls -ld "$tdir" 2>/dev/null | cut -c1-10)|$(grep -rqs 'private words' "$tmp/tmpwatch" && echo yes || echo no)"
+wait "$wpid"
+rm -rf "$PR_NOTIFIER_HOME/lock"
+record "" "and gone once it exits" "$(cd "$PR_NOTIFIER_HOME" && ls -d .text.* 2>/dev/null)"
+# No jq on PATH: its own setup failed, and nothing was queued: 73.
+mkdir -p "$tmp/nojq"
+for t in dirname readlink; do ln -sf "$(command -v "$t")" "$tmp/nojq/$t"; done
+record "73|failed: not queued: jq not found on PATH" "wake: no jq on PATH: 73, not 1" \
+	"$(out=$(PR_NOTIFIER_NOW=$T PATH=$tmp/nojq "$BASH" "$cli" wake fake child-1 </dev/null 2>/dev/null); echo "$?|$out")"
+record "73|failed: not queued: jq not found on PATH" "ping: no jq on PATH: 73, not 1" \
+	"$(out=$(printf x | PR_NOTIFIER_AGY_TURN=agy-0000aaaa PR_NOTIFIER_NOW=$T PATH=$tmp/nojq "$BASH" "$cli" ping done 2>/dev/null); echo "$?|$out")"
+record "1|pr-notifier: jq not found on PATH" "any other command: 1, on stderr" \
+	"$(err=$(PR_NOTIFIER_NOW=$T PATH=$tmp/nojq "$BASH" "$cli" status 2>&1 >/dev/null); echo "$?|$err")"
 cp "$PR_NOTIFIER_HOME/registry.json" "$tmp/reg.keep"
 echo '{"not": "a registry"}' >"$PR_NOTIFIER_HOME/registry.json"
 record "73|failed: not queued: $PR_NOTIFIER_HOME/registry.json isn't a registry; fix or remove it" "wake: a registry it can't read: 73, not 1" \
@@ -4548,8 +4596,8 @@ record "2|failed: ping runs only inside an Antigravity turn, which names the ses
 	"$(out=$(printf x | nt "$T" ping done); echo "$?|$out")"
 record "2|failed: 'finished' isn't a ping kind: pushed, done, blocked, filed, resumed, merged or declined" 'ping: a kind that is no ping word' \
 	"$(out=$(printf x | PR_NOTIFIER_AGY_TURN=agy-0000aaaa nt "$T" ping finished); echo "$?|$out")"
-record 2 'ping: no kind' "$(printf x | PR_NOTIFIER_AGY_TURN=agy-0000aaaa nt "$T" ping >/dev/null 2>&1; echo $?)"
-record 2 'ping: the text as an argument (never: stdin only)' "$(printf x | PR_NOTIFIER_AGY_TURN=agy-0000aaaa nt "$T" ping done 'text' >/dev/null 2>&1; echo $?)"
+record "2|failed: ping takes one kind, its text on stdin: ping <kind>|" 'ping: no kind, on one line' "$(PR_NOTIFIER_AGY_TURN=agy-0000aaaa argerr ping)"
+record "2|failed: ping takes one kind, its text on stdin: ping <kind>|" 'ping: the text as an argument (never: stdin only)' "$(PR_NOTIFIER_AGY_TURN=agy-0000aaaa argerr ping done 'text')"
 record "2|failed: the turn's mark 'a b' isn't a handle" 'ping: a mark that is no handle' \
 	"$(out=$(printf x | PR_NOTIFIER_AGY_TURN='a b' nt "$T" ping done); echo "$?|$out")"
 record "2|failed: no Antigravity session has the handle 'agy-0000aaaa'" 'ping: a mark naming no session' \
