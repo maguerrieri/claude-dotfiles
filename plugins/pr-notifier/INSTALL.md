@@ -329,14 +329,16 @@ says what was tested and what wasn't.
    the same version when one of its scripts differs from that copy's, so a launch goes ahead
    with a warning and its script calls go to `agy`'s reviewers. At the same version with
    every script it has byte-identical to that copy's it reads `match`, with no warning and
-   with its scripts allowed. Either way its hooks are
-   Claude Code's, wired in unconverted, so they guard nothing: no role hook fires for the
-   child (the repo's `AGENTS.md`, on the plugin's native form).
+   with its scripts allowed. An import of 0.53.0 had Claude Code's own hooks wired in
+   unconverted, which did nothing even for a pinned conversation. What an import of a
+   version with the native form does wasn't checked (the repo's `AGENTS.md`, on the
+   plugin's native form).
 5. **Install after #400 lands, where you can.** PR #388's local review is an additional
-   pass, not a gate. While any plugin is installed in bot's `agy` config, its Antigravity
-   reviewer doesn't run: `local-review.sh` reports itself unavailable (exit 6), so that
-   pass is skipped and the PR's self-review record and hand-back say so (Codex's reviewer
-   still runs). #400 lets it run with exactly the form this repo ships installed. Any other
+   pass, not a gate. While `agy plugin list` shows any plugin installed in bot's `agy`
+   config, its Antigravity reviewer doesn't run: `local-review.sh` reports itself
+   unavailable (exit 6), so that pass is skipped and the PR's self-review record and
+   hand-back say so (Codex's reviewer still runs). A copy that listing leaves out, such as
+   one registered through a `plugins.json` (step 4), doesn't stop it: #443 tracks that. #400 lets it run with exactly the form this repo ships installed. Any other
    plugin installed there, imports included, has the same effect. A foreign child runs no
    local reviewer itself, and its hand-back says so.
 6. Install it from a checkout of `main` that has #395, which made the plugin folder a native
@@ -345,6 +347,12 @@ says what was tested and what wasn't.
    ```zsh
    agy plugin install ~/Developer/claude-toolbox/plugins/ticket-workflow
    ```
+
+   The install counts only when it matches the copy the spawner runs (step 7, its
+   `CLAUDE_TICKET_WORKFLOW_ROOT`), usually Claude Code's installed ticket-workflow, not this
+   checkout. So update that plugin first (`/plugin marketplace update`), and check that the
+   checkout is on `main` at the same version: one ahead or behind reads `mismatch`, and one
+   on another branch can read `modified`.
 
    SPAWN's foreign launch prompt names the installed copy's
    `~/.gemini/config/plugins/ticket-workflow/skills/foreign-implementer/SKILL.md`, so a
@@ -379,8 +387,10 @@ says what was tested and what wasn't.
    byte-identical to the spawner's copy's (`.plugin.gh_guard` in `antigravity status`
    reads `current`, else the first condition that failed). No install carries one before
    #447 lands, so until then a foreign child can't reply to or resolve a review bot's
-   threads; after it, an install not redone after an update reads `stale` and loses the
-   grant.
+   threads. After it, an install not redone after an update, which carries an older
+   version, reads `mismatch` and so `not-match`, and one at the current version whose
+   root `hooks.json`, `hooks/` or `scripts/` differ from the spawner's copy's reads
+   `stale`; either loses the grant.
 8. **The alternative, for a test only:** a copy of `plugins/ticket-workflow/` in the launch
    directory's `.agents/plugins/ticket-workflow/`, which #397's run 1 used. `agy` loads a
    workspace's plugins (skills and hooks) with no install, and `agy plugin list` there still
