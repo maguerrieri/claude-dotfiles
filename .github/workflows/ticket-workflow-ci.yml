@@ -11,6 +11,7 @@ on:
       - "plugins/pr-notifier/bin/pr-notifier"
       - "plugins/pr-notifier/lib/**"
       - "plugins/pr-notifier/scripts/agy-runner.sh"
+      - "plugins/pr-notifier/README.md"
       - ".github/workflows/ticket-workflow-ci.yml"
   pull_request:
     paths:
@@ -22,6 +23,7 @@ on:
       - "plugins/pr-notifier/bin/pr-notifier"
       - "plugins/pr-notifier/lib/**"
       - "plugins/pr-notifier/scripts/agy-runner.sh"
+      - "plugins/pr-notifier/README.md"
       - ".github/workflows/ticket-workflow-ci.yml"
 
 jobs:
