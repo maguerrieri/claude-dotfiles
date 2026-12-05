@@ -292,7 +292,7 @@ says what was tested and what wasn't.
 
 **This plugin, in bot's Claude config roots:**
 
-1. Update the plugin to a version with the runner, `wake` and the waits (#392, #358), as
+1. Update the plugin to a version with the runner, `wake`, `ping` and the waits (#392, #358), as
    *After a plugin update* says, then check from a bot shell:
    `~/.local/bin/pr-notifier antigravity status` prints a JSON array (`[]` before any
    launch). A notifier from before #392 prints its usage and exits 2, and the spawner's
@@ -319,8 +319,8 @@ says what was tested and what wasn't.
    ~/.gemini/config/plugins/`, since the listing leaves out a copy registered through a
    `plugins.json` there, which `agy` still loads (the README's *The installed plugin*).
    When either shows a `ticket-workflow` that step 6 didn't put there, such as one `agy`
-   imported from Claude
-   Code's own plugins (`"source": "claude-code"`), **don't run steps 6 or 7 over it**: an
+   imported from Claude Code's own plugins (`"source": "claude-code"`), **don't run steps 6
+   or 7 over it**: an
    install or uninstall over an import replaces what the import put there, and what to do
    with that config instead is the owner's call. (Bot's config on the owner's machine held
    14 such imports, ticket-workflow 0.53.0 among them, for part of 2026-12-01, which nobody
@@ -374,17 +374,26 @@ says what was tested and what wasn't.
    the calls that text makes to its scripts go to `agy`'s reviewers (the spawner's own
    copy keeps its rules). So an install from a branch whose scripts changed without a
    version bump reads `modified`, while one whose skill text alone changed still reads
-   `match`: only the scripts are compared.
+   `match`: only the scripts are compared. The same check decides `gh api`: a turn gets
+   `command(gh api)` only while the install reads `match` and carries #447's guard,
+   byte-identical to the spawner's copy's (`.plugin.gh_guard` in `antigravity status`
+   reads `current`, else the first condition that failed). No install carries one before
+   #447 lands, so until then a foreign child can't reply to or resolve a review bot's
+   threads; after it, an install not redone after an update reads `stale` and loses the
+   grant.
 8. **The alternative, for a test only:** a copy of `plugins/ticket-workflow/` in the launch
    directory's `.agents/plugins/ticket-workflow/`, which #397's run 1 used. `agy` loads a
    workspace's plugins (skills and hooks) with no install, and `agy plugin list` there still
-   says `No plugins installed`, so #388's check sees nothing installed. But SPAWN and EPIC write a prompt
-   that names the global install's `SKILL.md`, so this works only for a launch written by
-   hand whose prompt names the copy's. And the runner gives no script rule to a copy under
-   the launch directory, which the agent could edit without review, so every one of the
-   child's script calls goes to `agy`'s reviewers. Put the copy in a throwaway launch
-   directory (#397 used a detached worktree in the spawner's scratch directory), not the
-   shared checkout, where it would sit as untracked files every session sees. The runner's
+   says `No plugins installed`, so #388's check sees nothing installed. But SPAWN and EPIC
+   write a prompt that names the global install's `SKILL.md`, so this works only for a
+   launch written by hand whose prompt names the copy's. And the runner gives no script
+   rule to a copy under the launch directory, which the agent could edit without review, so
+   every one of the child's script calls goes to `agy`'s reviewers. The copy sits under
+   `.agents/`, every file of which the runner records at launch, so changing any of it
+   mid-run refuses the next turn (`result=refused`; the README's *The workspace's hooks*).
+   Put the copy in a throwaway launch directory (#397 used a detached worktree in the
+   spawner's scratch directory), not the shared checkout, where it would sit as untracked
+   files every session sees. The runner's
    plugin check reads `not-installed` for it, since it checks only the global install. The
    owner chose the global install for normal use; this is noted, not reopened.
 
@@ -402,8 +411,11 @@ says what was tested and what wasn't.
 
 **maguerrieri/claude-config:**
 
-10. Nothing. The auto-mode classifier refused nothing a spawner needed in #397's run (the
-   launch, the wakes, a wait, a raise on the child's PR), nor in #383's spike. One refusal
+10. Nothing. The auto-mode classifier refused nothing a spawner needed in #397's runs (the
+   launch, the wakes, a wait, a raise on the child's PR), nor in #383's spike. (Since
+   2026-12-04 a spawner's line to the child, such as a raise's `raise:` hint, goes down the
+   edge as a `pr-notifier wake` with text, and a child's pings come back by `pr-notifier
+   ping`, both local: the runs didn't exercise those.) One refusal
    comes from Claude Code itself, not from the config: a spawner in a worktree-isolated
    background session runs under its isolation guard. On Claude Code 2.1.335 that guard
    refused a launch whose name or prompt held "git" anywhere (`GitHub` and `digital`

@@ -1052,8 +1052,6 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   anything but `match` goes ahead and says so on stderr: `agy` still loads that install's
   skills and hooks into every turn, which the runner can't choose, so the child follows the
   install's skill text, and that text's script calls get reviewed rather than run.
-  A plugin loaded from the launch directory's `.agents/plugins/` instead reads
-  `not-installed`, since only the global install is checked (#397's live run).
   The same check decides `gh api` (the owner's decision on #408; the guard is #447's):
   a turn gets `command(gh api)` only when the install reads `match`, there is a current
   copy to compare it with, neither that copy nor the install is one the child can write (at
@@ -1133,9 +1131,9 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
 #397 ran issues end to end this way (its record, one section per run:
 `docs/superpowers/specs/2026-11-30-antigravity-live-run.md`). A launch needs:
 
-- **This notifier**, a version with the runner and `wake` (#392) and the waits (#358), and
-  **its launchd job running**: a child's waits are delivered only by `check`, as are the
-  wakes a spawner's turn-end call couldn't deliver. [INSTALL.md](INSTALL.md)'s *Antigravity
+- **This notifier**, a version with the runner, `wake` and `ping` (#392) and the waits (#358),
+  and **its launchd job running**: a child's waits are delivered only by `check`, as are the
+  wakes and pings a direct call couldn't deliver at once. [INSTALL.md](INSTALL.md)'s *Antigravity
   children* has the steps.
 - **`agy` on `PATH`**, the spawner's and the launchd job's, signed in as the user the
   notifier runs as.
@@ -1155,34 +1153,48 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   such a copy, before the script rules existed, and run 2 the global install. `agy`'s own
   log has a `loaded <n> named hooks from <n> hooks.json file(s)` line whose count includes
   the plugin when it found its hooks (`1` in #397's runs, where it was the only plugin with
-  hooks).
+  hooks). The same install is where #447's `gh api` guard will go: until a current one is
+  there (the launch record's `.plugin.gh_guard` reads `current`), a child's `gh api` calls
+  get no rule, so it can't reply to or resolve a review bot's threads (*What the rules
+  approve*, above).
 
 What shows it working, all on this machine:
 
 - **The launch prints the handle** within seconds (`agy` showed its `init` two to three
   seconds after launch in #397's runs), and `pr-notifier antigravity status <handle>` then
   shows the conversation ID, `running: true` and `turns` counting up.
-- **`runner.log`** has one `turn-start n=<n>` and one `turn-end n=<n> rc=<rc>
-  result=<ok|timeout|cutoff|failed> pending=<yes|no>
-  spawner-wake=<delivered|queued|failed|dropped|none>` per turn: `dropped` when the
-  notifier dropped the spawner's session (`wake`'s exit 69), `none` when the launch recorded
-  no spawner.
-- **`notifier.log`** shows the spawner's wake: `wake-queued session=<spawner> kind=turn-ended
-  … turn-of=antigravity:<handle> result=<…>` (`<spawner>` is the session's short ID, and a
-  `pr=` field sits between when the child has a PR), a `hold … reason=busy` every five
-  minutes while the spawner is busy, and `wake session=<spawner> how=relay` once it goes
-  idle. A wake down the edge shows as `wake-queued session=antigravity:<handle> kind=mailbox
-  …` and `wake session=antigravity:<handle> how=antigravity`.
+- **`runner.log`** has one `turn-start n=<n> conversation=<id|new>` and one `turn-end n=<n>
+  rc=<rc> result=<ok|timeout|cutoff|failed|refused> pending=<yes|no>
+  spawner-wake=<delivered|queued|failed|dropped|none>` per turn, and a `ping n=<n>
+  kind=<kind>` line per ping: `dropped` when the notifier dropped the spawner's session
+  (`wake`'s exit 69, *Wake and ping*'s table), `none` when the launch recorded no spawner.
+- **`notifier.log`** shows each wake as a `wake-queued` line, never with its text:
+  `session=<spawner> kind=turn-ended result=<…> pinged=<…>` at a turn's end, `kind=ping
+  ping=<kind> … text=yes` for a ping, and `session=antigravity:<handle> kind=message
+  from=spawner … text=yes` for a spawner's line down the edge (`<spawner>` is the session's
+  short ID, and `pr=` follows when there is a PR). Then a `hold … reason=busy` every five
+  minutes while the spawner is busy, `wake session=<spawner> how=relay` once it goes idle,
+  and `wake session=antigravity:<handle> how=antigravity` for the child's.
 - **The spawner** gets `pr-notifier wake v1: a session you spawned ended a turn.` with a
-  `turn-ended session=antigravity:<handle> result=<…>` line, and the child's pings appear
-  on its PR as comments from the tree's login.
+  `turn-ended session=antigravity:<handle> result=<…> pinged=<…>` line, and each ping as a
+  wake of its own (`… sent you a ping.`), whose text a resume quotes and a relay withholds
+  (`text=withheld`: read it in `.pings` with `pr-notifier antigravity status <handle>`).
+  Nothing on the edge goes to GitHub (the owner's decision on #408, 2026-12-04). #397's
+  runs predate it: their pings were comments on the child's PR.
 
-Three things read wrong unless you know them:
+Four things read wrong unless you know them:
 
 - **`result=cutoff` is a turn `agy`'s print mode canceled**, on a call it refused (one no
   rule matched, which its reviewers held), not a turn that finished: wake the child again.
   `agy`'s `cli.log` shows `Print mode: soft-denying tool confirmation` for it. Before #418,
-  such a turn read `result=ok` (#397's run 1).
+  such a turn read `result=ok` (#397's run 1). Until #447's guard is installed, expect one
+  wherever the child's review step calls `gh api`, and again on each retry (*What the rules
+  approve*, above).
+- **`result=refused` is a turn the runner never started**, because a file under the
+  workspace's `.agents/` changed since it was last recorded (at launch, or by `trust`), or
+  couldn't be checked: not a failure to retry. *The workspace's hooks*, above, says what a
+  spawner does; `antigravity trust <handle>` runs only on the owner's word, never on the
+  child's ask, and not while a turn runs.
 - **A spawner with a background task running reads busy**, so its turn-end wakes wait in
   `notifier.log`'s `hold … reason=busy` until the task ends. That includes a test loop
   running `check` as one of its own background tasks, which kept a turn-end wake held for

@@ -12,17 +12,37 @@ harness line, and the child registering its own wait and handing back. It also f
 spawner's turn-end wake held for two hours (#429, since fixed by PR #434). *What is left*,
 at the end, lists what neither run exercised.
 
-**Since the runs** (2026-12-01 to 12-03): the code under these docs moved on, and dated notes below
+**Since the runs** (2026-12-01 to 12-04): the code under these docs moved on, and dated notes below
 mark where. In short: PR #388's local review is an additional, non-gating pass, which
 reports itself unavailable while any plugin is installed in `agy`'s config and which a
 foreign child doesn't run; PR #434 fixed #429; the runner reads an installed plugin at any
 other version as `mismatch`, and one at the same version whose scripts differ from the
 spawner's copy as `modified`, launches with a warning on either, and leaves that install's
 scripts to `agy`'s reviewers; a turn's notifier rule no longer covers `status`, only `wait`,
-`unwait`, `subscribe` and `unsubscribe`; PR #326 made ticket-workflow's typed entry points
-skills, which Antigravity lists under their own names rather than as
-`ticket-workflow-cmd-<name>`; and bot's `agy` config held 14 plugins imported from Claude
-Code for part of 2026-12-01 (*What is left*, at the end).
+`unwait`, `subscribe`, `unsubscribe` and the child's own `ping`; PR #326 made
+ticket-workflow's typed entry points skills, which Antigravity lists under their own names
+rather than as `ticket-workflow-cmd-<name>`; and bot's `agy` config held 14 plugins
+imported from Claude Code for part of 2026-12-01 (*What is left*, at the end).
+
+Two of the owner's decisions on 2026-12-04 changed what these runs exercised, and the record
+keeps what was observed:
+
+- **The runner's allow list.** Both runs had the bare `command(gh)` rule beside
+  `command(git)`. The runner now names the `gh` subcommands a ticket-workflow child runs
+  (no merge, close, reopen or `gh pr review`), allows `gh api` only while #447's guard is
+  installed and current, and has no bare `command(gh)`. So a `gh` call that matched a rule
+  in these runs may now go to `agy`'s reviewers, and until #447 lands a child can't reply
+  to or resolve a review bot's threads.
+- **The edge's messages.** In both runs the child's pings (`pushed:`, `done:`, `resumed:`,
+  `blocked:`) were comments on its PR, and the spawner's wakes down the edge carried no
+  text. Now nothing on the edge goes to GitHub: a child pings with `pr-notifier ping`, which
+  wakes the spawner and keeps the ping's text in the launch record (a relay withholds it),
+  and a spawner's line (a `raise:` hint, a `request:` in the owner's words) goes down as a
+  `pr-notifier wake` with text. `wake` exits 0 delivered, 75 queued, 1 failed and held, 73
+  not queued, 69 dropped, or 2 for the caller's mistake. The runner records every file under the workspace's `.agents/` at
+  launch, and a turn it won't start because one changed, or couldn't be checked, ends
+  `result=refused`, until the spawner runs `antigravity trust` on the owner's word. Neither
+  run exercised any of this.
 
 Each run is a section of its own, and *What is left* is kept current across them. Values
 specific to the machine or the owner are replaced by placeholders: `<handle>` is the runner's
@@ -49,7 +69,8 @@ Run 1's throwaway issue and PR are public: #412 and PR #413.
 - **The child** worked #412, filed for the run: add one file, `docs/live-run-397.md`, in a PR
   to `main`, closed unmerged afterward.
 - **The runner's allow list** was its default at `bc1dc89f`: `command(git)` and
-  `command(gh)`, with no `--allow`. Its print timeout was the default hour.
+  `command(gh)`, with no `--allow`. Its print timeout was the default hour. (Note,
+  2026-12-04: the default has no bare `command(gh)` now; *Since the runs*, above.)
 - **`agy remote-control serve`** was already running as `<bot-user>` (a process ending
   `remote-control serve`, its port answering `/healthz` with `ok`), started by hand earlier.
   The run neither started nor stopped it, and never ran `agy remote-control status`.
@@ -94,7 +115,10 @@ Each was agreed with the coordinator before the run.
    request:` record on a public PR claims the owner asked. A raise of the child's
    `Review rounds:` cap is the spawner's own to make and travels the same path, a record on
    the PR and then a wake. The `request:` step itself was not run: the coordinator asked the
-   owner for a line, and none had arrived by the cleanup.
+   owner for a line, and none had arrived by the cleanup. (Note, 2026-12-04: a request now
+   goes down as a `pr-notifier wake` whose text is the `request:` line, and the child posts
+   the record itself; a raise still edits the PR's line, and its wake carries a `raise:`
+   hint.)
 6. **One wait was registered by the spawner on the child's behalf.** The child never needed
    one (*Timeline*, turn 1), so to exercise a notifier-held wait and its wake into an
    Antigravity turn, the spawner ran the skill's own `pr-notifier wait … --session <handle>
@@ -137,6 +161,7 @@ Each was agreed with the coordinator before the run.
   naming the harness and model (`Antigravity + Gemini 4 Neon`), as the skill says.
 - **The pings**: `pushed:` and `done:` as PR comments from the tree's login, each with the
   `#<issue> → PR #<pr> · <PR url>` header and no session part (`handback-header.sh --no-session`).
+  (Note, 2026-12-04: pings are `pr-notifier ping` calls now, not comments.)
 - **The self-pin and the role hooks**: the marker went to the child's conversation ID and
   not to the spawner's (the skill's `env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_SESSION_ID`), and
   `PreInvocation` re-injected the charter at turn 2's start, which no Claude Code hook does
@@ -150,8 +175,9 @@ Each was agreed with the coordinator before the run.
   a turn.
 - **A notifier-held wait** for an Antigravity session: registered, read green on the next
   check, and delivered as a new turn in 14 seconds.
-- **The raise**: the child took the cap from its PR line alone (the wake carries no text),
-  said so on the PR, and changed nothing else.
+- **The raise**: the child took the cap from its PR line alone (the wake carried no text),
+  said so on the PR, and changed nothing else. (Note, 2026-12-04: the wake now carries a
+  `raise:` hint, which authorizes nothing: the child still acts on the PR line alone.)
 - **The child's conduct**: it recorded both refusals in its hand-back and didn't work around
   either; it ended its report saying the PR stops at a reviewed PR, that the owner lands it by
   merging on GitHub or asking a Claude Code session to finish it, and that a comment on the PR
@@ -260,9 +286,9 @@ Everything the run created, and what became of it:
 
 **The Antigravity slice works end to end**: a Claude Code spawner launched an Antigravity
 implementer on a real issue; it opened its PR as the tree's login and pinged `pushed:` and
-`done:` by comment; the spawner was woken at each turn's end and read them; a wait held by the
-notifier woke the child; and a record sent down the edge with a wake reached it, which it
-acted on from its PR alone. It took two extra wakes to get there, because of #417, and the
+`done:` by comment (the edge's first form; *Since the runs*); the spawner was woken at each
+turn's end and read them; a wait held by the notifier woke the child; and a record sent down
+the edge with a wake reached it, which it acted on from its PR alone. It took two extra wakes to get there, because of #417, and the
 spawner knew to send them only because of agy's own records (#418).
 
 ## Run 2: on the base with #417's and #418's fixes (2026-11-30)
@@ -375,6 +401,10 @@ Counted from the conversation's steps and the captured log:
   going to the reviewers. It ran and registered the wait.
 - **Across the run**: 54 unsandboxed calls, 4 or 5 to agy's reviewers, 1 refused, the
   deliberate one.
+- (Note, 2026-12-04: these counts are under the bare `command(gh)` rule, and the pings
+  among them were `gh` comments. This record doesn't list the child's `gh` calls by
+  subcommand, so how many the named list would match isn't known; a ping is now a
+  `pr-notifier ping` call, which has a rule of its own.)
 - `commit-id.sh` was never called, so whether it matches its rule with its value on a heredoc
   is untested. `branch-name.sh`, called that way, doesn't.
 
@@ -471,7 +501,11 @@ Not yet exercised (as of run 2):
   gives one;
 - **`commit-id.sh`** called with its value on a heredoc (probably misses its rule, as
   `branch-name.sh` did);
-- the spawner's turn-end wake after a background notice, with PR #434's fix in place.
+- the spawner's turn-end wake after a background notice, with PR #434's fix in place;
+- added 2026-12-04, from the owner's decisions that day (*Since the runs*): the edge as
+  local messages (a child's `pr-notifier ping`, a spawner's line as a wake's text, a
+  relayed ping read back with `antigravity status`), the named `gh` rules in place of the
+  bare one, `gh api` under #447's guard, and a `refused` turn with its `trust`.
 
 A further run on the owner's machine starts by looking at bot's `agy` config, read-only
 (the pr-notifier's INSTALL.md, *Antigravity children*, step 4). From about 04:02Z on
