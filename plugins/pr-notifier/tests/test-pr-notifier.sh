@@ -632,6 +632,13 @@ timeline 7 "$(review 7 601 mari User "$T1")"
 nt $((T + 400)) check
 record "1|- review https://github.com/o/r/pull/7#pullrequestreview-601|  - line-comment https://github.com/o/r/pull/7#discussion_r701" \
 	"#451: once the review shows, one event, the comment under it" "$(wakes)|$(prompt | events | grep '^- ')|$(prompt | grep '^  - ' | cut -d' ' -f1-5)"
+# A timeline review with no id and a comment with no review id don't match
+# (the agy local review of 2ad6cd26: jq's index finds null in [null]).
+reset
+timeline 7 "$(jq -n --arg at "$T1" '{event: "reviewed", state: "commented", user: {login: "mari", type: "User"}, submitted_at: $at}')"
+rcms "$(rcm 701 null mari User "$T1" '' 'Hello!')"
+nt "$T" check
+record 0 "#451: a comment with no review id never matches a timeline review with none" "$(prompt | grep -c 'discussion_r701')"
 # A failed read of the review comments is a failed PR read: nothing is
 # queued from the timeline alone, and the PR is read again.
 reset
@@ -4440,6 +4447,46 @@ record "1|yes|" 'its PR merged: delivered, and the final wake ends the subscript
 	"$(cat "$STUB/fakes")|$(grep -q '^- merged https://github.com/o/r/pull/7' "$STUB/fake.1" && echo yes || echo no)|$(fsub .pr)"
 rmdir "$tmp/child-wt"
 pr 7 open
+
+# Only a PR with something held has its directory checked (the agy local
+# review of 2ad6cd26): another subscription's missing directory neither holds
+# that wake nor starts a clock of its own. Two subscriptions, both
+# directories gone, and an owner comment on one of them: that one goes after
+# the minute, and the other stays, with no state left half-made.
+wreset
+rm -f "$STUB/fakes"
+mkdir -p "$tmp/child-wt" "$tmp/child-wt8"
+pr 8 open
+timeline 8
+nt "$T" subscribe o/r#7 --harness fake --session child-1 --dir "$tmp/child-wt" >/dev/null
+nt "$T" subscribe o/r#8 --harness fake --session child-1 --dir "$tmp/child-wt8" >/dev/null
+rmdir "$tmp/child-wt" "$tmp/child-wt8"
+timeline 7 "$(comment 7 106 mari User "$(iso $((T + 5)))")"
+nt $((T + 60)) check
+record "0|o/r#7,o/r#8" 'both directories missing, a comment on one: held, both still subscribed' \
+	"$(cat "$STUB/fakes" 2>/dev/null || echo 0)|$(fsub .pr | paste -sd, -)"
+nt $((T + 130)) check
+record "0|o/r#8|null|1" "a minute on: that PR's subscription goes, the other's stays, and nothing half-made is left" \
+	"$(cat "$STUB/fakes" 2>/dev/null || echo 0)|$(fsub .pr | paste -sd, -)|$(jq -c '.pending["fake:child-1"]' "$PR_NOTIFIER_HOME/state.json")|$(nt $((T + 131)) status --json | jq '.subscriptions | length')"
+# A message to it isn't held behind a missing directory whose PR has nothing
+# held: it goes at once.
+out=$(nt $((T + 140)) wake fake child-1)
+record "0|delivered|1" "a message, with only another PR's directory missing: delivered at once" "$?|$out|$(cat "$STUB/fakes" 2>/dev/null || echo 0)"
+# unsubscribe takes that PR's clock with it, so a later subscription to it
+# gets its full minute: here a message stays held (the turn runs) past the
+# unsubscribe, which keeps the session's held state.
+mkdir -p "$tmp/child-wt8"
+timeline 8 "$(comment 8 806 mari User "$(iso $((T + 150)))")"
+echo 75 >"$STUB/fake.rc"
+rmdir "$tmp/child-wt8"
+nt $((T + 160)) check
+nt $((T + 165)) wake fake child-1 >/dev/null
+record yes 'its clock started' "$(jq -e '.pending["fake:child-1"].dir_gone["o/r#8"] != null' "$PR_NOTIFIER_HOME/state.json" >/dev/null && echo yes || echo no)"
+nt $((T + 170)) unsubscribe o/r#8 --harness fake --session child-1 >/dev/null
+record "null|1" "unsubscribed with a message still held: the PR's clock goes, the message stays" \
+	"$(jq -c '.pending["fake:child-1"].dir_gone["o/r#8"]' "$PR_NOTIFIER_HOME/state.json")|$(jq '[.pending["fake:child-1"].events[] | select(.kind == "message")] | length' "$PR_NOTIFIER_HOME/state.json")"
+echo 0 >"$STUB/fake.rc"
+rm -f "$STUB/pr-8.json" "$STUB/timeline-8.json"
 
 # --- wake (#392): a direct wake of one session, by local message ---------------------
 

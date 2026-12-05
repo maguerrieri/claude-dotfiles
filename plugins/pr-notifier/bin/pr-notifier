@@ -674,6 +674,9 @@ unsubscribe() { # unsubscribe <ref> <session id> <reason>: drops the subscriptio
 	edit "$work_state" --arg pr "$ref" --arg sid "$sid" --slurpfile reg "$work_registry" '
 		if .pending[$sid] then
 			.pending[$sid].events = [.pending[$sid].events[] | select(.pr != $pr)]
+			# Its directory clock goes too (deliver_harness, #398): a later
+			# subscription to the PR gets its full grace.
+			| if .pending[$sid].dir_gone then .pending[$sid].dir_gone |= del(.[$pr]) else . end
 			| if (.pending[$sid].events | length) == 0 then .pending |= del(.[$sid]) else . end
 		else . end
 		| if any($reg[0].subscriptions[]; .pr == $pr) then . else .prs |= del(.[$pr]) end'
@@ -1677,11 +1680,12 @@ examine() { # examine <ref>: reads the PR and queues its new events; 1 if a read
 		return 1
 	}
 	jq -c --slurpfile rc "$run_tmp/rc.json" '
-		([.[][]? | select(type == "object" and .event == "line-commented") | (.comments // [])[] | .id?]) as $have
-		| ([.[][]? | select(type == "object" and .event == "reviewed") | .id?]) as $reviews
+		([.[][]? | select(type == "object" and .event == "line-commented") | (.comments // [])[] | .id? | numbers]) as $have
+		| ([.[][]? | select(type == "object" and .event == "reviewed") | .id? | numbers]) as $reviews
 		| . + [[$rc[0] | flatten[] | select(type == "object" and (.id | type) == "number")
-		        | select(.id as $i | $have | index($i) | not)
-		        | select(.in_reply_to_id != null or (.pull_request_review_id as $r | $reviews | index($r)))
+		        | select(.id as $i | any($have[]; . == $i) | not)
+		        | select(.in_reply_to_id != null
+		                 or (.pull_request_review_id as $r | ($r | type) == "number" and any($reviews[]; . == $r)))
 		        | {event: "line-commented", comments: [.]}]]' \
 		"$run_tmp/tl.json" >"$run_tmp/tl.merged" && mv "$run_tmp/tl.merged" "$run_tmp/tl.json" || {
 		log "examine pr=$ref error=\"review comments unreadable\" detail=\"can't merge them into the timeline\""
@@ -2492,19 +2496,32 @@ deliver_harness() { # deliver_harness <key>: another harness's session, through 
 	# 69). Within the grace, a directory a turn removed and is making again
 	# (Claude's drop re-reads a fresh row for the same reason) holds the
 	# wake; one that is back clears it.
-	local ref dir since missing=
-	jq -r --arg s "$key" '.subscriptions[] | select(.session_id == $s and (.dir | type) == "string") | "\(.pr)\t\(.dir)"' \
+	# Only a PR with something held for it (an event or a wait's end) has its
+	# directory checked, and its clock runs only while that lasts: another
+	# subscription's missing directory holds neither a message nor another
+	# PR's events, and its own drop comes with its next event, as a Claude
+	# session's comes with its next wake.
+	local ref dir held since missing=
+	jq -r --arg s "$key" --slurpfile st "$work_state" '
+		[($st[0].pending[$s].events // [])[] | .pr | strings] as $held
+		| .subscriptions[] | select(.session_id == $s and (.dir | type) == "string")
+		| .pr as $p | "\($p)\t\(.dir)\t\(if any($held[]; . == $p) then "held" else "-" end)"' \
 		"$work_registry" >"$run_tmp/dirs"
-	while IFS=$'\t' read -r ref dir; do
+	while IFS=$'\t' read -r ref dir held; do
 		[ -n "$ref" ] && [ -n "$dir" ] || continue
-		if [ -d "$dir" ]; then
+		if [ "$held" != held ] || [ -d "$dir" ]; then
 			! jq -e --arg s "$key" --arg r "$ref" '.pending[$s].dir_gone[$r] != null' "$work_state" >/dev/null ||
 				edit "$work_state" --arg s "$key" --arg r "$ref" '.pending[$s].dir_gone |= del(.[$r])'
 			continue
 		fi
 		since=$(jq -r --arg s "$key" --arg r "$ref" '.pending[$s].dir_gone[$r] // empty' "$work_state")
 		if [ -z "$since" ]; then
-			edit "$work_state" --arg s "$key" --arg r "$ref" --argjson now "$now" '.pending[$s].dir_gone[$r] = $now'
+			# Never on a session with nothing held: a half-made entry would
+			# break every later edit. Only a PR with something held gets here,
+			# which a drop above leaves alone, so this is a second guard; the
+			# tests show either one alone keeps the entry whole.
+			edit "$work_state" --arg s "$key" --arg r "$ref" --argjson now "$now" \
+				'if .pending[$s].events then .pending[$s].dir_gone[$r] = $now else . end'
 			since=$now
 		fi
 		if [ $((now - since)) -lt "$dir_grace" ]; then

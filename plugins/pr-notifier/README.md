@@ -698,11 +698,14 @@ wake's text. Each guard on the subscribe path that reads a Claude row means this
   no spawner alive, runs as the first one did, not under `wake_path` alone.
 - **The cwd-gone drop.** A stopped Claude session whose row's cwd is gone is dropped, after a
   fresh read of the row. Another harness's session has no row, so `--dir` records its
-  worktree. When delivery finds that directory missing, it holds the wake (`dir-missing` in
-  the hold's reason), since a turn may be removing and making it again; once it has been
-  gone for a minute (`dir_grace`), delivery unsubscribes the session from that PR, with its
-  waits and held events there (`dir-gone` in the log), and wakes nothing. A directory back
-  within the minute clears it. A subscription made without `--dir` has no such check. Its
+  worktree. When delivery holds something for that PR (an event or a wait's end) and finds
+  its directory missing, it holds the wake (`dir-missing` in the hold's reason), since a
+  turn may be removing and making it again; once it has been gone for a minute
+  (`dir_grace`), delivery unsubscribes the session from that PR, with its waits and held
+  events there (`dir-gone` in the log), and wakes nothing. A directory back within the
+  minute clears it, and so does an unsubscribe. A PR with nothing held isn't checked, so its
+  missing directory holds no message and no other PR's events, and its minute starts with
+  its next event. A subscription made without `--dir` has no such check. Its
   harness's exit 69 still drops the whole session: for Antigravity, a launch record, launch
   directory or conversation that is gone.
 - **No `claude agents` row.** The 30-minute hold and the drop notice on the PR are for a
