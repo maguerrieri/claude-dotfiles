@@ -194,12 +194,14 @@ your marker, as they do for a Claude Code implementer:
   implementer. File the work instead and send a `filed` ping (*Pings*). The hook
   reads only those launches, but the rule is wider: you launch no session of
   any harness (the table above).
-- **Before a command runs, pinned or not**, a `role-marker.sh` write without
+- **Before a command runs**, once you're pinned, or wherever your shell
+  inherited a Claude Code session id, a `role-marker.sh` write without
   `--antigravity` (Claude Code's form, which START, the `role` skill and the
-  injected charter show) is denied: in this shell it would key on your
-  spawner's inherited Claude Code session id and write your spawner's marker.
-  Run the script only as Step 1 shows it. A `show` in Claude Code's form isn't
-  denied, but it reads your spawner's marker, not yours.
+  injected charter show) is denied: with that id it would write your
+  spawner's marker. Without one, before you pin, it writes nothing and fails
+  with `no session id`. Run the script only as Step 1 shows it. A `show` in
+  Claude Code's form isn't denied, but it reads your spawner's marker where
+  the id was inherited, never yours.
 
 None of these replaces anything in this skill, and none runs anywhere else.
 

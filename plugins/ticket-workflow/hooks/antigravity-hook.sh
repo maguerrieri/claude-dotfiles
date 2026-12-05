@@ -30,10 +30,10 @@
 # a charter, not a role, and role-marker.sh won't pin it) gets nothing either,
 # not even the touch and cleanup role-session-start.sh gives a pinned marker.
 # The one exception is a role-marker.sh write in Claude Code's form (below),
-# denied in every conversation; a payload that never names the script starts
-# no jq for it. Antigravity
-# reads any JSON object without a "decision" from a PreToolUse hook as a deny,
-# so this prints nothing at all when it has no opinion.
+# denied in a conversation that inherited a Claude Code session id as well as
+# a pinned one; a payload that never names the script starts no jq for it.
+# Antigravity reads any JSON object without a "decision" from a PreToolUse hook
+# as a deny, so this prints nothing at all when it has no opinion.
 #
 # The payload's session key is conversationId (scripts/role-marker.sh keys the
 # marker on ANTIGRAVITY_CONVERSATION_ID, the same id in run_command's
@@ -60,27 +60,6 @@ PreToolUse | PreInvocation) ;;
 *) exit 0 ;;
 esac
 
-# A marker write in Claude Code's form, without --antigravity, is denied in
-# every conversation, pinned or not. In an agy shell started from a Claude Code
-# session the script would take the session id inherited from the spawner and
-# write the spawner's marker, before this conversation's first pin as much as
-# after, and START's own Step 1, the role skill and the charter this injects
-# all show the script in that form. The shared write rule
-# (role-guard-marker-write.jq, run as for a subagent's call) flags the script's
-# path followed by a word that isn't `show`, a path or an option, so the
-# --antigravity form, whose first word is that option, passes, and so do
-# reads. The substring test comes first, so a payload that never names the
-# script starts no jq here.
-if [ "$event" = PreToolUse ] && [[ $input == *role-marker.sh* ]] && command -v jq >/dev/null 2>&1 &&
-	printf '%s' "$input" | jq -c '(.toolCall // {}) as $t | select($t.name == "run_command")
-		| {tool_name: "Bash", agent_id: "antigravity", tool_input: {command: ($t.args.CommandLine // "")}}' 2>/dev/null |
-	jq -e -f "$hook_dir/role-guard-marker-write.jq" >/dev/null 2>&1; then
-	root=$(cd "$hook_dir/.." 2>/dev/null && pwd) || exit 0
-	jq -nc --arg r "On Antigravity, run the role-marker script only as bash \"$root/scripts/role-marker.sh\" --antigravity <subcommand>, the foreign-implementer skill's form. Without --antigravity it keys on the Claude Code session id this shell may have inherited from your spawner, so it would write your spawner's marker, not this conversation's. Where START, the role skill or a charter shows the script without it, that is Claude Code's form." \
-		'{decision: "deny", reason: $r}'
-	exit 0
-fi
-
 # Is this conversation pinned? Every "conversationId" field the payload holds
 # is tried, since a tool's arguments could carry one too, and jq then reads the
 # top-level one below. A JSON string can't hold the unescaped quotes the
@@ -95,17 +74,51 @@ while [[ $rest =~ $id_re ]]; do
 	fi
 	rest=${rest#*"${BASH_REMATCH[0]}"}
 done
-[ -n "$pinned" ] || exit 0
-
-command -v jq >/dev/null 2>&1 || exit 0
-cid=$(printf '%s' "$input" | jq -r '.conversationId // empty' 2>/dev/null) || exit 0
-marker_id_ok "$cid" || exit 0
-marker="$roles_dir/$cid"
-[ -f "$marker" ] || exit 0
+cid= marker= role=
+if [ -n "$pinned" ] && command -v jq >/dev/null 2>&1; then
+	cid=$(printf '%s' "$input" | jq -r '.conversationId // empty' 2>/dev/null) || cid=
+	if marker_id_ok "$cid" && [ -f "$roles_dir/$cid" ]; then
+		marker="$roles_dir/$cid"
+		case "$(marker_role "$marker")" in planner | epic-coordinator | implementer) role=yes ;; esac
+	fi
+fi
 
 # The plugin root, from this script's own place rather than PLUGIN_ROOT, which
-# could name another plugin.
-root=$(cd "$hook_dir/.." 2>/dev/null && pwd) || exit 0
+# could name another plugin. Its real path, since that is the one a foreign
+# runner's allow list names (pr-notifier's agy-runner.sh).
+plugin_root() { cd -P "$hook_dir/.." 2>/dev/null && pwd -P; }
+
+# A marker write in Claude Code's form, without --antigravity, is denied
+# wherever it could reach a Claude Code session's marker: when this agy has a
+# Claude Code session id in its environment, which its shells inherit (a hook
+# sees the same variables a run_command shell does, tested on agy 1.5.20), as
+# an agy started from a Claude Code session has, before this conversation's
+# first pin as much as after. The script would take that id and write the
+# spawner's marker. pr-notifier's agy-runner.sh clears both variables when it
+# launches a foreign implementer, so there the write would find no session id
+# and write nothing, but a pinned conversation is denied it too, since START's
+# own Step 1, the role skill and the charter this injects all show the script
+# in that form, and the deny says which form to run instead. Any other
+# conversation, which neither inherited an id nor holds a role, gets nothing,
+# so a read-only command that names the script (ls …/role-marker.sh hooks)
+# isn't denied there. The shared write rule (role-guard-marker-write.jq, run
+# as for a subagent's call) flags the script's path followed by a word that
+# isn't `show`, a path or an option, so the --antigravity form, whose first
+# word is that option, passes, and so do reads. The substring test comes
+# before jq, so a payload that never names the script starts no jq here.
+if [ "$event" = PreToolUse ] && [[ $input == *role-marker.sh* ]] &&
+	{ [ -n "$role" ] || [ -n "${CLAUDE_CODE_SESSION_ID:-}${CLAUDE_SESSION_ID:-}" ]; } && command -v jq >/dev/null 2>&1 &&
+	printf '%s' "$input" | jq -c '(.toolCall // {}) as $t | select($t.name == "run_command")
+		| {tool_name: "Bash", agent_id: "antigravity", tool_input: {command: ($t.args.CommandLine // "")}}' 2>/dev/null |
+	jq -e -f "$hook_dir/role-guard-marker-write.jq" >/dev/null 2>&1; then
+	root=$(plugin_root) || exit 0
+	jq -nc --arg r "On Antigravity, run the role-marker script only as bash \"$root/scripts/role-marker.sh\" --antigravity <subcommand>, the foreign-implementer skill's form. Without --antigravity it keys on the Claude Code session id this shell may have inherited from your spawner, so it would write your spawner's marker, not this conversation's. Where START, the role skill or a charter shows the script without it, that is Claude Code's form." \
+		'{decision: "deny", reason: $r}'
+	exit 0
+fi
+
+[ -n "$marker" ] || exit 0
+root=$(plugin_root) || exit 0
 
 # What the Claude Code text can't say for this harness. Only an implementer
 # has a skill for Antigravity (foreign-implementer); the other roles get the
