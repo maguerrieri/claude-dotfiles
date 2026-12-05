@@ -98,6 +98,7 @@ def items:
          type: ($e.user.type // ""), url: ($e.html_url // ""), at: ($e.submitted_at // ""),
          node_id: ($e.node_id // ""), updated_at: ($e.updated_at // $e.submitted_at // ""),
          state: (($e.state // "") | lc), commit: $e.commit_id,
+         bare: ((($e.body // "") == "") and (($e.state // "") | lc) == "commented"),
          lines: ($lines[$e.id | tostring] // [])}
       elif $e.event == "line-commented" then
         ($e.comments // [])[] | select(type == "object") | line_comment
@@ -138,7 +139,19 @@ def unquoted:
 | ($ps.seen // []) as $seen
 | ($seen | map({(.): true}) | add // {}) as $seenset
 | items as $items
-| [ $items[] | select($seenset[.key] | not) ] as $new
+# A reply in a thread goes in before its review shows on the timeline, since
+# that review may never show (bin/pr-notifier's examine). When it does show
+# later (a reply sent in a review with a body or a verdict, which the
+# timeline listed late), the replies that already woke aren't listed under it
+# again, and a bare review (no body, state commented) left with none of its
+# own lines is covered: seen, with no event. (#398's self-review)
+| [ $items[] | select($seenset[.key] | not)
+    | if (.key | startswith("review:")) and any((.lines // [])[]; $seenset[.key]) then
+        .lines |= map(select($seenset[.key] | not))
+        | .covered = (.bare and (.lines | length) == 0)
+      else . end ] as $fresh
+| [ $fresh[] | select(.covered | not) ] as $new
+| [ $fresh[] | select(.covered) ] as $covered
 | ($ps.comments // {}) as $tracked
 | (($edf // [])[0] // {}) as $editors
 | (($txf // [])[0] // {}) as $texts
@@ -280,7 +293,8 @@ def unquoted:
   else
     ($pr[0] // {}) as $p
     | reduce $new[] as $i (
-        {seen: [], retry: ($ps.retry // {}), comments: $tracked, events: [], log: []};
+        {seen: [$covered[].key], retry: ($ps.retry // {}), comments: $tracked, events: [],
+         log: [$covered[] | record(.; "drop"; "its replies already woke the session")]};
         if $i.at < $baseline then
           # Before every subscription: never an event. A bot's comment is still
           # tracked, so a later edit of Codex's summary is caught.

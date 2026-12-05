@@ -527,7 +527,7 @@ to GitHub. Its edge works so:
   ready PR upward as `ready; needs the owner`: the owner merges it, or asks a
   Claude Code session to finish it. A coordinator holding an epic grant lands
   it in EPIC Step 7 from its own session, as it lands any layer, and wakes the
-  child for its cleanup.
+  child for its cleanup when it isn't subscribed (above).
 - **Relaying its hand-back, add where the owner can open it**, from your
   launch record, as the `spawn` skill's backend for that harness builds it
   (Antigravity's arrives with epic #374): a link built from values read on the

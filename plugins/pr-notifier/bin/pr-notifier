@@ -1661,12 +1661,14 @@ examine() { # examine <ref>: reads the PR and queues its new events; 1 if a read
 	# owner replying in a thread woke nobody. Each comment the timeline lacks
 	# goes in as a line-commented item of its own, which lib/examine.jq
 	# already reads: one whose review is on the timeline stays that review's,
-	# any other is an event of its own. They are read before the timeline,
-	# and only a reply goes in without its review, so a review submitted
-	# between the two reads, or that the timeline shows late, can't wake
-	# once for its comments and again for itself: a plain line comment's
-	# review is always on the timeline once it shows there (PR #448's
-	# "Hello!" review was), and waits for that. A failed read is a failed PR read.
+	# any other is an event of its own. They are read before the timeline, so
+	# a review submitted between the two reads isn't half seen. A plain line
+	# comment waits for its review, which the timeline lists once it shows
+	# there (PR #448's "Hello!" review was). A reply can't wait, since its
+	# review may never show; when it does show later (a reply sent in a review
+	# with a body or a verdict, which the timeline listed late), lib/examine.jq
+	# lists under it none of the replies that already woke, and a bare review
+	# left with none of its own adds no event. A failed read is a failed PR read.
 	"$gh_bin" api "repos/$repo_path/pulls/$n/comments?per_page=100" --paginate --slurp </dev/null \
 		>"$run_tmp/rc.json" 2>"$run_tmp/err" &&
 		jq -e 'type == "array"' "$run_tmp/rc.json" >/dev/null 2>&1 || {

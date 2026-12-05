@@ -639,6 +639,20 @@ printf 'a wake' | PATH="/job/bin:$PATH" bash "$runner" deliver "$h" >/dev/null
 record "$(dedup "/job/bin:$PATH")" 'a launch record from before #398, with no PATH: the caller'"'"'s' "$(agy_path 3)"
 release 3
 settled "$h" 3
+# Less each entry a turn could write to (#398's self-review): one under its
+# launch directory or a temporary one, where a program a turn left would run
+# in place of a rule-allowed one on every later turn.
+reset
+td=${TMPDIR:-/tmp}
+td=${td%/}
+h=$(PATH="$ws/bin:/tmp/x/bin:/private/tmp/y:$td/z:/var/tmp:/launch/bin:$PATH" launch)
+record "/launch/bin:$PATH" 'launch records none of its directory'"'"'s entries, nor a temporary directory'"'"'s' "$(rec "$h" '.path')"
+release 1
+settled "$h" 1
+printf 'a wake' | PATH="/job/bin:$PATH" bash "$runner" deliver "$h" >/dev/null
+record "$(dedup "/launch/bin:$PATH:/job/bin")" 'so a later turn a check starts runs under none of them' "$(agy_path 2)"
+release 2
+settled "$h" 2
 
 # --- a turn print mode cut off (#418) -----------------------------------------------
 

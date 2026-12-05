@@ -450,6 +450,20 @@ turn_path() { # turn_path <handle>: the PATH it launched with, then any of this 
 		| reduce .[] as $e ([]; if any(.[]; . == $e) then . else . + [$e] end) | join(":")' "$(record "$1")" 2>/dev/null
 }
 
+launch_path() { # launch_path <dir>: this caller's PATH less each entry a turn could write to
+	# That is one under the launch directory or a temporary one (agy's
+	# sandboxed terminal writes both), where a program a turn left would run in
+	# place of a rule-allowed one, such as command(git), on every later turn
+	# (#398's self-review). Every other entry stays as it is; turn_path
+	# drops relative ones and repeats.
+	jq -nr --arg p "${PATH:-}" --arg d "$1" --arg t "${TMPDIR:-}" '
+		[$d, $t, "/tmp", "/var/tmp"] | map(select(startswith("/")) | rtrimstr("/") | select(. != ""))
+		| (. + map("/private" + .)) as $no
+		| $p | split(":")
+		| map(select(. as $e | any($no[]; . as $n | $e == $n or ($e | startswith($n + "/"))) | not))
+		| join(":")' 2>/dev/null
+}
+
 refuse_in_turn() { # refuse_in_turn <what>: a command an Antigravity turn's own calls may never run
 	# Every turn marks agy's environment (PR_NOTIFIER_AGY_TURN), so a call the
 	# agent makes can't launch a session or adopt one, under rules of its
@@ -629,11 +643,12 @@ cmd_launch() {
 	# The launching session's PATH, which every turn runs under (turn_path), as
 	# the notifier resumes a Claude session under the PATH it recorded: a turn
 	# a check starts, with no spawner alive (#398), would otherwise get the
-	# launchd job's PATH, and every other turn its waker's. (spawner.path is
-	# another thing: the spawner's own, for resuming it.)
+	# launchd job's PATH, and every other turn its waker's. Less what a turn
+	# could write to (launch_path). (spawner.path is another thing: the
+	# spawner's own, for resuming it.)
 	jq -n --arg h "$h" --arg name "$name" --arg dir "$dir" --arg sp "$spawner" --arg cfg "$cfg" \
 		--arg sppath "$(spawner_path "$spawner")" \
-		--arg pr "$plugin_root" --argjson pt "$pt" --arg at "$(now_iso)" --arg path "${PATH:-}" \
+		--arg pr "$plugin_root" --argjson pt "$pt" --arg at "$(now_iso)" --arg path "$(launch_path "$dir")" \
 		--argjson d "$(printf '%s\n' "${default_allow[@]}" | jq -Rsc 'split("\n") | map(select(. != ""))')" \
 		--slurpfile hk "$hf" \
 		--args '{handle: $h, name: $name, dir: $dir, conversation_id: null,

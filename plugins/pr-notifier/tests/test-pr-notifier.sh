@@ -632,6 +632,41 @@ timeline 7 "$(review 7 601 mari User "$T1")"
 nt $((T + 400)) check
 record "1|- review https://github.com/o/r/pull/7#pullrequestreview-601|  - line-comment https://github.com/o/r/pull/7#discussion_r701" \
 	"#451: once the review shows, one event, the comment under it" "$(wakes)|$(prompt | events | grep '^- ')|$(prompt | grep '^  - ' | cut -d' ' -f1-5)"
+# A reply can't wait for its review, which may never show. One sent in a
+# review with a verdict, whose review the timeline shows late, wakes on its
+# own first; once the review shows, its event lists the reply no more
+# (#398's self-review: it woke twice, the reply in both).
+reset
+rcms "$(rcm 702 602 mari User "$T2" 701 'Done?')"
+nt "$T" check
+record "1|- review https://github.com/o/r/pull/7#discussion_r702" \
+	"#451: a reply whose review the timeline doesn't show yet wakes on its own" "$(wakes)|$(prompt | events | grep '^- ')"
+timeline 7 "$(review 7 602 mari User "$T2" | jq -c '.state = "approved"')"
+nt $((T + 400)) check
+record "2|- review https://github.com/o/r/pull/7#pullrequestreview-602|0" \
+	"once its review shows, with a verdict: one event for it, the reply not listed again" \
+	"$(wakes)|$(prompt 2 | events | grep '^- ')|$(prompt 2 | grep -c '^  - ')"
+# A bare review (no body, state commented) whose only line is that reply
+# adds no event.
+reset
+rcms "$(rcm 702 602 mari User "$T2" 701 'Done?')"
+nt "$T" check
+timeline 7 "$(review 7 602 mari User "$T2" | jq -c '.body = ""')"
+nt $((T + 400)) check
+record "1|yes" "a bare review whose reply already woke: no second wake" \
+	"$(wakes)|$(logged 'key=review:602 actor=mari verdict=drop reason="its replies already woke the session"')"
+# A bare review that also carries a plain line comment wakes for that one:
+# the plain comment waited for its review, the reply didn't.
+reset
+rcms "$(rcm 702 602 mari User "$T2" 701 'Done?')" "$(rcm 703 602 mari User "$T2" '' 'And this.')"
+nt "$T" check
+record "1|- review https://github.com/o/r/pull/7#discussion_r702" \
+	"#451: the reply wakes, its review's plain comment waits" "$(wakes)|$(prompt | events | grep '^- ')"
+timeline 7 "$(review 7 602 mari User "$T2" | jq -c '.body = ""')"
+nt $((T + 400)) check
+record "2|- review https://github.com/o/r/pull/7#pullrequestreview-602|  - line-comment https://github.com/o/r/pull/7#discussion_r703" \
+	"once the bare review shows: one event, listing only the plain comment" \
+	"$(wakes)|$(prompt 2 | events | grep '^- ')|$(prompt 2 | grep '^  - ' | cut -d' ' -f1-5 | paste -sd'|' -)"
 # A timeline review with no id and a comment with no review id don't match
 # (the agy local review of 2ad6cd26: jq's index finds null in [null]).
 reset

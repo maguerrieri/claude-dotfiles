@@ -700,7 +700,9 @@ wake's text. Each guard on the subscribe path that reads a Claude row means this
   fresh read of the row. Another harness's session has no row, so `--dir` records its
   worktree. When delivery holds something for that PR (an event or a wait's end) and finds
   its directory missing, it holds the wake (`dir-missing` in the hold's reason), since a
-  turn may be removing and making it again; once it has been gone for a minute
+  turn may be removing and making it again. The whole wake waits, as any hold's does, so
+  meanwhile a spawner's `wake` with text answers `queued`, and its line waits with the
+  rest until the directory is back or its minute is up; once it has been gone for a minute
   (`dir_grace`), delivery unsubscribes the session from that PR, with its waits and held
   events there (`dir-gone` in the log), and wakes nothing. A directory back within the
   minute clears it, and so does an unsubscribe. A PR with nothing held isn't checked, so its
@@ -1097,7 +1099,10 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   `lock/`, `pending` and `runner.log` (a line a turn, and one a ping, naming its kind). No
   prompt or response is stored. A ping's text is, cleaned, since a spawner woken by relay
   reads it there (*Wake and ping*, above), and never in the log.
-- **The `PATH`** (#398): launch records the launching session's `PATH`, and each turn runs
+- **The `PATH`** (#398): launch records the launching session's `PATH`, less each entry
+  under the launch directory or a temporary one (`/tmp`, `/var/tmp`, `$TMPDIR`, and their
+  `/private` forms), where agy's sandboxed terminal can write, so a program one turn leaves
+  there can't run in place of a rule-allowed one (`command(git)`) on the next. Each turn runs
   `agy` under it, then any absolute entries of its caller's `PATH` it lacks, each once, as
   the notifier merges a resumed Claude session's recorded `PATH` with `wake_path`. A turn's
   caller is the spawner for a launch or a wake it sends, and the launchd job for a turn a
