@@ -358,9 +358,10 @@ says what was tested and what wasn't.
    `~/.gemini/config/plugins/ticket-workflow/skills/foreign-implementer/SKILL.md`, so a
    launch without the install points the child at a file that isn't there. In a
    conversation with no role marker the hooks inject nothing, and the one command they
-   still deny is a `role-marker.sh` write without `--antigravity` (the repo's
-   `AGENTS.md`), so other `agy` runs as bot mostly can't tell they are installed. The
-   local review's `agy` reviewer can (step 5).
+   still deny is a `role-marker.sh` write without `--antigravity`, and only where `agy`
+   inherited a Claude Code session id, as one started from a Claude Code session does (the
+   repo's `AGENTS.md`). So other `agy` runs as bot mostly can't tell they are installed.
+   The local review's `agy` reviewer can (step 5).
 
    `agy plugin list --json` (agy 1.5.20) then prints an array with one object per plugin:
    `name`, `enabled`, `version` (from its `.claude-plugin/plugin.json`), `source`
