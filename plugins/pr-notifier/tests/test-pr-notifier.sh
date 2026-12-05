@@ -4660,6 +4660,15 @@ record "73|failed: not queued: fake:child-1 holds 20 messages with text it hasn'
 	'a 21st text wake waiting: not queued (73), the 20 kept' \
 	"$?|$out|$(jq '[.pending["fake:child-1"].events[] | select(.details.text != null)] | length' "$PR_NOTIFIER_HOME/state.json")"
 record 75 'a textless one still queues' "$(nt $((T + 71)) wake fake child-1 >/dev/null; echo $?)"
+# Only a message's or a ping's text counts (#398): a subscribed session of
+# another harness holds its PR's events too, which carry the owner's quote in
+# their details where owner_text is on, and those don't fill its queue.
+jq --arg at "$(iso "$T")" '.pending["fake:child-1"].events = [range(0; 25) | {kind: "comment", key: "comment:\(.)", pr: "o/r#12",
+	url: "https://github.com/o/r/pull/12#issuecomment-\(. + 1)", at: $at, details: {by: "owner", type: "User", at: $at, text: "quoted \(.)"}}]' \
+	"$PR_NOTIFIER_HOME/state.json" >"$tmp/st" && mv "$tmp/st" "$PR_NOTIFIER_HOME/state.json"
+out=$(printf 'still room' | CLAUDE_CODE_SESSION_ID=$SID nt $((T + 72)) wake fake child-1)
+record "75|queued|26" "25 of its PR's events held with the owner's quote: a text wake still queues (#398)" \
+	"$?|$out|$(jq '.pending["fake:child-1"].events | length' "$PR_NOTIFIER_HOME/state.json")"
 echo 0 >"$STUB/fake.rc"
 
 # turn-ended: a runner's wake of the spawner, naming the child, how its turn

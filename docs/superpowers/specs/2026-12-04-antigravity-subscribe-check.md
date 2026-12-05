@@ -15,6 +15,16 @@ notifier woke the probe for that reply, and the probe answered it on the PR. One
 what lands: the probe's answer went through `gh api`, which this run's runner allowed and the
 final runner doesn't yet (*The re-run*, *Which command answered*).
 
+**Note, 2026-12-04, after PR #441 was restacked onto `epic-374-397` at `faba0bb5`:** both
+windows ran under the older runner and message edge, #408's at `b8f92917`. There a child posted
+each ping on its PR as a comment (`pushed:`, `done:` and the rest below), a spawner's lines went
+down through the mailbox wake, and the runner allowed a bare `command(gh)`. On the landed base a
+child pings by `pr-notifier ping`, a spawner's lines go down as a `pr-notifier wake`'s text,
+and `gh api` is a child's only once #447's guard is installed, so until then a foreign child
+can't reply in a review thread. It answers an owner's line comment with a top-level comment
+instead (the foreign-implementer skill's *Your inputs*, item 1). Nothing here was re-run on the
+new base, and the record below stays as observed.
+
 Placeholders follow #397's record (`docs/superpowers/specs/2026-11-30-antigravity-live-run.md`):
 `<handle>` is the runner's `agy-` and eight hex digits, `<conversation>` agy's conversation ID,
 `<job-tmp>` the checking session's scratch directory, and `<checkout>` the bot's clone of this

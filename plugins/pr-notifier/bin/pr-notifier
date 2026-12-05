@@ -958,8 +958,11 @@ direct_queue() { # direct_queue <key> <kind> <details JSON> <text file> <config 
 	# Messages with text pile up while a session is busy (a turn running, a
 	# closed terminal), each kept, never coalesced, and every one held goes
 	# in its next wake, in the order sent. So at most 20 (with 16 KiB each,
-	# at most 320 KiB of quotes in one prompt): one more isn't queued.
-	if [ -s "$tf" ] && [ "$(jq -r --arg s "$key" '[(.pending[$s].events // [])[] | select(.details.text != null)] | length' "$work_state")" -ge 20 ]; then
+	# at most 320 KiB of quotes in one prompt): one more isn't queued. Only
+	# a message's or a ping's text counts: a subscribed session of another
+	# harness (#398) holds its PR's events too, which carry the owner's quote
+	# where owner_text is on, and owner_text_budget caps those.
+	if [ -s "$tf" ] && [ "$(jq -r --arg s "$key" '[(.pending[$s].events // [])[] | select((.kind == "message" or .kind == "ping") and .details.text != null)] | length' "$work_state")" -ge 20 ]; then
 		direct_unqueued "$(short "$key") holds 20 messages with text it hasn't taken yet; send this once it has"
 	fi
 	id=$(new_id)
