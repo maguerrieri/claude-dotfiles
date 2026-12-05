@@ -112,10 +112,12 @@
 # and the repository's own trust (authenticating commits is #370). Nor can it
 # revoke a version: any the history holds stays acceptable, so one whose hook
 # wasn't inert would too (a floor or a revocation list is #442). That version must also bring agy nothing but its
-# manifests, its skills and its role hooks, which inject nothing and touch no
-# file in a conversation with no role marker, as a reviewer's is, and answer
-# only to deny a role-marker.sh write in Claude Code's form (the comment above
-# agy_plugin_check says what is allowed and why). And no PATH entry the
+# manifests, its skills and its role hooks, which in a reviewer's run inject
+# nothing, touch no file and answer nothing: its conversation has no role
+# marker, and agy gets no Claude Code session id from the cleaned environment
+# below, the one thing that arms their deny of a role-marker.sh write in
+# Claude Code's form (the comment above agy_plugin_check says what is allowed
+# and why). And no PATH entry the
 # reviewer's terminal could write reaches agy, which finds that hook's `bash`
 # through PATH, and may find its gate's shell that way too, outside the
 # sandbox.
@@ -598,16 +600,18 @@ fi
 # Why that one is allowed: what it registers in agy, its root hooks.json, runs
 # hooks/antigravity-hook.sh alone. In a conversation with no role marker, and
 # a reviewer's conversation is a new one, with none, that hook injects
-# nothing, touches no file, and prints nothing but one deny: a role-marker.sh
-# write in Claude Code's form (with no --antigravity), which it refuses in
-# every agy conversation, pinned or not, and which can only narrow what the
-# reviewer may do (its tests check both). It has no MCP server, no rules, no
-# subagents and no command-line tools. Its skills are text the reviewer can
-# read but its gate keeps it from acting on, beyond the sandboxed terminal.
-# The hook's command, `bash ./hooks/antigravity-hook.sh`, runs `bash` and
-# `cat` through PATH before it looks for a marker, and `jq` when a tool call
-# names role-marker.sh, so the reviewer's PATH holds no directory its
-# terminal can write (rpath, above). The check below holds every version to that: a version that adds
+# nothing, touches no file and prints nothing. Its one other answer, a deny
+# of a role-marker.sh write in Claude Code's form (with no --antigravity),
+# needs a Claude Code session id in agy's environment, and env -i gives the
+# reviewer's agy none unless LOCAL_REVIEW_KEEP_ENV names one; even then it
+# can only narrow what the reviewer may do (its tests check both). It has no
+# MCP server, no rules, no subagents and no command-line tools. Its skills
+# are text the reviewer can read but its gate keeps it from acting on,
+# beyond the sandboxed terminal. The hook's command, `bash
+# ./hooks/antigravity-hook.sh`, runs `bash` and `cat` through PATH before it
+# looks for a marker, and `jq` only for a pinned conversation or for that
+# deny, so in a reviewer's run `bash` and `cat` alone; the reviewer's PATH
+# holds no directory its terminal can write (rpath, above). The check below holds every version to that: a version that adds
 # an MCP config, rules, subagents, tools, another hook command, or a manifest
 # field beyond the plain ones is refused until this script allows it.
 tw_install=.gemini/config/plugins/ticket-workflow # under the home directory, where `agy plugin install` copies it
