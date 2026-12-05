@@ -185,9 +185,10 @@ while IFS=$us read -r label r v shown; do
 	if [ -n "$r" ] && [ "$r" != implementer ]; then
 		note "applies to nothing: $label: $shown (only an implementer may run on another harness)"
 	elif ! valid "$v"; then
-		# A plain line covers implementers only, so a coordinator's
-		# resolution leaves naming it to the implementer's.
-		[ "$role" = epic-coordinator ] && [ -z "$r" ] && continue
+		# A plain line and an (implementer) one cover implementers only,
+		# so a coordinator's resolution leaves naming them to the
+		# implementer's, which /spawn-epic runs too.
+		[ "$role" = epic-coordinator ] && continue
 		note "skipped $label: $shown (not one of claude, antigravity, codex, default)"
 	fi
 done <<EOF

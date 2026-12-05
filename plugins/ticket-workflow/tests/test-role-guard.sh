@@ -119,6 +119,45 @@ bash_case allow implementer "a runner launch piped a helper's task by printf" \
 bash_case allow implementer "a runner launch fed a helper's task as a here-string of a variable" \
 	"$(printf '%s\n' "read -r -d '' p <<'E'" 'Investigate the flaky build for #7; report back only.' 'E' \
 		'pr-notifier antigravity launch --dir /r --name x <<< "$p"')"
+# Stdin wherever the simple command sets it, before the command's name too,
+# and a here-string on fd 0 (a local review's findings on #396).
+bash_case deny implementer "a runner launch with a file on stdin before its name" \
+	'< /tmp/prompt.txt pr-notifier antigravity launch --dir /r'
+bash_case deny implementer "a runner launch with a here-string before its name" \
+	"<<< 'Read /x/foreign-implementer/SKILL.md whole, and follow it to work issue 7.' pr-notifier antigravity launch --dir /r"
+bash_case deny implementer "a runner launch with a heredoc before its name" \
+	"$(printf '%s\n' "<<'E' pr-notifier antigravity launch --dir /r" 'Read /x/foreign-implementer/SKILL.md whole, and follow it to work issue 7.' 'E')"
+bash_case deny implementer "a runner launch fed a here-string on fd 0" \
+	"pr-notifier antigravity launch --dir /r 0<<<'Read /x/foreign-implementer/SKILL.md whole, and follow it to work issue 7.'"
+bash_case deny implementer "a claude -p fed a here-string on fd 0" \
+	"claude -p 0<<<'/start-ticket 7'"
+bash_case deny implementer "a claude -p with its here-string before its name" \
+	"<<< '/start-ticket 7' claude -p"
+# A pipe whose line ends after the |, a |&, and a piped command whose stdin
+# doc isn't what it prints (a cat of a file, an echo's words).
+bash_case deny implementer "a runner launch piped a file over a line break" \
+	"$(printf '%s\n' 'cat /tmp/prompt.txt |' '  pr-notifier antigravity launch --dir /r')"
+bash_case deny implementer "a runner launch piped a file by |&" \
+	'cat /tmp/prompt.txt |& pr-notifier antigravity launch --dir /r'
+bash_case deny implementer "a runner launch piped a file's cat beside a dummy here-string" \
+	"cat /tmp/prompt.txt <<<'' | pr-notifier antigravity launch --dir /r"
+bash_case deny implementer "a runner launch piped an echo of the skill beside a dummy here-string" \
+	"echo 'Read /x/foreign-implementer/SKILL.md whole, and follow it to work issue 7.' <<<'' | pr-notifier antigravity launch --dir /r"
+bash_case deny implementer "a runner launch piped a heredoc's cat naming the skill" \
+	"$(printf '%s\n' "cat <<'E' | pr-notifier antigravity launch --dir /r" 'Read /x/foreign-implementer/SKILL.md whole, and follow it to work issue 7.' 'E')"
+bash_case allow implementer "a runner launch piped a heredoc's cat of a helper's task" \
+	"$(printf '%s\n' "cat <<'E' | pr-notifier antigravity launch --dir /r" 'Investigate the flaky build for #7; report back only.' 'E')"
+bash_case allow implementer "a runner launch piped a helper's task by printf over a line break" \
+	"$(printf '%s\n' "printf '%s' 'Investigate the flaky build for #7; report back only.' |" '  pr-notifier antigravity launch --dir /r')"
+bash_case deny implementer "a claude -p piped the lead over a line break" \
+	"$(printf '%s\n' "printf '%s' '/start-ticket 7' |" '  claude -p')"
+# The launcher by any path and quoting.
+bash_case deny implementer "a runner launch by a single-quoted path" \
+	"'/u/me/.local/bin/pr-notifier' antigravity launch --dir /r < /tmp/prompt.txt"
+bash_case deny implementer "a runner launch by a partly quoted path" \
+	'"$HOME"/.local/bin/pr-notifier antigravity launch --dir /r < /tmp/prompt.txt'
+bash_case deny implementer "a claude launch by a quoted path with a space" \
+	"\"/Users/Jane Doe/bin/claude\" -p '/start-ticket 7'"
 # The delimiter forms the Claude Code launch cases below loop over (#409): the
 # template's placeholder copied as written, and a suffix with a hyphen.
 for delim in 'LAUNCH_PROMPT_EOF_<suffix>' LAUNCH_PROMPT_EOF_a-9; do

@@ -225,6 +225,13 @@ resolve implementer >/dev/null
 record 1 "which it does" "$(err_has 'skipped AGENTS.md: Session harness: Antigravity')"
 
 reset
+printf 'Session harness (implementer): Antigravity\n' >"$repo/AGENTS.md"
+resolve epic-coordinator >/dev/null
+record 0 "nor an invalid implementer line, which /spawn-epic's implementer run names" "$(err_has 'Session harness (implementer): Antigravity')"
+resolve implementer >/dev/null
+record 1 "which it does" "$(err_has 'skipped AGENTS.md: Session harness (implementer): Antigravity')"
+
+reset
 printf 'Session harness (): antigravity\n' >"$repo/AGENTS.md"
 record claude 'empty parentheses are no plain line' "$(resolve implementer)"
 record 1 'and are named as applying to nothing' "$(err_has 'applies to nothing: AGENTS.md: Session harness (): antigravity')"
@@ -365,8 +372,9 @@ for sh in "${shells[@]}"; do
 	record "antigravity status: exit 3; unreadable records: ?, listed here: ?; on disk here: 0, unreadable: 0; stderr: " "$sh: a runner that can't run counts no records" \
 		"$(lookup "$sh" STATUS_RC=3 | head -n 1)"
 	# A runner that can't answer: the line counts the launch records on disk
-	# that this launch directory owns, apart from another repo's and an
-	# unreadable one, and the docs stop the run only on this directory's.
+	# that this launch directory owns, apart from another repo's, and the ones
+	# nothing can place (unparseable, empty, or without a string `dir`) apart
+	# again. The docs go on only with both at 0.
 	st="$tmp/home/.local/state/pr-notifier/antigravity"
 	mkdir -p "$st/agy-0000000a" "$st/agy-0000000e" "$st/agy-0000000f"
 	printf '{"handle": "agy-0000000a", "dir": "/w/toolbox"}\n' >"$st/agy-0000000a/record.json"
@@ -375,8 +383,15 @@ for sh in "${shells[@]}"; do
 	record "antigravity status: exit 3; unreadable records: ?, listed here: ?; on disk here: 1, unreadable: 1; stderr: " "$sh: a runner that can't answer counts this directory's state on disk" \
 		"$(lookup "$sh" STATUS_RC=3 | head -n 1)"
 	rm -rf "$st/agy-0000000a"
-	record "antigravity status: exit 3; unreadable records: ?, listed here: ?; on disk here: 0, unreadable: 1; stderr: " "$sh: another repo's state and an unreadable record don't count as here" \
+	record "antigravity status: exit 3; unreadable records: ?, listed here: ?; on disk here: 0, unreadable: 1; stderr: " "$sh: another repo's state isn't here, and an unparseable record is unreadable" \
 		"$(lookup "$sh" STATUS_RC=3 | head -n 1)"
+	mkdir -p "$st/agy-00000010" "$st/agy-00000011" "$st/agy-00000012"
+	: >"$st/agy-00000010/record.json"
+	printf '{"handle": "agy-00000011"}\n' >"$st/agy-00000011/record.json"
+	printf '{"handle": "agy-00000012", "dir": null}\n' >"$st/agy-00000012/record.json"
+	record "antigravity status: exit 3; unreadable records: ?, listed here: ?; on disk here: 0, unreadable: 4; stderr: " "$sh: an empty record and one without a string dir are unreadable too, not another repo's" \
+		"$(lookup "$sh" STATUS_RC=3 | head -n 1)"
+	rm -rf "$st/agy-00000010" "$st/agy-00000011" "$st/agy-00000012"
 	mkdir -p "$tmp/agyhome/agy-0000000b"
 	printf '{"handle": "agy-0000000b", "dir": "/w/toolbox"}\n' >"$tmp/agyhome/agy-0000000b/record.json"
 	record "antigravity status: exit 3; unreadable records: ?, listed here: ?; on disk here: 1, unreadable: 0; stderr: " "$sh: PR_NOTIFIER_AGY_HOME moves that state" \
