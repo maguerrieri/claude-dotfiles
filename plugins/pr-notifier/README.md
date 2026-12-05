@@ -1144,11 +1144,13 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   version whose scripts differ reads `modified`: either way the launch goes ahead with a
   warning, and its script calls go to `agy`'s reviewers. That holds for an import from
   Claude Code's own plugins too, which reads `match` only at the same version with every
-  script it has byte-identical to the spawner's copy's, and then with no warning, though its hooks, Claude Code's own
-  wired in unconverted, fire no role hook for the child. Never install or uninstall over an install that is
-  already there, imported or not ([INSTALL.md](INSTALL.md), *Antigravity children*, step
-  4). A copy in the launch directory's `.agents/plugins/ticket-workflow/`
-  also loads, with its skills and hooks, but only a launch written by hand can name it, and
+  script it has byte-identical to the spawner's copy's, and then with no warning. An
+  import of 0.53.0 had Claude Code's own hooks wired in unconverted, which did nothing
+  even for a pinned conversation; what an import of a version with the native form does
+  wasn't checked (the repo's `AGENTS.md`). Never install or uninstall over an install that
+  is already there, imported or not ([INSTALL.md](INSTALL.md), *Antigravity children*,
+  step 4). A copy in the launch directory's `.agents/plugins/ticket-workflow/` also loads,
+  with its skills and hooks, but only a launch written by hand can name it, and
   its script calls get no rule, so every one goes to `agy`'s reviewers. #397's run 1 used
   such a copy, before the script rules existed, and run 2 the global install. `agy`'s own
   log has a `loaded <n> named hooks from <n> hooks.json file(s)` line whose count includes

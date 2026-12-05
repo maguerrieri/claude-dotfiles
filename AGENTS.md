@@ -237,7 +237,7 @@ installed in `agy`'s global config, where SPAWN's prompt points and one of the
 places the runner's script rules cover. The pr-notifier README's *What an Antigravity
 launch needs, and how to tell it works* lists what shows it working, and its
 INSTALL.md's *Antigravity children* is the owner's install list. The runs used the
-edge's first form, the child's pings as comments on its PR; since the owner's
+edge's first form, in which the child posted each ping on its PR; since the owner's
 decision on #408 (2026-12-04) it is local messages, `pr-notifier ping` up and a
 `pr-notifier wake` with text down, which no live run has exercised yet. Three
 lessons from the runs bear on every foreign child:
@@ -252,8 +252,8 @@ lessons from the runs bear on every foreign child:
   the global install (only while the runner's plugin check reads `match`) and
   in the spawner's own copy (unless that copy sits under the launch
   directory); and the notifier's `wait`, `unwait`, `subscribe`,
-  `unsubscribe` and `ping` (not `status`, since run 2), matched by leading tokens. The
-  pr-notifier README's *Antigravity* has the list. A compound command
+  `unsubscribe` and `ping` (not `status`, which run 2 still had), matched by
+  leading tokens. The pr-notifier README's *Antigravity* has the list. A compound command
   (`cd <worktree> && …`, `… ; echo $?`), a script called with its value on a
   heredoc (shown for `branch-name.sh <<'EOF'`, which `agy` flags as a shell
   operator too; `commit-id.sh` was never called), and any other program

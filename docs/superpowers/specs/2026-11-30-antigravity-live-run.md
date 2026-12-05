@@ -21,7 +21,7 @@ spawner's copy as `modified`, launches with a warning on either, and leaves that
 scripts to `agy`'s reviewers; a turn's notifier rule no longer covers `status`, only `wait`,
 `unwait`, `subscribe`, `unsubscribe` and the child's own `ping`; PR #326 made
 ticket-workflow's typed entry points skills, which Antigravity lists under their own names
-rather than as `ticket-workflow-cmd-<name>`; and bot's `agy` config held 14 plugins
+rather than as `ticket-workflow-cmd-<name>`; and `<bot-user>`'s `agy` config held 14 plugins
 imported from Claude Code for part of 2026-12-01 (*What is left*, at the end).
 
 Two of the owner's decisions on 2026-12-04 changed what these runs exercised, and the record
@@ -48,7 +48,7 @@ Each run is a section of its own, and *What is left* is kept current across them
 specific to the machine or the owner are replaced by placeholders: `<handle>` is the runner's
 `agy-` and eight hex digits, `<conversation>` agy's conversation ID, `<spawner>` the spawning
 Claude Code session's ID, `<job-tmp>` that session's scratch directory, and `<checkout>` the
-bot's clone of this repository. Times are UTC.
+`<bot-user>`'s clone of this repository. Times are UTC.
 
 ## Run 1: the first end to end run (2026-11-30)
 
@@ -507,7 +507,7 @@ Not yet exercised (as of run 2):
   relayed ping read back with `antigravity status`), the named `gh` rules in place of the
   bare one, `gh api` under #447's guard, and a `refused` turn with its `trust`.
 
-A further run on the owner's machine starts by looking at bot's `agy` config, read-only
+A further run on the owner's machine starts by looking at `<bot-user>`'s `agy` config, read-only
 (the pr-notifier's INSTALL.md, *Antigravity children*, step 4). From about 04:02Z on
 2026-12-01 it held 14 plugins imported from Claude Code, ticket-workflow 0.53.0 among them,
 which nobody on epic #374 installed (still there, read-only, at about 16:57Z). By 17:17Z
