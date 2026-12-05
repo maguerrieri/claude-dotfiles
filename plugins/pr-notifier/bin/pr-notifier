@@ -299,8 +299,15 @@ lock() { # lock <seconds to wait>: 0 once held, 1 if another command holds it
 	echo $$ >"$lock_dir/pid"
 }
 
-load_files() { # copies registry and state into run_tmp, creating them when missing
-	run_tmp=$(mktemp -d "${TMPDIR:-/tmp}/pr-notifier.XXXXXX") || die "can't make a temp dir"
+load_files() { # copies registry and state into run_tmp, a private directory under the notifier's home, creating them when missing
+	# Never in ${TMPDIR:-/tmp}: an Antigravity turn's sandboxed terminal reads
+	# and writes /tmp as this user, so a child there could rewrite a wake's
+	# text in the working state, or the rendered wake, between its copy here
+	# and its delivery, and have it arrive as from=spawner (Codex's review of
+	# 7678ff6). The notifier's home is under the home directory, which that
+	# terminal can't reach. The rest of the notifier's temp files are #456.
+	(umask 077 && mkdir -p "$home") || die "can't create $home"
+	run_tmp=$(umask 077 && mktemp -d "$home/.run.XXXXXX") || die "can't make a private directory in $home"
 	work_registry=$run_tmp/registry.json
 	work_state=$run_tmp/state.json
 	if [ -f "$registry" ]; then

@@ -551,7 +551,7 @@ dur() { # dur <value>: seconds, from a whole number of seconds or a number with 
 
 cmd_launch() {
 	local dir= name= spawner=${CLAUDE_CODE_SESSION_ID:-} pt=3600 plugin_root=${CLAUDE_TICKET_WORKFLOW_ROOT:-} cfg h pid rc rule why st sroot=
-	local hk
+	local hk hf
 	local rules
 	rules=()
 	while [ $# -gt 0 ]; do
@@ -617,19 +617,21 @@ cmd_launch() {
 	h=agy-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
 	[[ $h =~ ^agy-[0-9a-f]{8}$ ]] || fail "can't make a handle"
 	(umask 077 && mkdir "$state/$h") || fail "can't make $state/$h"
+	hf=$(files_file "$h" "$hk") || fail "can't write its launch record"
 	jq -n --arg h "$h" --arg name "$name" --arg dir "$dir" --arg sp "$spawner" --arg cfg "$cfg" \
 		--arg sppath "$(spawner_path "$spawner")" \
 		--arg pr "$plugin_root" --argjson pt "$pt" --arg at "$(now_iso)" \
 		--argjson d "$(printf '%s\n' "${default_allow[@]}" | jq -Rsc 'split("\n") | map(select(. != ""))')" \
-		--argjson hk "$hk" \
+		--slurpfile hk "$hf" \
 		--args '{handle: $h, name: $name, dir: $dir, conversation_id: null,
 		         spawner: (if $sp == "" then null else {session_id: $sp, config_dir: (if $cfg == "" then null else $cfg end),
 		                                                path: (if $sppath == "" then null else $sppath end)} end),
 		         allow: ($d + $ARGS.positional | unique),
 		         print_timeout: $pt, plugin_root: (if $pr == "" then null else $pr end),
 		         launched_at: $at, turns: 0, turn: null, last: null, plugin: null, allow_version: 2,
-		         hooks: {files: $hk, recorded_at: $at}}' \
-		${rules[@]+"${rules[@]}"} >"$(record "$h")" || fail "can't write its launch record"
+		         hooks: {files: $hk[0], recorded_at: $at}}' \
+		${rules[@]+"${rules[@]}"} >"$(record "$h")" || { rm -f "$hf"; fail "can't write its launch record"; }
+	rm -f "$hf"
 	log "$h" "launch dir=$dir spawner=${spawner:-none}"
 	# The plugin check runs each turn; here too, so the spawner hears of an
 	# install that isn't the current version now, not from a cut-off turn.
@@ -713,7 +715,7 @@ cmd_deliver() {
 }
 
 cmd_turn() {
-	local h=${1:-} d prompt conv settings pt dir args rc result err sp cfg out wrc word pending=no started n input tries cur changes
+	local h=${1:-} d prompt conv settings pt dir args rc result err sp cfg out wrc word pending=no started n input tries cur changes hf
 	refuse_in_turn turn
 	[ $# -eq 1 ] && known "$h" || exit 1
 	d=$state/$h
@@ -733,14 +735,22 @@ cmd_turn() {
 		refuse_hooks "$h" "its workspace's .agents/ couldn't be checked ($cur); fix that, then: pr-notifier antigravity trust $h"
 		exit 1
 	fi
-	if jq -e '.hooks == null' "$(record "$h")" >/dev/null 2>&1; then
-		edit_record "$h" --argjson c "$cur" --arg at "$(now_iso)" '.hooks = {files: $c, recorded_at: $at}'
+	# A comparison that fails (a record or a listing jq can't read, or no
+	# file to pass the listing in) refuses the turn too: no check must read
+	# as no change. Hooks back as recorded (a reverted file) clear the
+	# refusal mark, so the next change wakes the spawner again.
+	if hf=$(files_file "$h" "$cur"); then
+		if jq -e '.hooks == null' "$(record "$h")" >/dev/null 2>&1; then
+			edit_record "$h" --slurpfile c "$hf" --arg at "$(now_iso)" '.hooks = {files: $c[0], recorded_at: $at}'
+		fi
+		changes=$(hooks_changes "$h" "$hf") || changes="its hooks record couldn't be compared"
+		rm -f "$hf"
+	else
+		changes="its hooks record couldn't be compared"
 	fi
-	# A comparison that fails (a record or a listing jq can't read) refuses
-	# the turn too: no check must read as no change. Hooks back as recorded
-	# (a reverted file) clear the refusal mark, so the next change wakes the
-	# spawner again.
-	changes=$(hooks_changes "$h" "$cur") || changes="its hooks record couldn't be compared"
+	# Its reason goes into the record as one jq argument, so it is cut
+	# short: a whole tree added would otherwise pass the limit --argjson did.
+	[ "${#changes}" -le 2000 ] || changes="${changes:0:2000}, and more"
 	if [ -n "$changes" ]; then
 		refuse_hooks "$h" "its workspace's .agents/, which holds its hooks, changed since it was recorded ($changes); review it, then: pr-notifier antigravity trust $h"
 		exit 1
@@ -987,8 +997,18 @@ refuse_hooks() { # refuse_hooks <handle> <why>: records a turn refused for its w
 	edit_record "$h" --arg w "$word" --argjson n "$n" '.last |= (if .n == $n then .spawner_wake = $w else . end)'
 }
 
-hooks_changes() { # hooks_changes <handle> <files, a JSON array>: what differs from the record's, as "added a, changed b, removed c"; empty for none
-	jq -r --argjson c "$2" '(.hooks.files // []) as $o
+files_file() { # files_file <handle> <files, a JSON array>: prints a new private file in the handle's state directory holding them, for jq --slurpfile; the caller removes it
+	# Never --argjson: one argument is limited (128 KiB on Linux), and a
+	# listing within the 2000-file cap can pass that (Codex's review of
+	# 7678ff6). printf is a builtin, so it isn't bound by that limit.
+	local m
+	m=$(umask 077 && mktemp "$state/$1/.files.XXXXXX") || return 1
+	printf '%s\n' "$2" >"$m" || { rm -f "$m"; return 1; }
+	printf '%s\n' "$m"
+}
+
+hooks_changes() { # hooks_changes <handle> <a file from files_file>: what differs from the record's, as "added a, changed b, removed c"; empty for none
+	jq -r --slurpfile c "$2" '$c[0] as $c | (.hooks.files // []) as $o
 		| [($c | map(.path)) - ($o | map(.path)) | .[] | "added \(.)"]
 		  + [$c[] as $n | $o[] | select(.path == $n.path and .sha256 != $n.sha256) | "changed \(.path)"]
 		  + [($o | map(.path)) - ($c | map(.path)) | .[] | "removed \(.)"]
@@ -1075,16 +1095,18 @@ cmd_trust() { # trust <handle>: records the workspace's hooks as they are now, o
 	# owner's word, or the owner, never on the child's ask: a child that
 	# planted a hook would ask for exactly this. Refused inside a turn, and
 	# while one runs (#449): it would record whatever that turn just wrote.
-	local h=${1:-} cur changes
+	local h=${1:-} cur changes hf
 	[ $# -eq 1 ] || usage
 	known "$h" || fail "no Antigravity session has the handle '$h'"
 	jq -e 'type == "object"' "$(record "$h")" >/dev/null 2>&1 || fail "$h's launch record can't be read"
 	private_state || fail "$state can't be made private"
 	! holder_live "$h" || fail "$h has a turn running: review its hooks and trust them once it has ended"
 	cur=$(hooks_files "$(jq -r '.dir' "$(record "$h")")") || fail "its workspace's .agents/ can't be recorded: $cur"
-	changes=$(hooks_changes "$h" "$cur")
-	edit_record "$h" --argjson c "$cur" --arg at "$(now_iso)" '.hooks = {files: $c, recorded_at: $at}' ||
-		fail "can't write its launch record"
+	hf=$(files_file "$h" "$cur") || fail "can't write its launch record"
+	changes=$(hooks_changes "$h" "$hf")
+	edit_record "$h" --slurpfile c "$hf" --arg at "$(now_iso)" '.hooks = {files: $c[0], recorded_at: $at}' ||
+		{ rm -f "$hf"; fail "can't write its launch record"; }
+	rm -f "$hf"
 	log "$h" "trust changes=$(printf '%s' "${changes:-none}" | head -c 300 | jq -Rrs '@json')"
 	echo "$h: its workspace hooks are recorded as they are now (${changes:-no change since the last record})"
 	jq -r '.[] | "  .agents/\(.path) sha256:\(.sha256)"' <<<"$cur"

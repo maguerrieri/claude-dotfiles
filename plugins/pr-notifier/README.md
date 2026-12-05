@@ -775,6 +775,11 @@ session and PR (a pointer says no more twice), under a new key, so a relay that 
 the old one and lands late can't drop the new one; it sits beside the text ones in time
 order. At most 20 messages with text wait for one session (16 KiB each, so at most 320 KiB
 of quotes in one prompt): one more isn't queued (73) until the session has taken them.
+On its way, a message's text, the notifier's working copy of its state and the rendered
+wake are kept in private directories (mode 700) under `$PR_NOTIFIER_HOME`, never in
+`/tmp`: an Antigravity turn's sandboxed terminal reads and writes `/tmp` as this user, so
+a child could otherwise rewrite a message to a sibling before it's delivered, still from
+the spawner. A run killed outright leaves its directory there (`.run.*`, `.text.*`).
 
 - **A Claude session's root rides on the event**, from the caller's `CLAUDE_CONFIG_DIR`
   under subscribe's rule, so a session with no record of its own (a spawner that never
