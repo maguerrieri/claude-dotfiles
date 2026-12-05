@@ -852,23 +852,21 @@ g remote add origin git@example.invalid:owner/toolbox.git
 arun() { HOME="$ahome" script="$selfscript" run "$@"; } # arun <args...>: run, with the fake home, from that checkout
 
 install_at "$p1"
-record 0 "beside ticket-workflow: a version origin/HEAD holds runs the review" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
+record 0 "beside ticket-workflow: a version origin/HEAD holds, older than its tip, runs the review (a release doesn't stale the install)" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
 record "local-review: done" "beside ticket-workflow: its last line" "$(last)"
 record yes "beside ticket-workflow: the review ran" "$([ -e "$stub/agy.argv" ] && echo yes || echo no)"
 record "ticket-workflow 9.0.0 (as shipped at $p1)" "beside ticket-workflow: the plugins line names the version and its commit" "$(field plugins)"
-record 0 "an older version than origin/HEAD's tip still runs: a release doesn't stale the install" \
-	"$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base" >/dev/null; last | grep -c 'unavailable')"
+# The real plugin folder is the version this checks, so the shipped plugin
+# itself must pass: no rules, MCP config, subagents or tools, plain manifests,
+# and hooks.json running the role-hook adapter alone. p2 is that folder with
+# one line added, and the last version origin/HEAD holds that adds nothing
+# the script refuses.
 install_at "$p2"
-record 0 "the tip's version runs" "$(STUB_PLUGINS_JSON="$(tw_json 9.1.0)" arun agy --base "$base")"
+record 0 "the real ticket-workflow folder, as a later version origin/HEAD holds, passes the content check and runs" "$(STUB_PLUGINS_JSON="$(tw_json 9.1.0)" arun agy --base "$base")"
 record 0 "a listing with no version runs" "$(STUB_PLUGINS_JSON="$(tw_json '')" arun agy --base "$base")"
 record 6 "a listed version other than its files' is refused" "$(STUB_PLUGINS_JSON="$(tw_json 1.2.3)" arun agy --base "$base")"
 record 1 "the version refusal says where it stands" \
 	"$(last | grep -c "agy lists ticket-workflow 1.2.3 from local, but its files are version 9.1.0 as shipped at $p2")"
-
-# The real plugin folder is the version this checks, so the shipped plugin
-# itself must pass: no rules, MCP config, subagents or tools, plain manifests,
-# and hooks.json running the role-hook adapter alone.
-record 0 "the real ticket-workflow folder passes the content check" "$(STUB_PLUGINS_JSON="$(tw_json 9.1.0)" arun agy --base "$base" >/dev/null; last | grep -c unavailable)"
 
 install_at "$p1"
 printf 'x' >>"$inst/skills/ticket-workflow/SKILL.md"
@@ -927,14 +925,28 @@ record 6 "a version only the change holds is refused" \
 install_at "$p1" "$priv/elsewhere/ticket-workflow"
 record 6 "a copy listed somewhere else is refused" "$(STUB_PLUGINS_JSON="$(tw_json 9.0.0 local "$priv/elsewhere/ticket-workflow")" arun agy --base "$base")"
 record 1 "the place's refusal names where it must be" "$(last | grep -c "isn't installed at $ahome/.gemini/config/plugins/ticket-workflow")"
+install_at "$p1"
+record 6 "a listing with a relative path, even one naming the install from /, is refused" "$(STUB_PLUGINS_JSON="$(tw_json 9.0.0 local "${inst#/}")" arun agy --base "$base")"
+record 1 "that refusal names where it must be" "$(last | grep -c "isn't installed at $ahome/.gemini/config/plugins/ticket-workflow")"
 rm -rf "$inst" && ln -s "$priv/elsewhere/ticket-workflow" "$inst"
 record 6 "an install that is a link is refused" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
 rm -f "$inst"
 thome=$tmp/thome
 install_at "$p1" "$thome/.gemini/config/plugins/ticket-workflow"
-record 6 "an install in a shared temporary directory is refused" \
-	"$(HOME="$thome" STUB_PLUGINS_JSON="$(tw_json 9.0.0 local "$thome/.gemini/config/plugins/ticket-workflow")" run agy --base "$base")"
-record 1 "the shared directory's refusal says why" "$(last | grep -c 'shared temporary directory')"
+record 6 "a home in a shared temporary directory is refused" \
+	"$(HOME="$thome" script="$selfscript" STUB_PLUGINS_JSON="$(tw_json 9.0.0 local "$thome/.gemini/config/plugins/ticket-workflow")" run agy --base "$base")"
+record 1 "that refusal names agy's config" "$(last | grep -c "agy's config ($thome/.gemini/config) is in, or reached through, a shared temporary directory")"
+# A config outside them whose plugins directory links into one: the install's
+# own check, since the config root passes.
+phome=$priv/phome
+mkdir -p "$phome/.gemini/config" "$tmp/tplugins"
+ln -s "$tmp/tplugins" "$phome/.gemini/config/plugins"
+install_at "$p1" "$tmp/tplugins/ticket-workflow"
+record 6 "an install reached through a plugins directory linked into a shared temporary directory is refused" \
+	"$(HOME="$phome" script="$selfscript" STUB_PLUGINS_JSON="$(tw_json 9.0.0 local "$phome/.gemini/config/plugins/ticket-workflow")" run agy --base "$base")"
+record 1 "that refusal names the install" \
+	"$(last | grep -c "agy's ticket-workflow is installed in a shared temporary directory, or through one ($phome/.gemini/config/plugins/ticket-workflow)")"
+rm -rf "$phome" "$tmp/tplugins"
 
 # Any other plugin, alone or beside it, and every MCP server, is refused.
 install_at "$p1"
@@ -1022,6 +1034,37 @@ record 6 "a script whose own checkout has no origin searches no repository under
 	"$(HOME="$ahome" script="$priv/self-noorigin/plugins/ticket-workflow/scripts/local-review.sh" STUB_PLUGINS_JSON="$(tw_json)" run agy --base "$base")"
 record 1 "that refusal says so" "$(last | grep -c 'since the repository this script came from has no origin to compare it with')"
 record 0 "the same origin, spelled another way, is searched" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
+# git's scp-like form names the same path whatever the owner starts with.
+git -C "$priv/self" remote set-url origin https://example.invalid/37Owner/toolbox.git
+g remote set-url origin git@example.invalid:37owner/toolbox.git
+record 0 "an owner starting with a digit, spelled scp-like, is the same origin" "$(STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base")"
+git -C "$priv/self" remote set-url origin https://example.invalid/Owner/toolbox.git
+g remote set-url origin git@example.invalid:owner/toolbox.git
+
+# Only states origin/HEAD itself held count: its first-parent line, a merge's
+# result included, never a merged branch's own commits. git's default walk
+# follows a side branch whose folder matches the merge's, which would skip
+# what the default branch shipped before the merge and take the branch's work
+# in progress.
+rm -rf "$ship/plugins/ticket-workflow" && mkdir -p "$ship/plugins/ticket-workflow" &&
+	g archive "$p2:plugins/ticket-workflow" | tar -x -C "$ship/plugins/ticket-workflow"
+rmd=$ship/plugins/ticket-workflow/skills/ticket-workflow/roles/reviewer.md
+cp "$rmd" "$tmp/reviewer.p2"
+printf '\nShipped before the merge.\n' >>"$rmd"
+mA=$(ship_commit 9.5.0 "$p2")
+cp "$tmp/reviewer.p2" "$rmd" && printf '\nWork in progress.\n' >>"$rmd"
+mW=$(ship_commit 9.6.0 "$p2")
+cp "$tmp/reviewer.p2" "$rmd" && printf '\nFinished.\n' >>"$rmd"
+mF=$(ship_commit 9.6.0 "$mW")
+mM=$(g commit-tree "$(g rev-parse "$mF^{tree}")" -p "$mA" -p "$mF" -m "Merge the side branch")
+g update-ref refs/remotes/origin/main "$mM"
+install_at "$mA"
+record 0 "a version the default branch held before a merge that took the merged branch's folder runs" "$(STUB_PLUGINS_JSON="$(tw_json 9.5.0)" arun agy --base "$base")"
+install_at "$mW"
+record 6 "a merged branch's work in progress, which the default branch never held, is refused" "$(STUB_PLUGINS_JSON="$(tw_json 9.6.0)" arun agy --base "$base")"
+install_at "$mM"
+record 0 "the merge's own result runs" "$(STUB_PLUGINS_JSON="$(tw_json 9.6.0)" arun agy --base "$base")"
+g update-ref refs/remotes/origin/main "$p5"
 # Claude Code's clone of its marketplace, beside the plugin cache the script
 # runs from, holds its tip (a shallow clone): a copy of that version runs.
 mk=$priv/claude/plugins
@@ -1055,7 +1098,14 @@ ln -s "$tmp/hop" "$priv/clink"
 # Spelled as given, through a link, unresolved (/tmp is a link on macOS), and
 # not made yet (the reviewer's terminal could make it).
 nox=/tmp/local-review-test-nonexistent-$$/bin
-PATH="$tmp/tbin:$priv/tlink:/tmp:$nox:/var/tmp:$priv/dlink:$priv/clink:$priv/pbin:$PATH" STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base" >/dev/null
+# And a '..' that walks back out of a temporary directory, whose part there the
+# terminal could make a link to steer the rest: once through a directory not
+# made yet, once through a link that points back out.
+ups=$(printf '%s/dd\n' "$tmp" | awk -F/ '{ s = ""; for (i = 2; i <= NF; i++) s = s "/.."; print s }')
+ddot="/usr/..$tmp/dd$ups$priv/outside"
+ln -s "$priv/outside" "$tmp/alnk"
+alnk="/usr/..$tmp/alnk"
+PATH="$tmp/tbin:$priv/tlink:/tmp:$nox:/var/tmp:$priv/dlink:$priv/clink:$ddot:$alnk:$priv/pbin:$PATH" STUB_PLUGINS_JSON="$(tw_json)" arun agy --base "$base" >/dev/null
 apath=$(sed -n 's/^PATH=//p' "$stub/agy.env")
 record no "agy's PATH has no entry in a shared temporary directory" "$(has_entry "$apath" "$tmp/tbin")"
 record no "nor one linking into one" "$(has_entry "$apath" "$priv/tlink")"
@@ -1064,8 +1114,10 @@ record no "nor one under /tmp that doesn't exist yet" "$(has_entry "$apath" "$no
 record no "nor /var/tmp" "$(has_entry "$apath" /var/tmp)"
 record no "nor a link to a /tmp path not made yet" "$(has_entry "$apath" "$priv/dlink")"
 record no "nor a chain through a link in a temporary directory" "$(has_entry "$apath" "$priv/clink")"
+record no "nor one whose '..' walks back out of a temporary directory" "$(has_entry "$apath" "$ddot")"
+record no "nor one reaching a link there through a '..'" "$(has_entry "$apath" "$alnk")"
 record yes "agy's PATH keeps an entry outside them" "$(has_entry "$apath" "$priv/pbin")"
-rm -f "$priv/tlink" "$priv/dlink" "$priv/clink" "$tmp/hop"
+rm -f "$priv/tlink" "$priv/dlink" "$priv/clink" "$tmp/hop" "$tmp/alnk"
 # The script's own tools come from the filtered PATH too: a jq planted behind
 # a temporary directory's entry, or behind a relative one in the checkout it
 # runs from, never answers the checks.

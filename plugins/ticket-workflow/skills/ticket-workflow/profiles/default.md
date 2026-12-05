@@ -937,7 +937,9 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     the list doesn't name):
     ticket-workflow installed by `agy plugin install` in the home directory, with no link
     in it, and byte for byte `plugins/ticket-workflow` as a commit on this repository's default
-    branch holds it, any version, so a release doesn't stale the install. That history is read
+    branch holds it, any version, so a release doesn't stale the install. Only the branch's
+    first-parent line counts: the states it held itself, a merge's result included, never a
+    merged branch's own commits. That history is read
     through git, from the repository under review's `origin/HEAD` (else `origin/main`) when its
     origin is the repository the script came from (a fork's, or one with no origin, is skipped
     and the refusal says so), or from the clone of this repository Claude Code keeps beside its
