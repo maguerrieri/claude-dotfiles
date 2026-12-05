@@ -12,10 +12,12 @@
 #   PATH=/bin:/usr/bin:<a dir holding only jq> /bin/bash plugins/ticket-workflow/tests/test-antigravity-hooks.sh
 set -u
 
-here=$(cd "$(dirname "$0")" && pwd)
-plugin=$(cd "$here/.." && pwd)
+# Real paths, since the hook names its plugin root by its real path (macOS's
+# temporary directory is behind the /var symlink).
+here=$(cd "$(dirname "$0")" && pwd -P)
+plugin=$(cd "$here/.." && pwd -P)
 hook="$plugin/hooks/antigravity-hook.sh"
-tmp=$(mktemp -d)
+tmp=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$tmp"' EXIT
 roles_dir="$tmp/roles"
 cid=6f1c2a9e-0b7d-4c55-9e1a-1d2f3a4b5c6d
@@ -23,14 +25,24 @@ cid=6f1c2a9e-0b7d-4c55-9e1a-1d2f3a4b5c6d
 
 # Runs the hook for <event> on <payload>, with <marker> as this conversation's
 # marker (none: no marker, and no roles directory). Prints its output and
-# keeps its exit status in $tmp/status.
+# keeps its exit status in $tmp/status. The hook gets neither Claude Code
+# session variable, whatever this test inherited, unless inherit_sid (or
+# inherit_old_sid) names one to give it as CLAUDE_CODE_SESSION_ID (or
+# CLAUDE_SESSION_ID), as agy started from a Claude Code session passes it on.
+inherit_sid= inherit_old_sid=
 run_hook() { # run_hook <marker | none> <event> <payload>
 	rm -rf "$roles_dir"
 	if [ "$1" != none ]; then
 		mkdir -p "$roles_dir"
 		printf '%s\n' "$1" >"$roles_dir/$cid"
 	fi
-	printf '%s' "$3" | (cd "$plugin" && CLAUDE_SESSION_ROLES_DIR="$roles_dir" PLUGIN_ROOT="$plugin" bash ./hooks/antigravity-hook.sh "$2")
+	printf '%s' "$3" | (
+		cd "$plugin" || exit 1
+		unset CLAUDE_CODE_SESSION_ID CLAUDE_SESSION_ID
+		[ -z "$inherit_sid" ] || export CLAUDE_CODE_SESSION_ID="$inherit_sid"
+		[ -z "$inherit_old_sid" ] || export CLAUDE_SESSION_ID="$inherit_old_sid"
+		CLAUDE_SESSION_ROLES_DIR="$roles_dir" PLUGIN_ROOT="$plugin" bash ./hooks/antigravity-hook.sh "$2"
+	)
 	echo $? >"$tmp/status"
 }
 
@@ -111,19 +123,31 @@ mkdir -p "$empty_home"
 printf '%s' "$(invocation_payload 0)" | (cd "$plugin" && env -u CLAUDE_SESSION_ROLES_DIR HOME="$empty_home" PLUGIN_ROOT="$plugin" bash ./hooks/antigravity-hook.sh PreInvocation)
 record "" "unpinned: no roles dir is created" "$(ls -A "$empty_home")"
 # The one exception: a role-marker.sh write in Claude Code's form is denied in
-# an unpinned conversation too, since in an agy shell it would write the
-# spawner's marker. The --antigravity form and a read print nothing, and so
-# does a prompt that only names the script.
-record deny "unpinned: a Claude Code-form pin is denied" \
+# an unpinned conversation whose agy inherited a Claude Code session id, since
+# the script would key on it and write the spawner's marker. With neither
+# variable the script writes nothing, so nothing is denied: not the write, and
+# not a read-only command the write rule would flag (the rule's header). The
+# --antigravity form and a read print nothing either way, and so does a prompt
+# that only names the script.
+for c in 'bash "/plug/scripts/role-marker.sh" pin implementer --issue 52' 'ls /plug/scripts/role-marker.sh hooks' \
+	'cp /plug/scripts/role-marker.sh backup'; do
+	record "" "unpinned, no inherited id: '$c' prints nothing" "$(run_hook none PreToolUse "$(command_payload "$c")")"
+done
+inherit_sid=00000000-0000-4000-8000-00000000c1a0
+record deny "unpinned, an inherited id: a Claude Code-form pin is denied" \
 	"$(decision "$(run_hook none PreToolUse "$(command_payload 'bash "/plug/scripts/role-marker.sh" pin implementer --issue 52')")")"
-record "" "unpinned: the --antigravity pin prints nothing" \
+record "" "unpinned, an inherited id: the --antigravity pin prints nothing" \
 	"$(run_hook none PreToolUse "$(command_payload 'bash "/plug/scripts/role-marker.sh" --antigravity pin implementer --issue 52')")"
-record deny "unpinned: --antigravity as a redirection's target is no option" \
+record deny "unpinned, an inherited id: --antigravity as a redirection's target is no option" \
 	"$(decision "$(run_hook none PreToolUse "$(command_payload 'bash "/plug/scripts/role-marker.sh" > --antigravity unpin')")")"
-record "" "unpinned: a Claude Code-form show prints nothing" \
+record "" "unpinned, an inherited id: a Claude Code-form show prints nothing" \
 	"$(run_hook none PreToolUse "$(command_payload 'bash "/plug/scripts/role-marker.sh" show')")"
-record "" "unpinned: a prompt naming the script, with another command, prints nothing" \
+record "" "unpinned, an inherited id: a prompt naming the script, with another command, prints nothing" \
 	"$(run_hook none PreToolUse "$(command_payload 'git status' 'run role-marker.sh pin implementer')")"
+inherit_sid= inherit_old_sid=old-form-session-id
+record deny "unpinned, an inherited CLAUDE_SESSION_ID alone: a Claude Code-form unpin is denied" \
+	"$(decision "$(run_hook none PreToolUse "$(command_payload 'bash "/plug/scripts/role-marker.sh" unpin')")")"
+inherit_old_sid=
 
 # The prompt and a command's text never pin a conversation: lastUserInput and
 # CommandLine are JSON strings, whose quotes are escaped.
@@ -192,8 +216,10 @@ for entry in 'role none' 'finish-ticket 7' 'make-ticket fix x'; do
 done
 
 # A marker write in Claude Code's form, without --antigravity, is denied once
-# pinned: in an agy shell the script would key on the spawner's inherited
-# Claude Code id. The --antigravity form passes, and so do reads.
+# pinned, even with no inherited Claude Code id (run_hook gives none): the
+# deny names the form to run, where an agy shell started from a Claude Code
+# session would key the script on the spawner's id. The --antigravity form
+# passes, and so do reads.
 rm_path='"/plug/scripts/role-marker.sh"'
 n=0
 for c in "bash $rm_path pin implementer --issue 52" "bash $rm_path unpin" \
@@ -218,7 +244,10 @@ record deny "planner: a Claude Code-form unpin is denied" \
 for role in reviewer bogus; do
 	record "" "$role marker: an issue spawn prints nothing" "$(run_hook "$role" PreToolUse "$(command_payload "$spawn")")"
 	record "" "$role marker: an edit prints nothing" "$(run_hook "$role" PreToolUse "$(tool_payload write_file '{"Path":"/repo/x","Content":"x"}')")"
-	record deny "$role marker: a Claude Code-form marker write is denied, as in any conversation" "$(decision "$(run_hook "$role" PreToolUse "$(command_payload "bash $rm_path unpin")")")"
+	record "" "$role marker: a Claude Code-form marker write prints nothing with no inherited id" "$(run_hook "$role" PreToolUse "$(command_payload "bash $rm_path unpin")")"
+	inherit_sid=00000000-0000-4000-8000-00000000c1a0
+	record deny "$role marker: a Claude Code-form marker write is denied with an inherited id, as in an unpinned conversation" "$(decision "$(run_hook "$role" PreToolUse "$(command_payload "bash $rm_path unpin")")")"
+	inherit_sid=
 	record "" "$role marker: nothing injected" "$(run_hook "$role" PreInvocation "$(invocation_payload 0)")"
 	record 0 "$role marker: exit 0" "$(cat "$tmp/status")"
 	record "$cid=$role|" "$role marker: the roles dir holds the marker alone, unchanged" \
@@ -298,6 +327,14 @@ out=$(rm -rf "$roles_dir"; mkdir -p "$roles_dir"; printf 'implementer\n' >"$role
 	printf '%s' "$(invocation_payload 0)" | (cd "$odd" && CLAUDE_SESSION_ROLES_DIR="$roles_dir" bash ./hooks/antigravity-hook.sh PreInvocation))
 record 1 "a plugin root with a backslash in its path stays as written" \
 	"$(injected "$out" | grep -cF "live under \`$odd/skills/ticket-workflow/\`")"
+# The plugin root is named by its real path, the one a foreign runner's allow
+# list names (pr-notifier's agy-runner.sh), even when the hook runs from a
+# path through a symlink.
+ln -s "$plugin" "$tmp/plugin-link"
+out=$(rm -rf "$roles_dir"; mkdir -p "$roles_dir"; printf 'implementer\n' >"$roles_dir/$cid"
+	printf '%s' "$(invocation_payload 0)" | (cd "$tmp/plugin-link" && CLAUDE_SESSION_ROLES_DIR="$roles_dir" bash ./hooks/antigravity-hook.sh PreInvocation))
+record 1 "a plugin reached through a symlink: its real path in the injected text" \
+	"$(injected "$out" | grep -cF "live under \`$plugin/skills/ticket-workflow/\`")"
 record 1 "a marker with a notify line: re-injected too" \
 	"$(injected "$(run_hook $'implementer\nissue: 395\nnotify: repo #374: epic' PreInvocation "$(invocation_payload 0)")" | grep -c 'Your `Notify:` target is `repo #374: epic`')"
 record "" "a role that isn't one: nothing" "$(run_hook wizard PreInvocation "$(invocation_payload 0)")"
