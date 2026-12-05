@@ -45,9 +45,10 @@ def text:
     | join("")
   end;
 
-# What a heredoc or here-string token feeds to stdin.
+# What a heredoc or here-string token feeds to stdin (a here-string may name
+# fd 0, 0<<<"text").
 def stdin_text:
-  if startswith("<<<") then sub("\\A<<<[ \\t]*"; "") | text else heredoc_body end;
+  if test("\\A0?<<<") then sub("\\A0?<<<[ \\t]*"; "") | text else heredoc_body end;
 
 # A heredoc, operator through closing delimiter. Group r<n> holds the rest of
 # the operator's line, which is still command text (`<<'EOF' | claude -p`).
@@ -82,7 +83,11 @@ def tokenize:
 
 def is_sep: test("\\A(?:&&|\\|\\||[;&|\\n()`])\\z");
 def is_redirect: test("\\A(?:[0-9]+|&)?[<>]");
-def is_claude: test("\\A\"?(?:[^\\s\"']*/)?claude\"?\\z");
+# A heredoc or here-string on stdin (<<, <<<, 0<<<). A heredoc on fd 0
+# (0<<'EOF') tokenizes as a word 0 and the heredoc.
+def is_stdin_doc: test("\\A0?<<");
+# The claude binary by any path, the quoting removed ("$HOME"/bin/claude).
+def is_claude: (is_redirect | not) and (text | test("\\A(?:.*/)?claude\\z"));
 def is_launch_flag: . == "--bg" or . == "--background" or . == "-p" or . == "--print";
 
 # claude options that take a value, per `claude --help`: required, optional
@@ -124,6 +129,17 @@ def prompt_words:
 def command_start($tokens; $j):
   ([ range(0; $j) | select($tokens[.] | is_sep) ] | last // -1) + 1;
 
+# The tokens of the simple command piped into the one that starts at token $s,
+# or null when nothing is: `a | b`, a pipe whose line ends after the `|`
+# (`a |` then `b` on the next line), and `a |& b`.
+def piped_into($tokens; $s):
+  ([ range(0; $s) | select($tokens[.] != "\n") ] | last) as $p
+  | if $p == null then null
+    elif $tokens[$p] == "|" then $tokens[command_start($tokens; $p):$p]
+    elif $tokens[$p] == "&" and $p > 0 and $tokens[$p - 1] == "|" then $tokens[command_start($tokens; $p - 1):$p - 1]
+    else null
+    end;
+
 # The last value the command gives variable $v before token $i: an assignment
 # (v=..., including v="$(cat <<'EOF' ...") or a heredoc or here-string read
 # into it.
@@ -148,12 +164,12 @@ def prompt_text($tokens; $i):
 # What a heredoc or here-string token on the command at token $i feeds to
 # stdin, a here-string's leading $var replaced as prompt_text does (<<< "$p").
 def stdin_prompt($tokens; $i):
-  if startswith("<<<") then sub("\\A<<<[ \\t]*"; "") | prompt_text($tokens; $i) else heredoc_body end;
+  if test("\\A0?<<<") then sub("\\A0?<<<[ \\t]*"; "") | prompt_text($tokens; $i) else heredoc_body end;
 
 # Does the claude word at token $i launch a session whose prompt leads with an
 # issue spawn? With no positional prompt, a claude -p reads it from stdin: a
-# heredoc or here-string on the command, or the words of the command piped
-# into it (echo, printf, a cat of a heredoc).
+# heredoc or here-string on the command, before its name or after, or the
+# words of the command piped into it (echo, printf, a cat of a heredoc).
 def launch_spawns($tokens; $i):
   ($tokens[$i + 1:]) as $rest
   | ([ $rest | to_entries[] | select(.value | is_sep) | .key ] | first // ($rest | length)) as $end
@@ -162,10 +178,12 @@ def launch_spawns($tokens; $i):
   | if any($args[]; is_launch_flag) | not then false
     else [ $args | prompt_words ] as $ps
       | any($ps[]; prompt_text($tokens; $i) | leads)
-        or any($args[] | select(startswith("<<")); stdin_prompt($tokens; $i) | leads)
-        or (($ps | length) == 0 and $s > 0 and $tokens[$s - 1] == "|"
-          and any($tokens[command_start($tokens; $s - 1) + 1:$s - 1][];
-            if startswith("<<") then stdin_text else prompt_text($tokens; $i) end | leads))
+        or any(($tokens[$s:$i] + $args)[] | select(is_stdin_doc); stdin_prompt($tokens; $i) | leads)
+        or (($ps | length) == 0
+          and (piped_into($tokens; $s) as $piped
+            | $piped != null
+              and any($piped[1:][];
+                if is_stdin_doc then stdin_text else prompt_text($tokens; $i) end | leads)))
     end;
 
 # The Antigravity runner's launch of a foreign implementer (#396): `pr-notifier
@@ -178,33 +196,38 @@ def launch_spawns($tokens; $i):
 # included, or the words an echo or printf pipes in, or a heredoc a piped
 # command reads) names that skill anywhere or leads with an entry point, or
 # when its stdin is one the command text can't show: a file, or a pipe from
-# any other command (`cat <file> |`). A word that begins with a redirection is
-# never the runner, and redirections are skipped when reading its subcommand
-# (`pr-notifier 2>/dev/null antigravity launch`).
-def is_notifier: test("\\A\"?(?:[^\\s\"'<>]*/)?pr-notifier\"?\\z");
-def is_runner_script: test("\\A\"?(?:[^\\s\"'<>]*/)?agy-runner\\.sh\"?\\z");
+# any other command (`cat <file> |`, a `cat` that reads a file as well as a
+# heredoc). Stdin's redirections count wherever they sit in the simple command,
+# before its name too (`< <file> pr-notifier …`). A word that begins with a
+# redirection is never the runner, and redirections are skipped when reading
+# its subcommand (`pr-notifier 2>/dev/null antigravity launch`). The runner is
+# matched by any path and quoting (`'…/pr-notifier'`, `"$HOME"/…/pr-notifier`).
+def is_notifier: (is_redirect | not) and (text | test("\\A(?:.*/)?pr-notifier\\z"));
+def is_runner_script: (is_redirect | not) and (text | test("\\A(?:.*/)?agy-runner\\.sh\\z"));
 def runner_spawn_prompt: test("foreign-implementer/SKILL\\.md") or leads;
 def is_input_file: test("\\A[0-9]*<(?![<(])");
-def is_redirect_word: test("\\A(?:[0-9]+|&)?[<>]");
 def runner_launch_spawns($tokens; $i):
   ($tokens[$i + 1:]) as $rest
   | ([ $rest | to_entries[] | select(.value | is_sep) | .key ] | first // ($rest | length)) as $end
   | $rest[:$end] as $args
-  | [ $args[] | select(is_redirect_word | not) | text ] as $words
+  | [ $args[] | select(is_redirect | not) | text ] as $words
   | command_start($tokens; $i) as $s
+  | ($tokens[$s:$i] + $args) as $simple
   | if (($tokens[$i] | is_notifier) and ($words[0] == "antigravity") and ($words[1] == "launch"))
        or (($tokens[$i] | is_runner_script) and ($words[0] == "launch"))
-    then any($args[] | select(startswith("<<")); stdin_prompt($tokens; $i) | runner_spawn_prompt)
-      or any($args[]; is_input_file)
-      or ($s > 0 and $tokens[$s - 1] == "|"
-        and ($tokens[command_start($tokens; $s - 1):$s - 1] as $piped
-          | ([ $piped[] | select(is_redirect_word | not) | text ] | first // "") as $cmd
-          | if any($piped[]; startswith("<<")) then
-              any($piped[] | select(startswith("<<")); stdin_prompt($tokens; $i) | runner_spawn_prompt)
-            elif $cmd == "echo" or $cmd == "printf" then
-              any($piped[1:][] | select(is_redirect_word | not); prompt_text($tokens; $i) | runner_spawn_prompt)
-            else true
-            end))
+    then any($simple[] | select(is_stdin_doc); stdin_prompt($tokens; $i) | runner_spawn_prompt)
+      or any($simple[]; is_input_file)
+      or (piped_into($tokens; $s) as $piped
+        | $piped != null
+          and ([ $piped[] | select(is_redirect | not) ] as $pw
+            | ($pw[0] // "" | text) as $cmd
+            | if $cmd == "echo" or $cmd == "printf" then
+                any($pw[1:][]; prompt_text($tokens; $i) | runner_spawn_prompt)
+              elif $cmd == "cat" and all($pw[1:][]; text == "-") and any($piped[]; is_stdin_doc)
+                and (any($piped[]; is_input_file) | not) then
+                any($piped[] | select(is_stdin_doc); stdin_prompt($tokens; $i) | runner_spawn_prompt)
+              else true
+              end))
     else false
     end;
 
