@@ -246,9 +246,11 @@ def continued:
 		  else . + "\n" + $next end);
 
 # The ways to read shell text's letters without knowing its quoting: with
-# its continuations joined as continued joins them, and with every
-# backslash-newline kept as a line's end. Each is dequoted.
-def readings: [continued, .] | map(dequoted);
+# its continuations joined as continued joins them; with every
+# backslash-newline joined, since continued's # may be a quoted one; and
+# with every backslash-newline kept as a line's end. Each is dequoted.
+# Joining never makes a word boundary, so none reads a gh that isn't one.
+def readings: [continued, gsub("\\\\\n"; ""), .] | map(dequoted);
 
 # Whether shell text holds an ANSI-C quote ($'…', a line continuation
 # joined) with a numeric or control escape (\x, \u, \U, octal or \c), which
@@ -308,13 +310,14 @@ def classify_words($w):
 # one plain command, which is judged as one, except that a gh api call is
 # never compound: it names its repo in its path, so it never needs the cd.
 # Anything else goes to compound_verdict. A line with no ANSI-C numeric or
-# control escape, whose letters in no reading hold gh and also api, a $ or a
-# backquote, can't be read as gh api, so it gets no opinion before the
-# parse, which costs more on a long line.
+# control escape, whose dequoted letters with every newline taken out (so
+# every reading's, and the parse's, letters at once) don't hold gh and also
+# api, a $ or a backquote, can't be read as gh api, so it gets no opinion
+# before the parse, which costs more on a long line.
 def classify:
 	. as $line
 	| if ($line | numeric_escape | not)
-		and ($line | all(readings[]; contains("gh") and (contains("api") or test("[$`]")) | not)) then
+		and ($line | dequoted | gsub("\n"; "") | contains("gh") and (contains("api") or test("[$`]")) | not) then
 		verdict("pass"; "not a gh api call")
 	  else shell_words as $sw
 	| if $sw.err == null then classify_words($sw.words)

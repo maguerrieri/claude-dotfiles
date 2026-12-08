@@ -178,6 +178,11 @@ denied 'api in ANSI-C hex escapes' "gh \$'\\x61pi' -X PUT repos/o/r/pulls/5/merg
 denied 'api in ANSI-C octal escapes' "gh \$'\\141pi' -X PUT repos/o/r/pulls/5/merge"
 denied 'gh in ANSI-C hex escapes' "\$'\\x67h' api -X PUT repos/o/r/pulls/5/merge"
 denied 'gh in ANSI-C unicode escapes, in a chain' "true && \$'\\u0067\\u0068' api -X PUT repos/o/r/pulls/5/merge"
+# A quoted # isn't a comment: the plain command still reaches the parse.
+denied "a quoted # before api split by a continuation" "FOO='a # b' gh a\\"$'\n'"pi -X PUT repos/o/r/pulls/5/merge"
+denied "a quoted # before gh split by a continuation" "env NOTE='see #1' g\\"$'\n'"h api -X PUT repos/o/r/pulls/5/merge"
+denied "cd to a dir with a #, then api split by a continuation" "cd '/w/a #1' && gh a\\"$'\n'"pi -X PUT repos/o/r/pulls/5/merge"
+denied "a quoted # in a chain before gh split by a continuation" "echo 'see #1' && g\\"$'\n'"h api -X PUT repos/o/r/pulls/5/merge"
 denied 'gh api on a second line, after an empty one' $'\n'"gh api -X PUT repos/o/r/pulls/5/merge"
 denied 'gh split by a line continuation' "g\\"$'\n'"h api -X PUT repos/o/r/pulls/5/merge"
 # An ANSI-C numeric escape can spell any letter, and only a shell reads one
