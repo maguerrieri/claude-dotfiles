@@ -316,13 +316,13 @@ record allow 'hook: a renamed tool call, a prompt that says api before a command
 record deny 'hook: a tool call that is not an object, saying api' \
 	"$(decision "$(run_hook h1 '{"toolCall":"gh api -X PUT repos/o/r/pulls/5/merge"}')")"
 
+record allow 'hook: an empty quoted command word gets no opinion' \
+	"$(decision "$(run_hook h1 "$(payload "'' 'highlight-gh-api'")")")"
 # Without jq the hook can't read the payload, so it denies any payload that
 # says api, and lets the rest by.
 nojq="$tmp/nojq"
 mkdir -p "$nojq"
 for tool in bash cat; do ln -s "$(command -v "$tool")" "$nojq/$tool"; done
-record allow 'hook: an empty quoted command word gets no opinion' \
-	"$(decision "$(run_hook h1 "$(payload "'' 'highlight-gh-api'")")")"
 record deny 'hook: no jq, a payload that says api is denied' "$(decision "$(run_hook h1 "$(payload "$merge")" "$nojq")")"
 record 0 'hook: no jq, still exits 0' "$(cat "$tmp/status")"
 record allow 'hook: no jq, a payload with no api in it passes' \
