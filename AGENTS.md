@@ -385,6 +385,22 @@ drops trailing newlines, so `$(lc "$v")`, `$(basename "$v")` or `$(cd -P "$v"
 value as given, before any `$(…)` touches it. pr-notifier's `agy-runner.sh`
 has the helper, `one_line`. Found in its `--name` and `--allow` checks (#437).
 
+## Bash scripts: an empty `PATH` searches the current directory, and `pwd -P` keeps the case given
+
+An empty `PATH` isn't no `PATH`. `execvp`, which `env` and `exec` use, reads an
+empty entry as the current directory, so `env PATH= perl …` runs a `perl` left
+in the directory it starts from (tested with macOS's `env`: a planted one ran). A
+script that narrows a `PATH` for safety must refuse to run when nothing is
+left, never pass `PATH=` through.
+
+bash's builtin `pwd -P` resolves symlinks but keeps the case it was given: after
+`cd -P /Private/Var/Tmp`, it prints `/Private/Var/Tmp` (bash 5 and 3.2 alike),
+which on macOS's case-insensitive disk is `/private/var/tmp` under another
+spelling. To compare a path against a fixed one, take its real path from
+`/bin/pwd -P`, which names each directory as the disk does. Both were found in
+`agy-runner.sh`'s `safe_path` by the review of #398's fix for its push's
+security review.
+
 ## jq: a `$name` parameter also defines `name`
 
 In jq, `def f($x): …` binds `$x` and also defines a filter `x` inside `f`,
