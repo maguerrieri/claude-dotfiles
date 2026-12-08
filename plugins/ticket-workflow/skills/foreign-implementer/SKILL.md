@@ -147,7 +147,8 @@ plain command, its values in single quotes, in one of these forms:
 
 - a REST GET, of any endpoint;
 - a POST to `repos/<owner>/<repo>/issues/<n>/labels`, `/assignees` or
-  `/comments` (a PR is an issue there);
+  `/comments` (a PR is an issue there), a list as one field per item
+  (`-f 'labels[]=bug' -f 'labels[]=in progress'`);
 - a GraphQL query with no mutation in it, its text given inline as `-f
   query='…'`;
 - the review loop's two mutations, a reply on a review thread and its
@@ -158,8 +159,9 @@ It denies everything else: every other method or endpoint (the merge's `PUT
 `enablePullRequestAutoMerge`, `updateRef`), a query or any field but a
 comment's or a reply's `body` read from a file, `--input`, a header, a host,
 an option it doesn't know, and any command that runs `gh api` and isn't one
-plain command: a pipe, a chain, a redirect, a heredoc, a variable, a `$(…)`,
-or `gh` run by its path, through another command or inside one's argument
+plain command: a pipe, a chain (`cd <worktree> && …` included), a redirect,
+a heredoc, a variable, a `$(…)`, or `gh` run by its path, after a variable
+(`GH_HOST=… gh api …`), through another command or inside one's argument
 (`bash -c '…'`). A deny stops only that call, and your turn goes on: your
 harness hands you the guard's reason as the call's result (tested on agy
 1.5.20, #447). Don't retry a denied call in another form. What it was for

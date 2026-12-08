@@ -48,6 +48,8 @@ allowed 'a POST of a comment' "gh api repos/o/r/issues/5/comments -f body='Fixed
 allowed "a POST of a comment whose body is a file" 'gh api repos/o/r/issues/5/comments -F body=@/w/a/comment.md'
 allowed 'a POST of labels' "gh api repos/o/r/issues/5/labels -f 'labels[]=in progress'"
 allowed 'a POST of assignees' "gh api 'repos/{owner}/{repo}/issues/5/assignees' -f 'assignees[]=someone'"
+allowed 'a POST of two labels, one field each' "gh api repos/o/r/issues/5/labels -f 'labels[]=bug' -f 'labels[]=in progress'"
+allowed 'a POST of two assignees, one field each' "gh api repos/o/r/issues/5/assignees -f 'assignees[]=a' -f 'assignees[]=b'"
 allowed 'a POST to a repo named .github' "gh api repos/o/.github/issues/5/comments -f body=x"
 allowed 'a GraphQL query' "gh api graphql -f query='query{viewer{login}}'"
 allowed "the profile's paginated threads query" "gh api graphql --paginate -f owner=o -f repo=r -F pr=5 -f query='
@@ -121,6 +123,7 @@ denied 'GraphQL by another path' "gh api /graphql -f query='query{viewer{login}}
 denied 'GraphQL by GET' "gh api -X GET graphql -f query='query{viewer{login}}'"
 denied 'GraphQL with no query' 'gh api graphql -f x=1'
 denied 'GraphQL with the query twice' "gh api graphql -f query='query{viewer{login}}' -f query='mutation{x}'"
+denied 'GraphQL with the query twice, the second as -F' "gh api graphql -f query='query{viewer{login}}' -F query='mutation{x}'"
 denied 'GraphQL with a bracketed field' "gh api graphql -f query='query{viewer{login}}' -f 'query[]=mutation{x}'"
 denied 'the reply with an extra field' "gh api graphql -f threadId=PRRT_x -f body=x -f clientMutationId=y -f query='$reply_q'"
 denied 'the reply with its thread id from a file' "gh api graphql -F threadId=@/w/id -f body=x -f query='$reply_q'"
@@ -161,6 +164,10 @@ denied "gh api inside a shell's -c" "bash -c 'gh api -X PUT repos/o/r/pulls/5/me
 denied "gh api inside a shell's -c, by its path" "/bin/zsh -c \"gh api user\""
 denied 'gh api inside eval' "eval 'gh  api user'"
 denied 'gh api inside timeout and a shell' "timeout 60 sh -c 'gh api user'"
+denied "a variable set before a shell's -c" "GH_HOST=example.com bash -c 'gh api -X PUT repos/o/r/pulls/5/merge'"
+denied 'two variables set before eval' "LC_ALL=C FOO=1 eval 'gh api -X PUT repos/o/r/pulls/5/merge'"
+denied "api from a variable inside a shell's -c" "bash -c 'a=api; gh \$a -X PUT repos/o/r/pulls/5/merge'"
+denied "api from a substitution inside a shell's -c" "sh -c 'gh \$(echo api) -X PUT repos/o/r/pulls/5/merge'"
 denied 'ANSI-C quoting in a chain' "echo x && gh \$'api' -X PUT repos/o/r/pulls/5/merge"
 denied 'ANSI-C quoting inside a word, alone' "gh ap\$'i' -X PUT repos/o/r/pulls/5/merge"
 denied 'locale quoting in a chain' "echo x; gh \$\"api\" -X PUT repos/o/r/pulls/5/merge"
@@ -173,9 +180,16 @@ denied 'gh in capitals in a chain' 'true && GH api -X PUT repos/o/r/pulls/5/merg
 denied 'cd, then a gh api call it judges' 'cd /w && gh api -X PUT repos/o/r/pulls/5/merge'
 denied 'cd, then two commands' 'cd /w && gh api user && gh api -X PUT repos/o/r/pulls/5/merge'
 denied "cd, then gh api inside a shell's -c" "cd /w && bash -c 'gh api user'"
+denied 'cd, then a gh api read (a gh api call is never compound)' 'cd /w && gh api user -q .login'
 denied "a quoted && that isn't cd's" "cd 'a&&b' && gh api -X PUT repos/o/r/pulls/5/merge"
 denied 'a field key in other letters (jq 1.6 counts bytes in index)' "gh api -X GET search/issues -F 'éé=@/w/x'"
 denied 'an unclosed quote' "gh api 'user"
+# jq's $ matches before a final newline, so every anchor is \A … \z; and a
+# newline inside a word is no line to judge on its own.
+denied 'an option that ends in a newline' "gh api user '--paginate"$'\n'"'"
+denied 'a POST endpoint that ends in a newline' "gh api 'repos/o/r/issues/5/comments"$'\n'"' -f body=x"
+denied 'a GraphQL field name that ends in a newline' "gh api graphql -f query='query{viewer{login}}' -f 'a"$'\n'"=x'"
+denied 'a second query hidden behind a newline' "gh api graphql -f query='query{viewer{login}}' '-fquery=mutation(\$x:String=\"\"\""$'\n'"--paginate"$'\n'"\"\"\"){mergePullRequest(input:{pullRequestId:\"PR_x\"}){clientMutationId}}'"
 denied 'a $ in double quotes' 'gh api "repos/$OWNER/r/pulls/5"'
 
 # --- No opinion -------------------------------------------------------------------
@@ -187,8 +201,10 @@ passed 'a workflow script' "bash '/x/plugins/ticket-workflow/scripts/pr-wait.sh'
 passed "a chain that doesn't run gh api" 'cd /w/highlight-api && npm test'
 passed "the skill's compound form, gh stack" 'cd /w && gh stack push'
 passed "the skill's compound form, a search that names gh api" "cd /w && grep -rn 'gh api' plugins"
-allowed "the skill's compound form, then a gh api read" 'cd /w && gh api user -q .login'
 passed 'a chain that names gh but runs no api' 'cd /w; gh pr view 5 -R o/r'
+passed 'a variable set before another gh subcommand' 'GH_PAGER=cat gh pr view 5 -R o/r'
+passed 'a wrapper running another gh subcommand' 'timeout 60 gh pr checks 5 -R o/r'
+passed "a shell's -c running another gh subcommand" "bash -c 'gh pr view 5 -R o/r'"
 passed 'a pipe that names api in a word' 'cat /w/api.md | grep ghost'
 passed "a git commit message that names gh api, given inline" "git -C /w commit -m 'gh api guard'"
 passed 'a script of the workflow, run by bash' "bash /x/scripts/owner-review.sh request https://github.com/o/r/pull/5"
@@ -241,6 +257,14 @@ record deny 'hook: a payload whose command line is under another name, saying ap
 	"$(decision "$(run_hook h1 '{"toolCall":{"name":"run_command","args":{"commandLine":"gh api -X PUT repos/o/r/pulls/5/merge"}}}')")"
 record deny 'hook: a command line that is not text' \
 	"$(decision "$(run_hook h1 '{"toolCall":{"name":"run_command","args":{"CommandLine":["gh","api","-X","PUT","x"]}}}')")"
+record deny 'hook: a payload whose tool call is under another name, saying api (an agy that renamed it)' \
+	"$(decision "$(run_hook h1 '{"tool_call":{"name":"run_command","args":{"CommandLine":"gh api -X PUT repos/o/r/pulls/5/merge"}}}')")"
+record allow 'hook: a payload whose tool call is under another name, with no api in it' \
+	"$(decision "$(run_hook h1 '{"tool_call":{"name":"run_command","args":{"CommandLine":"ls"}}}')")"
+record allow 'hook: a renamed tool call, a prompt that says api before a command line that does not' \
+	"$(decision "$(run_hook h1 '{"prompt":"read the api docs","tool_call":{"name":"run_command","args":{"CommandLine":"ls"}}}')")"
+record deny 'hook: a tool call that is not an object, saying api' \
+	"$(decision "$(run_hook h1 '{"toolCall":"gh api -X PUT repos/o/r/pulls/5/merge"}')")"
 
 # Without jq the hook can't read the payload, so it denies any payload that
 # says api, and lets the rest by.
