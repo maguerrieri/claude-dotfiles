@@ -1147,9 +1147,9 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   script it has byte-identical to the spawner's copy's, and then with no warning. An
   import of 0.53.0 had Claude Code's own hooks wired in unconverted, which did nothing
   even for a pinned conversation; what an import of a version with the native form does
-  wasn't checked (the repo's `AGENTS.md`). Never install or uninstall over an install that
-  is already there, imported or not ([INSTALL.md](INSTALL.md), *Antigravity children*,
-  step 4). A copy in the launch directory's `.agents/plugins/ticket-workflow/` also loads,
+  wasn't checked (the repo's `AGENTS.md`). Never install or uninstall over a `ticket-workflow`
+  that INSTALL.md's step 6 didn't put there, an import included
+  ([INSTALL.md](INSTALL.md), *Antigravity children*, step 4). A copy in the launch directory's `.agents/plugins/ticket-workflow/` also loads,
   with its skills and hooks, but only a launch written by hand can name it, and
   its script calls get no rule, so every one goes to `agy`'s reviewers. #397's run 1 used
   such a copy, before the script rules existed, and run 2 the global install. `agy`'s own
