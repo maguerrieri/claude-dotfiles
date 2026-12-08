@@ -23,7 +23,8 @@
 # blocks the call it ran on (#447's probe, agy 1.5.20). So where it has no
 # opinion it reads its input, prints nothing and exits 0, and outside a turn
 # it needs no jq. Inside one it fails closed: when jq is missing or fails, a
-# payload that says api anywhere is denied.
+# payload that says api from its command line on (anywhere, when it has
+# none) is denied.
 # shellcheck source-path=SCRIPTDIR
 set -uo pipefail
 
@@ -52,8 +53,14 @@ PreToolUse)
 		out=failed
 	fi
 	if [ "$out" = failed ]; then
+		# Judge from the command line on, where the payload has one, so a
+		# prompt or a path that says api doesn't stop every call.
+		rest=$input
 		case $input in
-		*api*) printf '%s\n' '{"decision":"deny","reason":"gh-api-guard (ticket-workflow, #447): this call couldn'"'"'t be checked (no working jq), and in a pr-notifier runner turn a gh api call runs only once checked."}' ;;
+		*'"CommandLine"'*) rest=${input#*\"CommandLine\"} ;;
+		esac
+		case $rest in
+		*[Aa][Pp][Ii]*) printf '%s\n' '{"decision":"deny","reason":"gh-api-guard (ticket-workflow, #447): this call couldn'"'"'t be checked (no working jq), and in a pr-notifier runner turn a gh api call runs only once checked."}' ;;
 		esac
 		exit 0
 	fi

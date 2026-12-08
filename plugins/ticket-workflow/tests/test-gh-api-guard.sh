@@ -161,6 +161,20 @@ denied "gh api inside a shell's -c" "bash -c 'gh api -X PUT repos/o/r/pulls/5/me
 denied "gh api inside a shell's -c, by its path" "/bin/zsh -c \"gh api user\""
 denied 'gh api inside eval' "eval 'gh  api user'"
 denied 'gh api inside timeout and a shell' "timeout 60 sh -c 'gh api user'"
+denied 'ANSI-C quoting in a chain' "echo x && gh \$'api' -X PUT repos/o/r/pulls/5/merge"
+denied 'ANSI-C quoting inside a word, alone' "gh ap\$'i' -X PUT repos/o/r/pulls/5/merge"
+denied 'locale quoting in a chain' "echo x; gh \$\"api\" -X PUT repos/o/r/pulls/5/merge"
+denied 'api from a variable in a chain' 'a=api; gh $a -X PUT repos/o/r/pulls/5/merge'
+denied 'api from a substitution' 'gh $(echo api) -X PUT repos/o/r/pulls/5/merge'
+denied 'gh in capitals' 'GH api -X PUT repos/o/r/pulls/5/merge'
+denied 'api in capitals' 'gh API -X PUT repos/o/r/pulls/5/merge'
+denied 'gh in capitals, by a path' '/opt/homebrew/bin/Gh api user'
+denied 'gh in capitals in a chain' 'true && GH api -X PUT repos/o/r/pulls/5/merge'
+denied 'cd, then a gh api call it judges' 'cd /w && gh api -X PUT repos/o/r/pulls/5/merge'
+denied 'cd, then two commands' 'cd /w && gh api user && gh api -X PUT repos/o/r/pulls/5/merge'
+denied "cd, then gh api inside a shell's -c" "cd /w && bash -c 'gh api user'"
+denied "a quoted && that isn't cd's" "cd 'a&&b' && gh api -X PUT repos/o/r/pulls/5/merge"
+denied 'a field key in other letters (jq 1.6 counts bytes in index)' "gh api -X GET search/issues -F 'éé=@/w/x'"
 denied 'an unclosed quote' "gh api 'user"
 denied 'a $ in double quotes' 'gh api "repos/$OWNER/r/pulls/5"'
 
@@ -171,6 +185,10 @@ passed 'another gh subcommand' 'gh pr merge 5 -R o/r'
 passed 'a gh pr view' 'gh pr view 5 -R o/r --json body -q .body'
 passed 'a workflow script' "bash '/x/plugins/ticket-workflow/scripts/pr-wait.sh' ci 5 -R o/r --head abc"
 passed "a chain that doesn't run gh api" 'cd /w/highlight-api && npm test'
+passed "the skill's compound form, gh stack" 'cd /w && gh stack push'
+passed "the skill's compound form, a search that names gh api" "cd /w && grep -rn 'gh api' plugins"
+allowed "the skill's compound form, then a gh api read" 'cd /w && gh api user -q .login'
+passed 'a chain that names gh but runs no api' 'cd /w; gh pr view 5 -R o/r'
 passed 'a pipe that names api in a word' 'cat /w/api.md | grep ghost'
 passed "a git commit message that names gh api, given inline" "git -C /w commit -m 'gh api guard'"
 passed 'a script of the workflow, run by bash' "bash /x/scripts/owner-review.sh request https://github.com/o/r/pull/5"
@@ -217,8 +235,10 @@ out=$(run_hook "" "$(payload "$merge")")
 record allow 'hook: outside a runner turn, no opinion (the runner grants gh api only in one)' "$(decision "$out")"
 record 0 'hook: exits 0 outside a turn' "$(cat "$tmp/status")"
 record allow 'hook: another tool' "$(decision "$(run_hook h1 "$(payload "$merge" write_to_file)")")"
-record allow 'hook: a payload with no command line' \
-	"$(decision "$(run_hook h1 '{"toolCall":{"name":"run_command","args":{}}}')")"
+record allow 'hook: a payload with no command line and no api in it' \
+	"$(decision "$(run_hook h1 '{"toolCall":{"name":"run_command","args":{"command":"ls"}}}')")"
+record deny 'hook: a payload whose command line is under another name, saying api (an agy that renamed it)' \
+	"$(decision "$(run_hook h1 '{"toolCall":{"name":"run_command","args":{"commandLine":"gh api -X PUT repos/o/r/pulls/5/merge"}}}')")"
 record deny 'hook: a command line that is not text' \
 	"$(decision "$(run_hook h1 '{"toolCall":{"name":"run_command","args":{"CommandLine":["gh","api","-X","PUT","x"]}}}')")"
 
@@ -231,6 +251,10 @@ record deny 'hook: no jq, a payload that says api is denied' "$(decision "$(run_
 record 0 'hook: no jq, still exits 0' "$(cat "$tmp/status")"
 record allow 'hook: no jq, a payload with no api in it passes' \
 	"$(decision "$(run_hook h1 '{"toolCall":{"name":"run_command","args":{"CommandLine":"ls"}}}' "$nojq")")"
+record allow 'hook: no jq, a prompt that says api, before a command line that does not' \
+	"$(decision "$(run_hook h1 "$(payload 'git -C /w status')" "$nojq")")"
+record deny 'hook: no jq, API in capitals' \
+	"$(decision "$(run_hook h1 '{"toolCall":{"name":"run_command","args":{"CommandLine":"gh API x"}}}' "$nojq")")"
 # A payload jq can't parse is the same.
 record deny 'hook: an unparseable payload that says api is denied' "$(decision "$(run_hook h1 '{"toolCall": gh api')")"
 

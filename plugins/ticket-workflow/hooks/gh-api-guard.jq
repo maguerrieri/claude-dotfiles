@@ -111,11 +111,11 @@ def shell_words:
 def api_parse:
 	. as $av
 	| def field($spec; $typed):
-		($spec | index("=")) as $eq
-		| if $eq == null then null
-		  else {key: $spec[:$eq], value: $spec[$eq + 1:]}
-		       | .file = ($typed and (.value | startswith("@")))
-		       | .typed = $typed end;
+		# Split at the first =, by a regex: jq 1.6's index counts bytes
+		# where a slice counts characters.
+		($spec | capture("\\A(?<key>[^=]*)=(?<value>[\\s\\S]*)\\z") // null)
+		| if . == null then null
+		  else .file = ($typed and (.value | startswith("@"))) | .typed = $typed end;
 	  def step($i; $s):
 		if $s.err != null or $i >= ($av | length) then $s
 		else $av[$i] as $x
@@ -130,8 +130,7 @@ def api_parse:
 			| if $fd == null then $s | .err = "a field with no = (\($nx | tojson))"
 			  else step($i + 2; $s | .fields += [$fd]) end end
 		  elif ($x | startswith("--raw-field=")) or ($x | startswith("--field=")) then
-			($x | index("=")) as $eq
-			| field($x[$eq + 1:]; ($x | startswith("--field="))) as $fd
+			field($x | sub("\\A--(raw-)?field="; ""); ($x | startswith("--field="))) as $fd
 			| if $fd == null then $s | .err = "a field with no = (\($x | tojson))"
 			  else step($i + 1; $s | .fields += [$fd]) end
 		  elif any("-q", "--jq", "-t", "--template", "--cache"; . == $x) then
@@ -200,24 +199,33 @@ def judge_api:
 	    end
 	  end;
 
-# Whether a word runs gh: gh itself, or a path to it.
-def is_gh: . == "gh" or endswith("/gh");
+# Whether a word runs gh: gh itself, or a path to it, in any letters, since
+# macOS's disk finds GH as gh.
+def is_gh: ascii_downcase | . == "gh" or endswith("/gh");
+
+# Text with its quoting taken out, lower-cased: the $ that opens an ANSI-C
+# or locale quote ($'…', $"…"), every quote mark and every backslash. To a
+# shell, g''h, $'gh' and G\H are all letters.
+def dequoted: gsub("\\$(?=['\"])"; "") | gsub("[\"'\\\\]"; "") | ascii_downcase;
+
+# Whether text names gh api: gh then api as words, once dequoted. A word
+# that merely holds the letters (highlight-api) isn't gh. Taking every quote
+# out can run two words together, which errs toward a deny.
+def names_gh_api: dequoted | test("(^|[^a-z0-9_.+-])gh\\s+api([^a-z0-9_.+-]|$)");
 
 # A command line this can't read as one plain command (shell_words' $why):
 # a chain, a pipe, a second line, a substitution, a redirect. agy checks
 # each command of a chain against its rules on its own (#447's probe: in
 # `echo … && touch …`, the touch part met its ask rule), so a chain whose
 # commands each start gh api could pass agy's check under command(gh api).
-# So one that runs gh api anywhere is denied: gh then api as words, once the
-# quotes and backslashes are taken out (g''h a''pi is gh api to a shell),
-# gh alone or at the end of a path. A word that merely contains the letters
-# (highlight-api) isn't gh. Taking every quote out can run two words
-# together, which errs toward a deny. Anything else is no business of this
-# guard: its commands go to agy's rules and reviewers as before.
-def names_gh_api: gsub("[\"'\\\\]"; "") | test("(^|[^A-Za-z0-9_.+-])gh\\s+api([^A-Za-z0-9_.+-]|$)");
+# So one that may run gh api is denied: gh as a word (alone or at the end
+# of a path), once dequoted, followed anywhere by api, a $ or a backquote,
+# since a variable or a substitution can hold api. Anything else is no
+# business of this guard (cd <worktree> && gh stack …, say): its commands go
+# to agy's rules and reviewers as before.
 def compound_verdict($why):
-	if names_gh_api then
-		verdict("deny"; "it isn't one plain command (\($why)), and it runs gh api")
+	if dequoted | test("(^|[^a-z0-9_.+-])gh[^a-z0-9_.+-][\\s\\S]*(api|[$`])") then
+		verdict("deny"; "it isn't one plain command (\($why)), and it may run gh api (gh, then api, a variable or a substitution)")
 	else verdict("pass"; "not a gh api call") end;
 
 # Commands that run another command from their arguments: a shell's -c, and
@@ -225,21 +233,32 @@ def compound_verdict($why):
 # one of them is caught by its words (gh, then api); this catches one that a
 # word carries whole (bash -c 'gh api …').
 def runs_commands:
-	(split("/") | last) as $cmd
+	(split("/") | last | ascii_downcase) as $cmd
 	| any("sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "exec", "command", "builtin", "env",
 		"nice", "nohup", "time", "timeout", "xargs", "sudo", "doas", "su", "script"; . == $cmd);
 
+# One plain command's words.
+def classify_words($w):
+	if ($w | length) >= 2 and $w[0] == "gh" and $w[1] == "api" then $w[2:] | judge_api
+	elif any(range(0; ($w | length) - 1); . as $i | ($w[$i] | is_gh) and ($w[$i + 1] | ascii_downcase) == "api") then
+		verdict("deny"; "it runs gh api through another command, by a path or in other letters: run it as the command itself, starting gh api")
+	elif ($w | length) >= 2 and ($w[0] | runs_commands) and any($w[1:][]; names_gh_api) then
+		verdict("deny"; "it runs gh api inside another command's argument: run it as the command itself, starting gh api")
+	else verdict("pass"; "not a gh api call") end;
+
+# A command line. One that isn't one plain command may still be the one
+# compound form the foreign-implementer skill allows, cd <dir> && <command>:
+# up to its first && it must read as the two words cd <dir>, and after it as
+# one plain command, which is judged as one. Anything else goes to
+# compound_verdict.
 def classify:
 	. as $line
 	| shell_words as $sw
-	| if $sw.err != null then $line | compound_verdict($sw.err)
-	  else $sw.words as $w
-	  | if ($w | length) >= 2 and $w[0] == "gh" and $w[1] == "api" then $w[2:] | judge_api
-	    elif any(range(0; ($w | length) - 1); . as $i | ($w[$i] | is_gh) and $w[$i + 1] == "api") then
-		verdict("deny"; "it runs gh api through another command or by a path: run it as the command itself, starting gh api")
-	    elif ($w | length) >= 2 and ($w[0] | runs_commands) and any($w[1:][]; names_gh_api) then
-		verdict("deny"; "it runs gh api inside another command's argument: run it as the command itself, starting gh api")
-	    else verdict("pass"; "not a gh api call") end
+	| if $sw.err == null then classify_words($sw.words)
+	  else ($line | capture("\\A(?<left>[^&]*)&&(?<right>[\\s\\S]*)\\z") // null) as $cd
+	  | (if $cd == null then null else [($cd.left | shell_words | .words), ($cd.right | shell_words | .words)] end) as $p
+	  | if $p != null and ($p[0] | length) == 2 and $p[0][0] == "cd" and ($p[1] | length) > 0 then classify_words($p[1])
+	    else $line | compound_verdict($sw.err) end
 	  end;
 
 def guide:
@@ -259,7 +278,13 @@ else
 	(.toolCall // {}) as $t
 	| if ($t.name // "") != "run_command" then empty
 	  else $t.args.CommandLine as $cmd
-	  | if $cmd == null then empty
+	  | if $cmd == null then
+		# No command line where the guard reads one (an agy that renamed
+		# the field, say): fail closed on a call that says api anywhere,
+		# as the hook does without jq.
+		if $t | tostring | ascii_downcase | test("api") then
+			{decision: "deny", reason: "gh-api-guard (ticket-workflow, #447): this call has no command line where the guard reads one (toolCall.args.CommandLine), so a gh api call in it can't be checked."}
+		else empty end
 	    elif ($cmd | type) != "string" then
 		{decision: "deny", reason: "gh-api-guard (ticket-workflow, #447): this call's command line isn't text, so it can't be checked."}
 	    else $cmd | classify
