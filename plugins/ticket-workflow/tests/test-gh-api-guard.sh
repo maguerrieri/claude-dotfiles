@@ -178,6 +178,7 @@ denied 'api in ANSI-C hex escapes' "gh \$'\\x61pi' -X PUT repos/o/r/pulls/5/merg
 denied 'api in ANSI-C octal escapes' "gh \$'\\141pi' -X PUT repos/o/r/pulls/5/merge"
 denied 'gh in ANSI-C hex escapes' "\$'\\x67h' api -X PUT repos/o/r/pulls/5/merge"
 denied 'gh in ANSI-C unicode escapes, in a chain' "true && \$'\\u0067\\u0068' api -X PUT repos/o/r/pulls/5/merge"
+denied 'gh api on a second line, after an empty one' $'\n'"gh api -X PUT repos/o/r/pulls/5/merge"
 denied 'gh split by a line continuation' "g\\"$'\n'"h api -X PUT repos/o/r/pulls/5/merge"
 # An ANSI-C numeric escape can spell any letter, and only a shell reads one
 # right (its quoting, comments and escapes), so a line holding one counts as
@@ -235,6 +236,10 @@ passed 'a script of the workflow, run by bash' "bash /x/scripts/owner-review.sh 
 passed 'an empty command' ''
 passed 'an ANSI-C quote that holds no gh api' "git -C /w commit -m \$'a\\nb'"
 passed 'a long line with no gh api' "git -C /w commit -m '$(printf '%060000d' 0)'"
+# A word that ends in gh (through, enough) isn't gh, continuation or not.
+passed 'a continued line with through before a backquote' "printf '%s\\n' \\"$'\n'"  'Walked through the \`foo\` changes.' > /w/a/reply.md"
+passed 'a continued line with through before api' "printf '%s\\n' \\"$'\n'"  'Walked through the api changes.' > /w/a/reply.md"
+passed 'a continued pipe with through before a $' "grep -rn 'through' \\"$'\n'"  src/ | awk '{print \$1}'"
 
 # --- The hook --------------------------------------------------------------------
 # An Antigravity PreToolUse payload for a run_command with <command line>.

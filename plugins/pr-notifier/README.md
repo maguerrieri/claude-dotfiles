@@ -943,7 +943,7 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   against its rules on its own (#447's probe: an `ask` rule on `touch` refused the second
   half of `echo … && touch …`), so a chain of `gh api` calls might pass `command(gh api)`
   part by part. It reads a command line as that rule could, with quoting taken out, and
-  denies one it can't read that holds an ANSI-C quote with a numeric escape (`$'\x67h'`),
+  denies one it can't read that holds an ANSI-C quote with a numeric or control escape (`$'\x67h'`),
   which can spell any letter. A `gh api` that only running the line reveals (a variable's value,
   `eval`, `xargs`) is no call the rule grants, so it goes to `agy`'s reviewers like any
   command the allow list doesn't cover. A deny blocks that call alone: the turn goes on, with
