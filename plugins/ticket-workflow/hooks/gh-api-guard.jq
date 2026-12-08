@@ -304,21 +304,31 @@ def classify_words($w):
 		verdict("deny"; "it may run gh api inside another command's argument (gh, then api, a variable or a substitution, or an ANSI-C numeric or control escape): run it as the command itself, starting gh api")
 	else verdict("pass"; "not a gh api call") end;
 
+# Whether a line could be any of the gh api calls the parse or a reading
+# catches, read cheaply enough to skip both on a long line that can't. The
+# parse and every reading only take characters out of a line: quotes,
+# backslashes, newlines and a $ before a quote. So its letters with all of
+# those taken out ($ wherever it is) hold, as one run, every run of letters
+# any of them holds: a gh and an api the parse or a reading sees are in it
+# too. They catch gh with no api only beside a $ or a backquote, which they
+# never add. An ANSI-C escape can spell either word, but only in a $'…'
+# quote, which needs a $ and a backslash, so a line holding both always
+# goes on to the parse.
+def can_be_gh_api:
+	(ascii_downcase | gsub("[$'\"\\\\\n]"; "")) as $letters
+	| ($letters | contains("gh")) and (($letters | contains("api")) or test("[$`]"))
+	  or (test("[$]") and test("\\\\"));
+
 # A command line. One that isn't one plain command may still be the one
 # compound form the foreign-implementer skill allows, cd <dir> && <command>:
 # up to its first && it must read as the two words cd <dir>, and after it as
 # one plain command, which is judged as one, except that a gh api call is
 # never compound: it names its repo in its path, so it never needs the cd.
-# Anything else goes to compound_verdict. A line with no ANSI-C numeric or
-# control escape, whose dequoted letters with every newline taken out (so
-# every reading's, and the parse's, letters at once) don't hold gh and also
-# api, a $ or a backquote, can't be read as gh api, so it gets no opinion
-# before the parse, which costs more on a long line.
+# Anything else goes to compound_verdict. A line that can_be_gh_api clears
+# gets no opinion before the parse, which costs more on a long line.
 def classify:
 	. as $line
-	| if ($line | numeric_escape | not)
-		and ($line | dequoted | gsub("\n"; "") | contains("gh") and (contains("api") or test("[$`]")) | not) then
-		verdict("pass"; "not a gh api call")
+	| if ($line | can_be_gh_api | not) then verdict("pass"; "not a gh api call")
 	  else shell_words as $sw
 	| if $sw.err == null then classify_words($sw.words)
 	  else ($line | capture("\\A(?<left>[^&]*)&&(?<right>[\\s\\S]*)\\z") // null) as $cd

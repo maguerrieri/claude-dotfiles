@@ -183,6 +183,12 @@ denied "a quoted # before api split by a continuation" "FOO='a # b' gh a\\"$'\n'
 denied "a quoted # before gh split by a continuation" "env NOTE='see #1' g\\"$'\n'"h api -X PUT repos/o/r/pulls/5/merge"
 denied "cd to a dir with a #, then api split by a continuation" "cd '/w/a #1' && gh a\\"$'\n'"pi -X PUT repos/o/r/pulls/5/merge"
 denied "a quoted # in a chain before gh split by a continuation" "echo 'see #1' && g\\"$'\n'"h api -X PUT repos/o/r/pulls/5/merge"
+# The early pass must hold every line the parse or a reading catches.
+denied "a \$ split from its quote by a continuation" "g\$\\"$'\n'"'h' api -X PUT repos/o/r/pulls/5/merge"
+denied "gh then a variable inside a shell's -c, the \$ before a closing quote" "bash -c 'gh \$'a"
+denied "gh then a variable inside a shell's -c, the \$ escaped in double quotes" "bash -c \"gh \\\$\"a"
+denied "an ANSI-C quote built by escapes inside a shell's -c" "bash -c g\\\$\\'h\\'\\ api"
+denied "an ANSI-C hex escape built by escapes inside a shell's -c" "bash -c \\\$\\'\\\\x67h\\'\\ api"
 denied 'gh api on a second line, after an empty one' $'\n'"gh api -X PUT repos/o/r/pulls/5/merge"
 denied 'gh split by a line continuation' "g\\"$'\n'"h api -X PUT repos/o/r/pulls/5/merge"
 # An ANSI-C numeric escape can spell any letter, and only a shell reads one
