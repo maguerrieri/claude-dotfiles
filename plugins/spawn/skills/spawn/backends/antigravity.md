@@ -136,9 +136,11 @@ A turn gets `command(gh api)` only while the install reads `match` and carries
 ticket-workflow's `gh api` guard, the same as the copy the match compared it
 with: the record's `.plugin.gh_guard` then reads `current`, and otherwise names
 the first check that failed (the pr-notifier README, *The installed plugin*,
-lists them). The guard is #447's. Until it lands no install carries one, so
-`gh_guard` reads `no-guard` or an earlier failure, and a unit's `gh api` calls
-go to `agy`'s confirmation (*What it may run*, below).
+lists them). The guard is #447's, a hook in ticket-workflow's root
+`hooks.json` that denies every `gh api` call but the review loop's own. Until
+`agy`'s install is a copy of a version that has it, `gh_guard` reads
+`no-guard` or an earlier failure, and a unit's `gh api` calls go to `agy`'s
+confirmation (*What it may run*, below).
 
 **`agy`'s global rule files steer every unit too.** `agy` loads
 `~/.gemini/GEMINI.md`, `~/.gemini/AGENTS.md`, and `GEMINI.md`, `AGENTS.md` and
@@ -510,11 +512,13 @@ LAUNCH_PROMPT_EOF_<suffix>
   Print mode can't ask for a confirmation, so a call the reviewers don't pass
   is denied and ends the turn as `cutoff` (below). That is where
   `gh pr merge`, `close` and `reopen`, `gh issue close` and `gh pr review` stop, so a
-  unit can't merge its own PR through `gh`. Until #447's guard lands, `gh api`
-  stops there too: a REST read may get past the reviewers, but a GraphQL call
-  or a write doesn't. ticket-workflow's review loop reads, answers and
-  resolves a review bot's threads that way, so a foreign ticket child can't
-  answer a bot's review yet, and its turn ends `cutoff` where it tries.
+  unit can't merge its own PR through `gh`. Until `agy`'s install carries
+  #447's guard, `gh api` stops there too: a REST read may get past the
+  reviewers, but a GraphQL call or a write doesn't. ticket-workflow's review
+  loop reads, answers and resolves a review bot's threads that way, so until
+  then a foreign ticket child can't answer a bot's review, and its turn ends
+  `cutoff` where it tries. With the guard current, a `gh api` call the guard
+  denies is blocked alone, and the turn goes on.
   There is no deny list, as there is none for a Claude session: bounds live in
   the prompt, as SKILL.md's *No cap* says. The `git` rule matches by leading
   token, so it admits every `git` command unsandboxed and unreviewed, and that

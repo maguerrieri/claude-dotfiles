@@ -243,6 +243,31 @@ hand is both loaded and listed. An uninstall leaves
 with every other import, so leave it in place (all tested on agy 1.5.20, #393
 and #395).
 
+The root `hooks.json` has a second group, `gh-api-guard` (#447): a
+`PreToolUse` hook on `run_command`, `hooks/gh-api-guard.sh` with its
+classifier in `hooks/gh-api-guard.jq`, which acts only in a pr-notifier runner
+turn (`PR_NOTIFIER_AGY_TURN`) and denies every `gh api` call but the review
+loop's own (the foreign-implementer skill's *`gh api` in a runner turn* lists
+them). It is what the runner's `gh_guard` looks for before it grants a turn
+`command(gh api)`, so keep the group's name, and keep every file it reads under
+`hooks/` or `scripts/`, which the runner compares with the installed copy. Its
+tests: `bash plugins/ticket-workflow/tests/test-gh-api-guard.sh`, which also
+run the skill's `gh api` commands through it. What agy 1.5.20 does with a hook,
+tested headless on #447:
+
+- A `PreToolUse` deny (`{"decision": "deny", "reason": …}`) blocks that call
+  alone. The model gets the reason as the call's result and the turn goes on,
+  even when an allow rule matched the call.
+- A hook that exits non-zero, prints something other than JSON, or prints
+  `{}` blocks its call too. Print nothing for no opinion.
+- A `hooks.json` that doesn't parse loads no hooks at all, so the call runs:
+  that case fails open, and only the runner's check holds it closed.
+- A group with `"enabled": false` doesn't run.
+- agy matched each command of a chain against its rules on its own: an `ask`
+  rule on `touch` refused the second half of `echo … && touch …`. A guard
+  that judges a call from its command line must take the whole line, not its
+  first command.
+
 #397 ran issues end to end on Antigravity under a Claude Code spawner; its
 record, one section per run, is
 `docs/superpowers/specs/2026-11-30-antigravity-live-run.md`. A foreign launch

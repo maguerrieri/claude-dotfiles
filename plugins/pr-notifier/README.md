@@ -932,10 +932,25 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   Not `gh pr merge`, `close` or `reopen`, `gh issue close`, `gh pr review`, or a bare
   `command(gh)`: those go to `agy`'s confirmation, which print mode soft-denies, ending
   the turn (`cutoff`), so a child's merge stops there. `gh api` is a turn's only while
-  #447's guard is installed and current (*The installed plugin*, below): the guard denies
-  every `gh api` call but the review loop's own, which a prefix rule can't tell apart (a
-  GraphQL query from a mutation, say). **Until #447 lands, no install carries the guard**,
-  so a foreign child's `gh api` calls go to the confirmation. A REST read may pass after
+  ticket-workflow's guard (`hooks/gh-api-guard.sh`, #447) is installed and current (*The
+  installed plugin*, below). The guard is a `PreToolUse` hook in that plugin's root
+  `hooks.json`, acting only in a runner turn (`PR_NOTIFIER_AGY_TURN`), that denies every
+  `gh api` call but the review loop's own, which a prefix rule can't tell apart (a GraphQL
+  query from a mutation, say). It passes a REST GET, a POST to an issue's labels,
+  assignees or comments, a GraphQL query with no mutation, and the thread reply and
+  resolve by template, each only as one plain command, and denies everything else. That
+  includes any compound command that runs `gh api`: `agy` matched each command of a chain
+  against its rules on its own (#447's probe: an `ask` rule on `touch` refused the second
+  half of `echo … && touch …`), so a chain of `gh api` calls might pass `command(gh api)`
+  part by part. A deny blocks that call alone: the turn goes on, with
+  the guard's reason as the call's result, and ends `ok` (tested on agy 1.5.20, #447). A
+  hook that exits non-zero or prints something other than its JSON blocks its call too,
+  but `agy` loads an install whose `hooks.json` doesn't parse with no hooks at all, so
+  the runner's check (`unparsed`, below), not the hook, holds that case closed. The
+  foreign-implementer skill gives a child the forms that pass. **Until `agy`'s install is
+  replaced with one that carries the guard** (`agy plugin install`, in a window the owner
+  picks), a turn reads `no-guard` or earlier, and a foreign child's `gh api` calls go to
+  the confirmation. A REST read may pass after
   `agy`'s reviewers (#408's live probes: a GET did), but a GraphQL call, which is how the
   review loop reads, replies to and resolves a bot's threads (the default profile's
   `REVIEW_BOT`), and any write are soft-denied and end the turn. So in that gap **a
@@ -1067,8 +1082,10 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   sources with `|| exit 0`, say) isn't current. The record's
   `.plugin.gh_guard` says which: `current`, or the first condition that failed, in that
   order: `no-install`, `not-match`, `no-current`, `untrusted-root`, `unparsed` (the
-  root `hooks.json` missing or not an object), `no-guard`, `stale`. That is the contract #447's guard meets; `main` has no root
-  `hooks.json` yet, so today every turn reads `no-guard` or earlier.
+  root `hooks.json` missing or not an object), `no-guard`, `stale`. That is the contract
+  #447's guard meets: ticket-workflow's root `hooks.json` carries its `gh-api-guard`
+  group, so a turn reads `current` once `agy`'s install is a copy of a version that has
+  it, and `no-guard` or earlier until then.
 - **Global rule files** steer a child too: `agy` loads `~/.gemini/GEMINI.md`,
   `~/.gemini/AGENTS.md`, and `GEMINI.md`, `AGENTS.md` and `rules/AGENTS.md` under its config
   directory into every turn, whoever wrote them (tested on 1.5.20; another name under
