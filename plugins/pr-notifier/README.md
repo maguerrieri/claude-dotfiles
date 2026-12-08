@@ -1100,25 +1100,32 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   prompt or response is stored. A ping's text is, cleaned, since a spawner woken by relay
   reads it there (*Wake and ping*, above), and never in the log.
 - **The `PATH`** (#398): launch records the launching session's `PATH`: its absolute
-  directories, each once, less each one under the launch directory or a temporary one
-  (`/tmp`, `/var/tmp`, `$TMPDIR`), where agy's sandboxed terminal can write, so a program
-  one turn leaves there can't run in place of a rule-allowed one (`command(git)`) on the
-  next. An entry is checked as written and by its real path (as the disk names it, so a
-  case-insensitive disk's other spellings count too), against each of those places as
-  given, in its `/private` form and by its real path, so a symlink, a `..` or a spelling
-  can't carry one past the check, and one that isn't a directory yet is left out, since a
-  turn could make it one. Each turn runs `agy` under it, then any absolute entries of its caller's
-  `PATH` it lacks, as the notifier merges a resumed Claude session's recorded `PATH` with
-  `wake_path`, and checks the whole of it the same way again, so a spawner's wake can't
-  bring back an entry the launch left out. A turn with none left is refused
+  directories, each once, as written, less each one under the launch directory or a
+  temporary one (`/tmp`, `/var/tmp`, `$TMPDIR`), where agy's sandboxed terminal can write,
+  so a program one turn leaves there can't run in place of a rule-allowed one
+  (`command(git)`) on the next. An entry is checked as written and by its real path (as the
+  disk names it, so a case-insensitive disk's other spellings count too), against each of
+  those places as given, in its `/private` form and by its real path, so a symlink, a `..`
+  or a spelling can't carry one past the check, and one that isn't a directory yet is left
+  out, since a turn could make it one. Each turn runs `agy` under it, then any absolute
+  entries of its caller's `PATH` it lacks, as the notifier merges a resumed Claude
+  session's recorded `PATH` with `wake_path`, and checks the whole of it the same way
+  again, so a spawner's wake can't bring back an entry the launch left out. The turn gets
+  each entry by its real path as the turn starts, not as written, since a spelling that
+  passes through one of those places (a symlink in `/tmp`, say) could be repointed by the
+  turn while it runs; the record keeps them as written, so a symlink such as a tool's
+  current version resolves afresh at each turn. A turn with none left is refused
   (`turn-refused reason=no-safe-path`), since an empty `PATH` would have its exec search
-  the launch directory. A turn's caller is the spawner for a launch or a
-  wake it sends, and the launchd job for a turn a `check` starts, so without it a child
-  woken with no spawner alive would run under the job's `PATH` alone. A launch record from
-  before #398 has none, and its turns get their caller's, checked the same way. The
-  turn-end wake and the runner's own commands keep the caller's `PATH` as it is. This is
-  the child's own `PATH`; the record's `spawner.path` is the spawner's, recorded only when
-  the spawner launched it, for resuming the spawner.
+  the launch directory, and so is every turn when one of those places is the root. A
+  turn's caller is the spawner for a launch or a wake it sends, and the launchd job for a
+  turn a `check` starts, so without it a child woken with no spawner alive would run under
+  the job's `PATH` alone. A launch record from before #398 has none, and its turns get
+  their caller's, checked the same way. The turn-end wake and the runner's own commands
+  keep the caller's `PATH` as it is, except the `sh` and `env` that start the turn from its
+  directory, which run by absolute path, so nothing a turn leaves in an entry of the
+  caller's can stand in for them. This is the child's own `PATH`; the record's
+  `spawner.path` is the spawner's, recorded only when the spawner launched it, for resuming
+  the spawner.
 - **The installed plugin.** Each turn compares the ticket-workflow plugin installed in
   `agy`'s config (`~/.gemini/config/plugins/ticket-workflow`, the global install #374
   decided on) with the current one (the spawner's `CLAUDE_TICKET_WORKFLOW_ROOT`, or
