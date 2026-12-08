@@ -189,6 +189,9 @@ denied "gh then a variable inside a shell's -c, the \$ before a closing quote" "
 denied "gh then a variable inside a shell's -c, the \$ escaped in double quotes" "bash -c \"gh \\\$\"a"
 denied "an ANSI-C quote built by escapes inside a shell's -c" "bash -c g\\\$\\'h\\'\\ api"
 denied "an ANSI-C hex escape built by escapes inside a shell's -c" "bash -c \\\$\\'\\\\x67h\\'\\ api"
+# An empty quoted command word is no command a guard can name.
+passed "an empty quoted command word" "'' 'highlight-gh-api'"
+denied "gh api after an empty quoted command word" "'' gh api -X PUT repos/o/r/pulls/5/merge"
 denied 'gh api on a second line, after an empty one' $'\n'"gh api -X PUT repos/o/r/pulls/5/merge"
 denied 'gh split by a line continuation' "g\\"$'\n'"h api -X PUT repos/o/r/pulls/5/merge"
 # An ANSI-C numeric escape can spell any letter, and only a shell reads one
@@ -318,6 +321,8 @@ record deny 'hook: a tool call that is not an object, saying api' \
 nojq="$tmp/nojq"
 mkdir -p "$nojq"
 for tool in bash cat; do ln -s "$(command -v "$tool")" "$nojq/$tool"; done
+record allow 'hook: an empty quoted command word gets no opinion' \
+	"$(decision "$(run_hook h1 "$(payload "'' 'highlight-gh-api'")")")"
 record deny 'hook: no jq, a payload that says api is denied' "$(decision "$(run_hook h1 "$(payload "$merge")" "$nojq")")"
 record 0 'hook: no jq, still exits 0' "$(cat "$tmp/status")"
 record allow 'hook: no jq, a payload with no api in it passes' \

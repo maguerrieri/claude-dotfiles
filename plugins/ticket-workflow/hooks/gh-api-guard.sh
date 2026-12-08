@@ -60,7 +60,7 @@ PreToolUse)
 		*'"CommandLine"'*) rest=${input#*\"CommandLine\"} ;;
 		esac
 		case $rest in
-		*[Aa][Pp][Ii]*) printf '%s\n' '{"decision":"deny","reason":"gh-api-guard (ticket-workflow, #447): this call couldn'"'"'t be checked (no working jq), and in a pr-notifier runner turn a gh api call runs only once checked."}' ;;
+		*[Aa][Pp][Ii]*) printf '%s\n' '{"decision":"deny","reason":"gh-api-guard (ticket-workflow, #447): this call couldn'"'"'t be checked (no working jq, or jq couldn'"'"'t read the call), and in a pr-notifier runner turn a gh api call runs only once checked."}' ;;
 		esac
 		exit 0
 	fi

@@ -287,7 +287,7 @@ def compound_verdict($why):
 # one of them is caught by its words (gh, then api); classify_words catches
 # one that a word carries as shell text (bash -c 'gh api …', or 'gh $a …').
 def runs_commands:
-	(split("/") | last | ascii_downcase) as $cmd
+	(split("/") | last // "" | ascii_downcase) as $cmd
 	| any("sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "exec", "command", "builtin", "env",
 		"nice", "nohup", "time", "timeout", "xargs", "sudo", "doas", "su", "script"; . == $cmd);
 
