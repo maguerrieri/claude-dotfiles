@@ -442,26 +442,63 @@ script_rules() { # script_rules <handle>: an allow rule per ticket-workflow scri
 	done
 }
 
-turn_path() { # turn_path <handle>: the PATH it launched with, then any of this caller's entries it lacks
-	# Absolute entries only, each once, as the notifier's resume_path merges a
-	# Claude session's: a launch record from before #398 has none, so its
-	# turns keep the caller's PATH. Nothing printed means the caller's too.
-	jq -r --arg b "${PATH:-}" '[((.path // "") | strings), $b] | map(split(":")[]) | map(select(startswith("/")))
-		| reduce .[] as $e ([]; if any(.[]; . == $e) then . else . + [$e] end) | join(":")' "$(record "$1")" 2>/dev/null
+turn_path() { # turn_path <handle>: the PATH it launched with, then any of this caller's entries it lacks, less what a turn could write to
+	# As the notifier's resume_path merges a Claude session's. The caller's
+	# entries pass the same check as the recorded ones, every turn: a
+	# spawner's wake would otherwise bring back an entry its launch left out.
+	# A launch record from before #398 has no PATH, so its turns get the
+	# caller's alone. Nothing printed (no entry left, or a record it can't
+	# read) refuses the turn (cmd_turn): an empty PATH would have the exec
+	# search the turn's directory, which a turn writes.
+	local f dir p
+	f=$(record "$1")
+	dir=$(jq -r '.dir // empty | strings' "$f" 2>/dev/null) && [ -n "$dir" ] || return 0
+	p=$(jq -r '.path // empty | strings' "$f" 2>/dev/null) || return 0
+	safe_path "$dir" "$p:${PATH:-}"
 }
 
-launch_path() { # launch_path <dir>: this caller's PATH less each entry a turn could write to
+launch_path() { safe_path "$1" "${PATH:-}"; } # launch_path <dir>: this caller's PATH less what a turn could write to
+
+safe_path() { # safe_path <dir> <path>: <path>'s absolute directories, each once, less each one a turn could write to
 	# That is one under the launch directory or a temporary one (agy's
 	# sandboxed terminal writes both), where a program a turn left would run in
-	# place of a rule-allowed one, such as command(git), on every later turn
-	# (#398's self-review). Every other entry stays as it is; turn_path
-	# drops relative ones and repeats.
-	jq -nr --arg p "${PATH:-}" --arg d "$1" --arg t "${TMPDIR:-}" '
-		[$d, $t, "/tmp", "/var/tmp"] | map(select(startswith("/")) | rtrimstr("/") | select(. != ""))
-		| (. + map("/private" + .)) as $no
-		| $p | split(":")
-		| map(select(. as $e | any($no[]; . as $n | $e == $n or ($e | startswith($n + "/"))) | not))
-		| join(":")' 2>/dev/null
+	# place of a rule-allowed one, such as command(git), on a later turn
+	# (#398's self-review). An entry is checked as written and by its real
+	# path, against each such place as given, in its /private form and by its
+	# real path, so a symlink, a .. or macOS's /tmp and /var can't carry one
+	# past the check. A real path is /bin/pwd's, which names each directory
+	# as the disk does: bash's own pwd -P keeps the case it was given, which
+	# a case-insensitive disk (macOS's default) would let past. An entry
+	# that isn't a directory yet is left out, since a turn might make it one
+	# somewhere it writes, as is a relative one.
+	local d=$1 rest=$2: e r n bad out= seen=:
+	local no
+	no=()
+	for n in "$d" "${TMPDIR:-}" /tmp /var/tmp; do
+		case $n in /*) ;; *) continue ;; esac
+		one_line "$n" || continue
+		while [ "${n%/}" != "$n" ]; do n=${n%/}; done
+		[ -n "$n" ] || continue
+		no+=("$n" "/private$n")
+		r=$(cd -P "$n" 2>/dev/null && /bin/pwd -P) && no+=("$r")
+	done
+	while [ -n "$rest" ]; do
+		e=${rest%%:*}
+		rest=${rest#*:}
+		case $e in /*) ;; *) continue ;; esac
+		one_line "$e" || continue
+		case $seen in *":$e:"*) continue ;; esac
+		seen=$seen$e:
+		[ -d "$e" ] || continue
+		r=$(cd -P "$e" 2>/dev/null && /bin/pwd -P) || continue
+		bad=
+		for n in "${no[@]}"; do
+			case $e in "$n" | "$n"/*) bad=1 ;; esac
+			case $r in "$n" | "$n"/*) bad=1 ;; esac
+		done
+		[ -n "$bad" ] || out=${out:+$out:}$e
+	done
+	printf '%s' "$out"
 }
 
 refuse_in_turn() { # refuse_in_turn <what>: a command an Antigravity turn's own calls may never run
@@ -744,7 +781,7 @@ cmd_deliver() {
 }
 
 cmd_turn() {
-	local h=${1:-} d prompt conv settings pt dir args rc result err sp cfg out wrc word pending=no started n input tries cur changes hf
+	local h=${1:-} d prompt conv settings pt tp dir args rc result err sp cfg out wrc word pending=no started n input tries cur changes hf
 	refuse_in_turn turn
 	[ $# -eq 1 ] && known "$h" || exit 1
 	d=$state/$h
@@ -806,6 +843,12 @@ Session handle: $h"
 	# size. A turn never starts without it.
 	input=$(printf '%s' "$prompt" | jq -Rsc '{event: "user", message: {role: "user", content: .}}') && [ -n "$input" ] ||
 		{ log "$h" "turn-refused reason=unserializable-prompt"; exit 1; }
+	# Its PATH (turn_path), worked out before it starts: with no entry left,
+	# an empty PATH would have the exec below search its directory, which a
+	# turn writes, so a program left there would run outside the sandbox
+	# (the push's code review on #398).
+	tp=$(turn_path "$h")
+	[ -n "$tp" ] || { log "$h" "turn-refused reason=no-safe-path"; exit 1; }
 	pt=$(jq -r '.print_timeout // 3600' "$(record "$h")")
 	# gh api only while #447's guard is installed and current (gh_guard, the
 	# owner's decision on #408): the guard denies every gh api call but the
@@ -831,11 +874,9 @@ Session handle: $h"
 	# stdin.
 	args=(-p '' --input-format stream-json --output-format stream-json --print-timeout "${pt}s" --settings "$settings")
 	[ -z "$conv" ] || args+=(--conversation "$conv")
-	local env_cmd=(env) v p
+	local env_cmd=(env) v
 	for v in "${session_vars[@]}" "${turn_unset_vars[@]}"; do env_cmd+=(-u "$v"); done
-	env_cmd+=("PR_NOTIFIER_AGY_TURN=$h") # refuse_in_turn
-	p=$(turn_path "$h")
-	[ -z "$p" ] || env_cmd+=("PATH=$p")
+	env_cmd+=("PR_NOTIFIER_AGY_TURN=$h" "PATH=$tp") # refuse_in_turn; turn_path
 	# agy's own print timeout ends the turn; a hard stop five minutes past it
 	# keeps a hung agy from holding the conversation for good. Every step
 	# execs, so the pid sh writes to the lock is agy's own (holder_live).

@@ -2499,10 +2499,12 @@ deliver_harness() { # deliver_harness <key>: another harness's session, through 
 	# (Claude's drop re-reads a fresh row for the same reason) holds the
 	# wake; one that is back clears it.
 	# Only a PR with something held for it (an event or a wait's end) has its
-	# directory checked, and its clock runs only while that lasts: another
-	# subscription's missing directory holds neither a message nor another
-	# PR's events, and its own drop comes with its next event, as a Claude
-	# session's comes with its next wake.
+	# directory checked, and its clock runs only while that lasts: a
+	# subscription with nothing held holds neither a message nor another
+	# PR's events, however long its directory is gone, and its own drop
+	# comes with its next event, as a Claude session's comes with its next
+	# wake. One with something held does hold the whole wake, messages and
+	# other PRs' events included, as any hold does, for dir_grace at most.
 	local ref dir held since missing=
 	jq -r --arg s "$key" --slurpfile st "$work_state" '
 		[($st[0].pending[$s].events // [])[] | .pr | strings] as $held

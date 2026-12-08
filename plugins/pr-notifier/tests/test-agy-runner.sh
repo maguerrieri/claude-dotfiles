@@ -621,38 +621,84 @@ record 'none|check|<unset>' 'no spawner: no turn-end wake, and a pending wake go
 
 # The PATH it launched with (#398): every turn runs under it, then any of its
 # caller's entries it lacks, so a turn a check starts, with no spawner alive,
-# runs as the first one did, not under the launchd job's PATH.
-dedup() { printf '%s' "$1" | awk -v RS=: '/^\// && !seen[$0]++' | paste -sd: -; } # a PATH's absolute entries, each once
+# runs as the first one did, not under the launchd job's PATH. Only
+# directories count, so the entries only one caller has are system
+# directories that exist on macOS and Linux alike and are on no PATH, and
+# never under the scratch directory, which is a temporary one.
+dedup() { # a PATH's absolute directories, each once, less a temporary directory's, which the runner leaves out too
+	local t=${TMPDIR:-/tmp}
+	t=${t%/}
+	printf '%s' "$1" | awk -v RS=: '/^\// && !seen[$0]++' | while IFS= read -r e; do
+		case $e in /tmp | /tmp/* | /private/tmp | /private/tmp/* | /var/tmp | /var/tmp/* | /private/var/tmp | /private/var/tmp/* | "$t" | "$t"/* | "$tmp" | "$tmp"/*) continue ;; esac
+		[ -d "$e" ] && printf '%s\n' "$e"
+	done | paste -sd: -
+}
 agy_path() { sed -n 's/^PATH=//p' "$STUB/agy.env.$1"; } # agy_path <n>: the nth turn's PATH
+lp=/usr/share # an entry only the launching session has
+jp=/etc       # and one only a later turn's caller has
 reset
-h=$(PATH="/launch/bin:$PATH" launch)
-record "/launch/bin:$PATH" 'launch records the launching PATH' "$(rec "$h" '.path')"
-record "$(dedup "/launch/bin:$PATH")" 'and the first turn runs under it' "$(agy_path 1)"
+h=$(PATH="$lp:/no/such/dir:$PATH" launch)
+record "$(dedup "$lp:$PATH")" 'launch records the launching PATH, its directories alone' "$(rec "$h" '.path')"
+record "$(dedup "$lp:$PATH")" 'and the first turn runs under it' "$(agy_path 1)"
 release 1
 settled "$h" 1
-printf 'a wake' | PATH="/job/bin:/usr/bin:/bin:relative/bin:$PATH" bash "$runner" deliver "$h" >/dev/null
-record "$(dedup "/launch/bin:$PATH:/job/bin")" "a later turn's caller (a check, say): its new absolute entries come after" "$(agy_path 2)"
+printf 'a wake' | PATH="$jp:/usr/bin:/bin:relative/bin:$PATH" bash "$runner" deliver "$h" >/dev/null
+record "$(dedup "$lp:$PATH:$jp")" "a later turn's caller (a check, say): its new absolute entries come after" "$(agy_path 2)"
 release 2
 settled "$h" 2
 jq 'del(.path)' "$state/$h/record.json" >"$tmp/rec" && mv "$tmp/rec" "$state/$h/record.json"
-printf 'a wake' | PATH="/job/bin:$PATH" bash "$runner" deliver "$h" >/dev/null
-record "$(dedup "/job/bin:$PATH")" 'a launch record from before #398, with no PATH: the caller'"'"'s' "$(agy_path 3)"
+printf 'a wake' | PATH="$jp:/tmp:$PATH" bash "$runner" deliver "$h" >/dev/null
+record "$(dedup "$jp:$PATH")" 'a launch record from before #398, with no PATH: the caller'"'"'s, less the same entries' "$(agy_path 3)"
 release 3
 settled "$h" 3
 # Less each entry a turn could write to (#398's self-review): one under its
 # launch directory or a temporary one, where a program a turn left would run
 # in place of a rule-allowed one on every later turn.
 reset
-td=${TMPDIR:-/tmp}
-td=${td%/}
-h=$(PATH="$ws/bin:/tmp/x/bin:/private/tmp/y:$td/z:/var/tmp:/launch/bin:$PATH" launch)
-record "/launch/bin:$PATH" 'launch records none of its directory'"'"'s entries, nor a temporary directory'"'"'s' "$(rec "$h" '.path')"
+mkdir -p "$ws/bin" "$tmp/t/z"
+h=$(TMPDIR=$tmp/t/ PATH="$ws/bin:/tmp:/private/tmp:$tmp/t/z:/var/tmp:$lp:$PATH" launch)
+record "$(dedup "$lp:$PATH")" 'launch records none of its directory'"'"'s entries, nor a temporary directory'"'"'s' "$(rec "$h" '.path')"
 release 1
 settled "$h" 1
-printf 'a wake' | PATH="/job/bin:$PATH" bash "$runner" deliver "$h" >/dev/null
-record "$(dedup "/launch/bin:$PATH:/job/bin")" 'so a later turn a check starts runs under none of them' "$(agy_path 2)"
+printf 'a wake' | PATH="$jp:$PATH" bash "$runner" deliver "$h" >/dev/null
+record "$(dedup "$lp:$PATH:$jp")" 'so a later turn a check starts runs under none of them' "$(agy_path 2)"
 release 2
 settled "$h" 2
+# Nor does a turn its caller's (the push's security review): a spawner's wake
+# would bring back an entry its launch left out.
+printf 'a wake' | PATH="$ws/bin:/tmp:$jp:$PATH" bash "$runner" deliver "$h" >/dev/null
+record "$(dedup "$lp:$PATH:$jp")" 'a later turn runs under none of its caller'"'"'s either' "$(agy_path 3)"
+release 3
+settled "$h" 3
+# Checked by real path too, so a .., a symlink or a spelling can't carry one
+# past it. The symlink is caught by its real path alone on macOS, whose
+# scratch directory isn't under /tmp once TMPDIR names another; on Linux
+# /tmp's rule catches it as well. The .. is caught by its real path alone on
+# both. /VAR/TMP is /var/tmp on macOS's case-insensitive disk, where only
+# /bin/pwd's real path names it so (bash's pwd -P keeps the case given); on
+# Linux it names nothing.
+reset
+mkdir -p "$ws/bin" "$tmp/t"
+ln -s "$ws" "$tmp/link"
+h=$(TMPDIR=$tmp/t PATH="$tmp/link/bin:$lp/../../tmp:/VAR/TMP:$lp:$PATH" launch)
+record "$(dedup "$lp:$PATH")" 'launch records no entry whose real path is its directory or a temporary one' "$(rec "$h" '.path')"
+release 1
+settled "$h" 1
+rm -f "$tmp/link"
+# A turn with no entry left is refused before it starts (the push's code
+# review): an empty PATH would have its exec search its directory, which a
+# turn writes, so a perl left there would run. Its caller's PATH here is
+# only a temporary directory holding the tools the runner needs.
+mkdir -p "$tmp/tools"
+ln -sf /bin/* /usr/bin/* "$(command -v jq)" "$tmp/tools/" 2>/dev/null
+printf '#!/bin/sh\n: >"%s"\n' "$tmp/planted-ran" >"$ws/perl"
+chmod +x "$ws/perl"
+jq '.path = ""' "$state/$h/record.json" >"$tmp/rec" && mv "$tmp/rec" "$state/$h/record.json"
+printf 'a wake' | TMPDIR=$tmp/ PATH=$tmp/tools bash "$runner" turn "$h" >/dev/null 2>&1
+rc=$?
+record '1|yes|no|no' 'a turn with no PATH entry left is refused, and runs nothing from its directory' \
+	"$rc|$(grep -q 'turn-refused reason=no-safe-path' "$state/$h/runner.log" && echo yes || echo no)|$([ -e "$tmp/planted-ran" ] && echo yes || echo no)|$([ -e "$STUB/agy.env.2" ] && echo yes || echo no)"
+rm -rf "$tmp/tools" "$ws/perl"
 
 # --- a turn print mode cut off (#418) -----------------------------------------------
 
