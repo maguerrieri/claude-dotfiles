@@ -31,6 +31,16 @@
 # the command line: the gh api calls inside a script the turn may run (the
 # workflow's own, by their rules) aren't its to judge.
 #
+# What it must judge is what agy's command(gh api) rule could grant: a
+# command, alone or as one part of a chain, whose words read as gh api once
+# quoting is taken out and ANSI-C escapes decoded. gh api reached only when
+# the shell runs the line (a variable's value, eval, xargs, a shell's -c or
+# another wrapper) isn't gh api to that rule: no rule of the runner's grants
+# such a command, so it goes to agy's reviewers like any other the allow
+# list doesn't cover. The guard denies the plainer of those too (bash -c
+# 'gh api …', gh then a variable), as mistakes a child might make, but it
+# doesn't try to catch every spelling.
+#
 # Two modes, by --arg mode:
 #   hook      input: Antigravity's PreToolUse payload. Output: the deny
 #             object, or nothing for no opinion.
@@ -163,7 +173,7 @@ def judge_api:
 	  else $p.pos[0] as $ep
 	  | ($p.fields | map(.key)) as $ks
 	  | ($p.methods[0] // (if ($p.fields | length) > 0 then "POST" else "GET" end) | ascii_upcase) as $m
-	  | ($ep | sub("^/+"; "") | ascii_downcase) as $lc
+	  | ($ep | sub("\\A/+"; "") | ascii_downcase) as $lc
 	  | if ($ep | test("://")) then verdict("deny"; "its endpoint is a URL")
 	    elif ($lc | test("\\Agraphql([/?#]|\\z)")) then
 		if $ep != "graphql" then verdict("deny"; "it reaches GraphQL as \($ep | tojson), not as graphql")
@@ -206,17 +216,33 @@ def judge_api:
 # macOS's disk finds GH as gh.
 def is_gh: ascii_downcase | . == "gh" or endswith("/gh");
 
-# Text with its quoting taken out, lower-cased: the $ that opens an ANSI-C
-# or locale quote ($'…', $"…"), every quote mark and every backslash. To a
-# shell, g''h, $'gh' and G\H are all letters.
-def dequoted: gsub("\\$(?=['\"])"; "") | gsub("[\"'\\\\]"; "") | ascii_downcase;
+# A number from its digits in base $base (hex or octal).
+def digits_in($base): ascii_downcase | explode | reduce .[] as $d (0; . * $base + (if $d >= 97 then $d - 87 else $d - 48 end));
+
+# The text an ANSI-C quote's body ($'…') stands for, as bash and zsh read
+# it, as far as letters go: \xHH, \uHHHH, \UHHHHHHHH and \NNN (octal) become
+# their characters. Any other escape keeps its letter, as dequoted leaves it.
+def ansi_c:
+	gsub("\\\\x(?<h>[0-9A-Fa-f]{1,2})"; [.h | digits_in(16)] | implode)
+	| gsub("\\\\u(?<h>[0-9A-Fa-f]{1,4})"; [.h | digits_in(16)] | implode)
+	| gsub("\\\\U(?<h>[0-9A-Fa-f]{1,8})"; [.h | digits_in(16)] | implode)
+	| gsub("\\\\(?<o>[0-7]{1,3})"; [.o | digits_in(8)] | implode);
+
+# Text with its quoting taken out, lower-cased: a backslash-newline (a line
+# continuation), an ANSI-C quote ($'…', its escapes read as ansi_c does),
+# the $ that opens a locale quote ($"…"), every quote mark and every
+# backslash. To a shell, g''h, $'gh', $'\x67h', g\⏎h and G\H are all letters.
+def dequoted:
+	gsub("\\\\\n"; "")
+	| gsub("\\$'(?<q>(?:[^'\\\\]|\\\\[\\s\\S])*)'"; .q | ansi_c)
+	| gsub("\\$(?=\")"; "") | gsub("[\"'\\\\]"; "") | ascii_downcase;
 
 # Whether shell text this can't read word by word may run gh api: gh as a
 # word (alone or at the end of a path), once dequoted, followed anywhere by
 # api, a $ or a backquote, since a variable or a substitution can hold api.
 # A word that merely holds the letters (highlight-api) isn't gh. Taking
 # every quote out can run two words together, which errs toward a deny.
-def may_run_gh_api: dequoted | test("(^|[^a-z0-9_.+-])gh[^a-z0-9_.+-][\\s\\S]*(api|[$`])");
+def may_run_gh_api: dequoted | test("(^|[^a-z0-9_.+-])gh(?![a-z0-9_.+-])[\\s\\S]*(api|[$`])");
 
 # A command line this can't read as one plain command (shell_words' $why):
 # a chain, a pipe, a second line, a substitution, a redirect. agy checks
@@ -258,10 +284,13 @@ def classify_words($w):
 # up to its first && it must read as the two words cd <dir>, and after it as
 # one plain command, which is judged as one, except that a gh api call is
 # never compound: it names its repo in its path, so it never needs the cd.
-# Anything else goes to compound_verdict.
+# Anything else goes to compound_verdict. A line whose letters, once
+# dequoted, don't hold both gh and api can't be read as gh api, so it gets
+# no opinion before the parse, which costs more on a long line.
 def classify:
 	. as $line
-	| shell_words as $sw
+	| if ($line | dequoted | contains("gh") and contains("api") | not) then verdict("pass"; "not a gh api call")
+	  else shell_words as $sw
 	| if $sw.err == null then classify_words($sw.words)
 	  else ($line | capture("\\A(?<left>[^&]*)&&(?<right>[\\s\\S]*)\\z") // null) as $cd
 	  | (if $cd == null then null else [($cd.left | shell_words | .words), ($cd.right | shell_words | .words)] end) as $p
@@ -270,6 +299,7 @@ def classify:
 			verdict("deny"; "a gh api call is never compound, cd <dir> && included: run it alone, starting gh api, with its repo in its path")
 		else classify_words($p[1]) end
 	    else $line | compound_verdict($sw.err) end
+	  end
 	  end;
 
 def guide:
@@ -296,9 +326,12 @@ else
 			{decision: "deny", reason: "gh-api-guard (ticket-workflow, #447): this call has no tool call where the guard reads one (toolCall), so a gh api call in it can't be checked."}
 		else empty end
 	else .toolCall as $t
-	| if ($t.name // "") != "run_command" then empty
-	  else $t.args.CommandLine as $cmd
-	  | if $cmd == null then
+	| ($t.args | if type == "object" then .CommandLine else null end) as $cmd
+	# A call that carries a command line is judged whatever its tool's name,
+	# so a renamed run_command can't pass unread; another tool carries none.
+	| if ($t.name // "") != "run_command" and $cmd == null then empty
+	  else
+	    if $cmd == null then
 		# No command line where the guard reads one (an agy that renamed
 		# the field, say): fail closed on a call that says api anywhere,
 		# as the hook does without jq.

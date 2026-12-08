@@ -942,7 +942,10 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   includes any compound command that runs `gh api`: `agy` matched each command of a chain
   against its rules on its own (#447's probe: an `ask` rule on `touch` refused the second
   half of `echo … && touch …`), so a chain of `gh api` calls might pass `command(gh api)`
-  part by part. A deny blocks that call alone: the turn goes on, with
+  part by part. It reads a command line as that rule could (quoting taken out, ANSI-C
+  escapes decoded). A `gh api` that only running the line reveals (a variable's value,
+  `eval`, `xargs`) is no call the rule grants, so it goes to `agy`'s reviewers like any
+  command the allow list doesn't cover. A deny blocks that call alone: the turn goes on, with
   the guard's reason as the call's result, and ends `ok` (tested on agy 1.5.20, #447). A
   hook that exits non-zero or prints something other than its JSON blocks its call too,
   but `agy` loads an install whose `hooks.json` doesn't parse with no hooks at all, so

@@ -173,6 +173,12 @@ denied 'ANSI-C quoting inside a word, alone' "gh ap\$'i' -X PUT repos/o/r/pulls/
 denied 'locale quoting in a chain' "echo x; gh \$\"api\" -X PUT repos/o/r/pulls/5/merge"
 denied 'api from a variable in a chain' 'a=api; gh $a -X PUT repos/o/r/pulls/5/merge'
 denied 'api from a substitution' 'gh $(echo api) -X PUT repos/o/r/pulls/5/merge'
+denied 'api from a variable right after gh' "a=' api'; gh\$a -X PUT repos/o/r/pulls/5/merge"
+denied 'api in ANSI-C hex escapes' "gh \$'\\x61pi' -X PUT repos/o/r/pulls/5/merge"
+denied 'api in ANSI-C octal escapes' "gh \$'\\141pi' -X PUT repos/o/r/pulls/5/merge"
+denied 'gh in ANSI-C hex escapes' "\$'\\x67h' api -X PUT repos/o/r/pulls/5/merge"
+denied 'gh in ANSI-C unicode escapes, in a chain' "true && \$'\\u0067\\u0068' api -X PUT repos/o/r/pulls/5/merge"
+denied 'gh split by a line continuation' "g\\"$'\n'"h api -X PUT repos/o/r/pulls/5/merge"
 denied 'gh in capitals' 'GH api -X PUT repos/o/r/pulls/5/merge'
 denied 'api in capitals' 'gh API -X PUT repos/o/r/pulls/5/merge'
 denied 'gh in capitals, by a path' '/opt/homebrew/bin/Gh api user'
@@ -209,6 +215,8 @@ passed 'a pipe that names api in a word' 'cat /w/api.md | grep ghost'
 passed "a git commit message that names gh api, given inline" "git -C /w commit -m 'gh api guard'"
 passed 'a script of the workflow, run by bash' "bash /x/scripts/owner-review.sh request https://github.com/o/r/pull/5"
 passed 'an empty command' ''
+passed 'an ANSI-C quote that holds no gh api' "git -C /w commit -m \$'a\\nb'"
+passed 'a long line with no gh api' "git -C /w commit -m '$(printf '%060000d' 0)'"
 
 # --- The hook --------------------------------------------------------------------
 # An Antigravity PreToolUse payload for a run_command with <command line>.
@@ -250,7 +258,12 @@ record allow 'hook: a git command in a runner turn' "$(decision "$(run_hook h1 "
 out=$(run_hook "" "$(payload "$merge")")
 record allow 'hook: outside a runner turn, no opinion (the runner grants gh api only in one)' "$(decision "$out")"
 record 0 'hook: exits 0 outside a turn' "$(cat "$tmp/status")"
-record allow 'hook: another tool' "$(decision "$(run_hook h1 "$(payload "$merge" write_to_file)")")"
+record allow 'hook: another tool, whose text names gh api' \
+	"$(decision "$(run_hook h1 '{"toolCall":{"name":"write_to_file","args":{"TargetFile":"/w/x.md","CodeContent":"gh api -X PUT repos/o/r/pulls/5/merge"}}}')")"
+record deny 'hook: a renamed tool that carries a command line (an agy that renamed run_command)' \
+	"$(decision "$(run_hook h1 "$(payload "$merge" RunCommand)")")"
+record deny 'hook: a tool with no name that carries a command line' \
+	"$(decision "$(run_hook h1 '{"toolCall":{"args":{"CommandLine":"gh api -X PUT repos/o/r/pulls/5/merge"}}}')")"
 record allow 'hook: a payload with no command line and no api in it' \
 	"$(decision "$(run_hook h1 '{"toolCall":{"name":"run_command","args":{"command":"ls"}}}')")"
 record deny 'hook: a payload whose command line is under another name, saying api (an agy that renamed it)' \

@@ -162,7 +162,10 @@ an option it doesn't know, and any command that runs `gh api` and isn't one
 plain command: a pipe, a chain (`cd <worktree> && …` included), a redirect,
 a heredoc, a variable, a `$(…)`, or `gh` run by its path, after a variable
 (`GH_HOST=… gh api …`), through another command or inside one's argument
-(`bash -c '…'`). A deny stops only that call, and your turn goes on: your
+(`bash -c '…'`). It reads the command line only, so a `gh api` that only the
+shell's run of a line would reveal (a variable's value, `eval`, `xargs`)
+isn't one your allow list grants either: your harness's reviewers see it
+like any other command the list doesn't cover. A deny stops only that call, and your turn goes on: your
 harness hands you the guard's reason as the call's result (tested on agy
 1.5.20, #447). Don't retry a denied call in another form. What it was for
 is the owner's, or a Claude Code session's, to do, so say so in your
@@ -184,7 +187,7 @@ and on, one call each, until a page comes back short. The newest Copilot
 review, say:
 
 ```
-gh api 'repos/<owner>/<repo>/pulls/<pr>/reviews?per_page=100' --jq '[.[] | select(.user.login=="copilot-pull-request-reviewer[bot]")] | sort_by(.submitted_at) | last // empty | {id, submitted_at, commit_id, body}'
+gh api 'repos/<owner>/<repo>/pulls/<pr>/reviews?per_page=100' --jq '[.[] | select(.user.login=="copilot-pull-request-reviewer[bot]")] | sort_by(.submitted_at) | last // empty | {id, submitted_at, commit_id, body: ((.body // "") | gsub("<picture>(?:.|\n)*?alt=\"(?<a>[^\"]*)\"(?:.|\n)*?</picture>"; "[\(.a)]"))}'
 ```
 
 Write a thread's reply to a file first (*Every body goes in a file*) and
