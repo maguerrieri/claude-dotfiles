@@ -179,6 +179,20 @@ denied 'api in ANSI-C octal escapes' "gh \$'\\141pi' -X PUT repos/o/r/pulls/5/me
 denied 'gh in ANSI-C hex escapes' "\$'\\x67h' api -X PUT repos/o/r/pulls/5/merge"
 denied 'gh in ANSI-C unicode escapes, in a chain' "true && \$'\\u0067\\u0068' api -X PUT repos/o/r/pulls/5/merge"
 denied 'gh split by a line continuation' "g\\"$'\n'"h api -X PUT repos/o/r/pulls/5/merge"
+# An ANSI-C numeric escape can spell any letter, and only a shell reads one
+# right (its quoting, comments and escapes), so a line holding one counts as
+# one that may run gh api.
+denied "an inert \$' before gh in escapes" "echo '\$' && \$'\\x67h' api -X PUT repos/o/r/pulls/5/merge"
+denied "an inert \$' in double quotes before api in escapes" "echo \"\$'\" && gh \$'\\x61pi' -X PUT repos/o/r/pulls/5/merge"
+denied 'octal escapes past 377, which wrap' "gh \$'\\541pi' -X PUT repos/o/r/pulls/5/merge"
+denied 'a NUL escape that ends its quote' "g\$'\\0'h api -X PUT repos/o/r/pulls/5/merge"
+denied 'an ANSI-C numeric escape on a line with no gh or api in letters' "printf %s \$'\\x1b'"
+# A backslash-newline ends a line after a comment or an escaped backslash.
+denied 'gh api after a comment that ends in a backslash' "# a\\"$'\n'"gh api -X PUT repos/o/r/pulls/5/merge"
+denied 'gh api after an escaped backslash at the end of a line' "echo a\\\\"$'\n'"gh api -X PUT repos/o/r/pulls/5/merge"
+# gh, then a variable, with no api anywhere on the line.
+denied 'gh then a variable, no api in letters' 'gh $a -X PUT repos/o/r/pulls/5/merge'
+denied "gh then a variable inside a shell's -c, no api in letters" "bash -c 'gh \$a -X PUT repos/o/r/pulls/5/merge'"
 denied 'gh in capitals' 'GH api -X PUT repos/o/r/pulls/5/merge'
 denied 'api in capitals' 'gh API -X PUT repos/o/r/pulls/5/merge'
 denied 'gh in capitals, by a path' '/opt/homebrew/bin/Gh api user'

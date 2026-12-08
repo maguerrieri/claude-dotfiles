@@ -17,7 +17,8 @@
 # request body (--input); a header, a host or an option this doesn't know; a
 # compound command that names gh api (see compound_verdict); gh api run
 # through another command, by a path, or inside another command's argument
-# (bash -c '…'); and anything it can't parse. A command it judges is parsed
+# (bash -c '…'); a line it can't read that holds an ANSI-C quote with a
+# numeric escape; and anything it can't parse. A command it judges is parsed
 # as a shell would parse it, and only a command it can parse completely is
 # judged at all: any shell syntax beyond words, quotes and backslashes (a
 # pipe, a redirect, a substitution, a glob, a variable) makes it a command
@@ -33,7 +34,11 @@
 #
 # What it must judge is what agy's command(gh api) rule could grant: a
 # command, alone or as one part of a chain, whose words read as gh api once
-# quoting is taken out and ANSI-C escapes decoded. gh api reached only when
+# quoting is taken out. Whether that rule decodes an ANSI-C quote's escapes
+# ($'\x67h') is untested, so a line this can't read that holds a numeric
+# one, which can spell any letter, counts as one that may run gh api: this
+# doesn't decode them, since only a shell's own read of the line (its
+# quoting, comments and escapes) gets them right. gh api reached only when
 # the shell runs the line (a variable's value, eval, xargs, a shell's -c or
 # another wrapper) isn't gh api to that rule: no rule of the runner's grants
 # such a command, so it goes to agy's reviewers like any other the allow
@@ -216,33 +221,32 @@ def judge_api:
 # macOS's disk finds GH as gh.
 def is_gh: ascii_downcase | . == "gh" or endswith("/gh");
 
-# A number from its digits in base $base (hex or octal).
-def digits_in($base): ascii_downcase | explode | reduce .[] as $d (0; . * $base + (if $d >= 97 then $d - 87 else $d - 48 end));
+# Text with its quoting taken out, lower-cased: the $ that opens an ANSI-C
+# or locale quote ($'…', $"…"), every quote mark and every backslash. To a
+# shell, g''h, $'gh' and G\H are all letters.
+def dequoted: gsub("\\$(?=['\"])"; "") | gsub("[\"'\\\\]"; "") | ascii_downcase;
 
-# The text an ANSI-C quote's body ($'…') stands for, as bash and zsh read
-# it, as far as letters go: \xHH, \uHHHH, \UHHHHHHHH and \NNN (octal) become
-# their characters. Any other escape keeps its letter, as dequoted leaves it.
-def ansi_c:
-	gsub("\\\\x(?<h>[0-9A-Fa-f]{1,2})"; [.h | digits_in(16)] | implode)
-	| gsub("\\\\u(?<h>[0-9A-Fa-f]{1,4})"; [.h | digits_in(16)] | implode)
-	| gsub("\\\\U(?<h>[0-9A-Fa-f]{1,8})"; [.h | digits_in(16)] | implode)
-	| gsub("\\\\(?<o>[0-7]{1,3})"; [.o | digits_in(8)] | implode);
+# The ways to read shell text's letters without knowing its quoting: with
+# each backslash-newline joined, as a line continuation (g\⏎h is gh), and
+# with it kept, since after a comment or an escaped backslash it ends a
+# line (# a\⏎gh api …). Each is dequoted.
+def readings: [gsub("\\\\\n"; ""), .] | map(dequoted);
 
-# Text with its quoting taken out, lower-cased: a backslash-newline (a line
-# continuation), an ANSI-C quote ($'…', its escapes read as ansi_c does),
-# the $ that opens a locale quote ($"…"), every quote mark and every
-# backslash. To a shell, g''h, $'gh', $'\x67h', g\⏎h and G\H are all letters.
-def dequoted:
-	gsub("\\\\\n"; "")
-	| gsub("\\$'(?<q>(?:[^'\\\\]|\\\\[\\s\\S])*)'"; .q | ansi_c)
-	| gsub("\\$(?=\")"; "") | gsub("[\"'\\\\]"; "") | ascii_downcase;
+# Whether shell text holds an ANSI-C quote ($'…') with a numeric escape
+# (\x, \u, \U or octal), which can spell any letter, gh and api included,
+# in ways only a shell's own read of the line gets right. This doesn't
+# decode them: a line holding one counts as one that may run gh api.
+def numeric_escape: test("\\$'") and test("\\\\([xuU]|[0-7])");
 
-# Whether shell text this can't read word by word may run gh api: gh as a
-# word (alone or at the end of a path), once dequoted, followed anywhere by
-# api, a $ or a backquote, since a variable or a substitution can hold api.
-# A word that merely holds the letters (highlight-api) isn't gh. Taking
-# every quote out can run two words together, which errs toward a deny.
-def may_run_gh_api: dequoted | test("(^|[^a-z0-9_.+-])gh(?![a-z0-9_.+-])[\\s\\S]*(api|[$`])");
+# Whether shell text this can't read word by word may run gh api: an ANSI-C
+# numeric escape, or gh as a word (alone or at the end of a path), in some
+# reading, followed anywhere by api, a $ or a backquote, since a variable or
+# a substitution can hold api. A word that merely holds the letters
+# (highlight-api) isn't gh. Taking every quote out can run two words
+# together, which errs toward a deny.
+def may_run_gh_api:
+	numeric_escape
+	or any(readings[]; test("(^|[^a-z0-9_.+-])gh(?![a-z0-9_.+-])[\\s\\S]*(api|[$`])"));
 
 # A command line this can't read as one plain command (shell_words' $why):
 # a chain, a pipe, a second line, a substitution, a redirect. agy checks
@@ -254,7 +258,7 @@ def may_run_gh_api: dequoted | test("(^|[^a-z0-9_.+-])gh(?![a-z0-9_.+-])[\\s\\S]
 # go to agy's rules and reviewers as before.
 def compound_verdict($why):
 	if may_run_gh_api then
-		verdict("deny"; "it isn't one plain command (\($why)), and it may run gh api (gh, then api, a variable or a substitution)")
+		verdict("deny"; "it isn't one plain command (\($why)), and it may run gh api (gh, then api, a variable or a substitution, or an ANSI-C numeric escape)")
 	else verdict("pass"; "not a gh api call") end;
 
 # Commands that run another command from their arguments: a shell's -c, and
@@ -276,7 +280,7 @@ def classify_words($w):
 	elif any(range(0; ($w | length) - 1); . as $i | ($w[$i] | is_gh) and ($w[$i + 1] | ascii_downcase) == "api") then
 		verdict("deny"; "it runs gh api through another command, by a path, in other letters or after a variable: run it as the command itself, starting gh api")
 	elif ($w | length) >= $c + 2 and ($w[$c] | runs_commands) and any($w[$c + 1:][]; may_run_gh_api) then
-		verdict("deny"; "it may run gh api inside another command's argument (gh, then api, a variable or a substitution): run it as the command itself, starting gh api")
+		verdict("deny"; "it may run gh api inside another command's argument (gh, then api, a variable or a substitution, or an ANSI-C numeric escape): run it as the command itself, starting gh api")
 	else verdict("pass"; "not a gh api call") end;
 
 # A command line. One that isn't one plain command may still be the one
@@ -284,12 +288,15 @@ def classify_words($w):
 # up to its first && it must read as the two words cd <dir>, and after it as
 # one plain command, which is judged as one, except that a gh api call is
 # never compound: it names its repo in its path, so it never needs the cd.
-# Anything else goes to compound_verdict. A line whose letters, once
-# dequoted, don't hold both gh and api can't be read as gh api, so it gets
-# no opinion before the parse, which costs more on a long line.
+# Anything else goes to compound_verdict. A line with no ANSI-C numeric
+# escape, whose letters in no reading hold gh and also api, a $ or a
+# backquote, can't be read as gh api, so it gets no opinion before the
+# parse, which costs more on a long line.
 def classify:
 	. as $line
-	| if ($line | dequoted | contains("gh") and contains("api") | not) then verdict("pass"; "not a gh api call")
+	| if ($line | numeric_escape | not)
+		and ($line | all(readings[]; contains("gh") and (contains("api") or test("[$`]")) | not)) then
+		verdict("pass"; "not a gh api call")
 	  else shell_words as $sw
 	| if $sw.err == null then classify_words($sw.words)
 	  else ($line | capture("\\A(?<left>[^&]*)&&(?<right>[\\s\\S]*)\\z") // null) as $cd
