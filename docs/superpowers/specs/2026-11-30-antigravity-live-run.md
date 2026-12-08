@@ -13,19 +13,18 @@ spawner's turn-end wake held for two hours (#429, since fixed by PR #434). *What
 at the end, lists what neither run exercised.
 
 **Since the runs** (2026-12-01 to 12-04): the code under these docs moved on, and dated notes below
-mark where. In short: PR #388's local review is an additional, non-gating pass, which
-reports itself unavailable while any plugin is installed in `agy`'s config and which a
-foreign child doesn't run; PR #434 fixed #429; the runner reads an installed plugin at any
-other version as `mismatch`, and one at the same version whose scripts differ from the
-spawner's copy as `modified`, launches with a warning on either, and leaves that install's
-scripts to `agy`'s reviewers; a turn's notifier rule no longer covers `status`, only `wait`,
-`unwait`, `subscribe`, `unsubscribe` and the child's own `ping`; PR #326 made
-ticket-workflow's typed entry points skills, which Antigravity lists under their own names
-rather than as `ticket-workflow-cmd-<name>`; and `<bot-user>`'s `agy` config held 14 plugins
-imported from Claude Code for part of 2026-12-01 (*What is left*, at the end).
+mark where. In short: PR #388's local review is an additional, non-gating pass, whose
+Antigravity reviewer reports itself unavailable while any plugin is installed in `agy`'s
+config, and which a foreign child doesn't run; PR #434 fixed #429; the runner reads an
+installed plugin at any other version as `mismatch`, and one at the same version whose
+scripts differ from the spawner's copy as `modified`, launches with a warning on either,
+and leaves that install's scripts to `agy`'s reviewers; a turn's notifier rule no longer
+covers `status`, only `wait`, `unwait`, `subscribe`, `unsubscribe` and the child's own
+`ping`; and `<bot-user>`'s `agy` config held 14 plugins imported from Claude Code for part
+of 2026-12-01 (*What is left*, at the end).
 
-Two of the owner's decisions on 2026-12-04 changed what these runs exercised, and the record
-keeps what was observed:
+Two of the owner's decisions on 2026-12-04, and the planner's disposition beside them,
+changed what these runs exercised, and the record keeps what was observed:
 
 - **The runner's allow list.** Both runs had the bare `command(gh)` rule beside
   `command(git)`. The runner now names the `gh` subcommands a ticket-workflow child runs
@@ -39,10 +38,13 @@ keeps what was observed:
   wakes the spawner and keeps the ping's text in the launch record (a relay withholds it),
   and a spawner's line (a `raise:` hint, a `request:` in the owner's words) goes down as a
   `pr-notifier wake` with text. `wake` exits 0 delivered, 75 queued, 1 failed and held, 73
-  not queued, 69 dropped, or 2 for the caller's mistake. The runner records every file under the workspace's `.agents/` at
-  launch, and a turn it won't start because one changed, or couldn't be checked, ends
-  `result=refused`, until the spawner runs `antigravity trust` on the owner's word. Neither
-  run exercised any of this.
+  not queued, 69 dropped, or 2 for the caller's mistake.
+- **The workspace's hooks** (the planner's disposition on #408, under #374's rule). The
+  runner records every file under the workspace's `.agents/` at launch, and a turn it won't
+  start because one changed, or couldn't be checked, ends `result=refused`, until the
+  spawner runs `antigravity trust` on the owner's word.
+
+Neither run exercised any of these.
 
 Each run is a section of its own, and *What is left* is kept current across them. Values
 specific to the machine or the owner are replaced by placeholders: `<handle>` is the runner's
@@ -88,7 +90,10 @@ Each was agreed with the coordinator before the run.
    `.agents/plugins/ticket-workflow/`. A probe first showed that `agy -p` run there lists
    `foreign-implementer` and the plugin's other skills from that path, passes an environment
    variable through to its commands, and leaves `run_command` working with the hooks loaded.
-   `agy plugin list` and `agy mcp list` there still said `No plugins installed` and `No MCP
+   (Run 1's copy predates #393's `disable-model-invocation: true` on `foreign-implementer`.
+   Run 2's carried it, and with it `agy` leaves that skill out of the model's skill list,
+   while the launch prompt still has the child read it by its path, as the repo's
+   `AGENTS.md` says.) `agy plugin list` and `agy mcp list` there still said `No plugins installed` and `No MCP
    servers configured`. In the run, agy's log said `loaded 1 named hooks from 1 hooks.json
    file(s)`. **The globally installed form, which the owner chose for normal use, was not
    exercised by this run.** `~/.gemini/config/plugins` stayed empty throughout, and the
@@ -502,7 +507,7 @@ Not yet exercised (as of run 2):
 - **`commit-id.sh`** called with its value on a heredoc (probably misses its rule, as
   `branch-name.sh` did);
 - the spawner's turn-end wake after a background notice, with PR #434's fix in place;
-- added 2026-12-04, from the owner's decisions that day (*Since the runs*): the edge as
+- added 2026-12-04, from that day's decisions and disposition (*Since the runs*): the edge as
   local messages (a child's `pr-notifier ping`, a spawner's line as a wake's text, a
   relayed ping read back with `antigravity status`), the named `gh` rules in place of the
   bare one, `gh api` under #447's guard, and a `refused` turn with its `trust`.
@@ -512,9 +517,10 @@ A further run on the owner's machine starts by looking at `<bot-user>`'s `agy` c
 2026-12-01 it held 14 plugins imported from Claude Code, ticket-workflow 0.53.0 among them,
 which nobody on epic #374 installed (still there, read-only, at about 16:57Z). By 17:17Z
 `agy plugin list --json` printed `[]` again; who removed them, and why, isn't recorded
-here. An import there would read `mismatch` and launch with a warning, its scripts going to
-`agy`'s reviewers, and neither run's install recipe may be run over one. What to do with
-one is the owner's call.
+here. That 0.53.0 import would read `mismatch` and launch with a warning, its scripts going
+to `agy`'s reviewers (an import reads `match` only at the spawner's version with every
+script it has byte-identical, as INSTALL.md's step 4 says), and run 2's global install
+recipe may not be run over one. What to do with one is the owner's call.
 
 The owner's install steps are in the pr-notifier's
 [INSTALL.md](../../../plugins/pr-notifier/INSTALL.md), *Antigravity children*.

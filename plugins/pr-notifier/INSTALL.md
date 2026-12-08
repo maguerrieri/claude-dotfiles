@@ -389,9 +389,10 @@ says what was tested and what wasn't.
    reads `current`, else the first condition that failed). No install carries one before
    #447 lands, so until then a foreign child can't reply to or resolve a review bot's
    threads. After it, an install not redone after an update, which carries an older
-   version, reads `mismatch` and so `not-match`, and one at the current version whose
-   root `hooks.json`, `hooks/` or `scripts/` differ from the spawner's copy's reads
-   `stale`; either loses the grant.
+   version, reads `mismatch` and so `not-match`, as does one at the current version with a
+   script that differs (`modified`). One that still reads `match` but whose root
+   `hooks.json`, `hooks/` or `scripts/` differ from the spawner's copy's in another way
+   (a file it lacks, say) reads `stale`. Each loses the grant.
 8. **The alternative, for a test only:** a copy of `plugins/ticket-workflow/` in the launch
    directory's `.agents/plugins/ticket-workflow/`, which #397's run 1 used. `agy` loads a
    workspace's plugins (skills and hooks) with no install, and `agy plugin list` there still
