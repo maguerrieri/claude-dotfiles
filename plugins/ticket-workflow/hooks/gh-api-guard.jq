@@ -46,6 +46,12 @@
 # 'gh api …', gh then a variable), as mistakes a child might make, but it
 # doesn't try to catch every spelling.
 #
+# So a plain command is judged exactly, and a line this can't read gets the
+# heuristic may_run_gh_api states, no more: it reads the line's letters
+# without the shell's own quoting, comments and escapes. A line built to
+# defeat that reading is a hostile child's, which, as above, this doesn't
+# claim to stop.
+#
 # Two modes, by --arg mode:
 #   hook      input: Antigravity's PreToolUse payload. Output: the deny
 #             object, or nothing for no opinion.
@@ -232,21 +238,25 @@ def dequoted: gsub("\\$(?=['\"])"; "") | gsub("[\"'\\\\]"; "") | ascii_downcase;
 # line (# a\⏎gh api …). Each is dequoted.
 def readings: [gsub("\\\\\n"; ""), .] | map(dequoted);
 
-# Whether shell text holds an ANSI-C quote ($'…') with a numeric escape
-# (\x, \u, \U or octal), which can spell any letter, gh and api included,
-# in ways only a shell's own read of the line gets right. This doesn't
-# decode them: a line holding one counts as one that may run gh api.
-def numeric_escape: test("\\$'") and test("\\\\([xuU]|[0-7])");
+# Whether shell text holds an ANSI-C quote ($'…', a line continuation
+# joined) with a numeric or control escape (\x, \u, \U, octal or \c), which
+# can spell or drop any letter, gh and api included, in ways only a shell's
+# own read of the line gets right. This doesn't decode them: a line holding
+# one counts as one that may run gh api.
+def numeric_escape: gsub("\\\\\n"; "") | test("\\$'") and test("\\\\([xuUc]|[0-7])");
 
 # Whether shell text this can't read word by word may run gh api: an ANSI-C
 # numeric escape, or gh as a word (alone or at the end of a path), in some
 # reading, followed anywhere by api, a $ or a backquote, since a variable or
 # a substitution can hold api. A word that merely holds the letters
-# (highlight-api) isn't gh. Taking every quote out can run two words
+# (highlight-api) isn't gh. A line with a backslash-newline, which may end
+# a line or join one (# a\⏎g\⏎h api …), also counts with its gh in any
+# word once they're all joined. Taking every quote out can run two words
 # together, which errs toward a deny.
 def may_run_gh_api:
 	numeric_escape
-	or any(readings[]; test("(^|[^a-z0-9_.+-])gh(?![a-z0-9_.+-])[\\s\\S]*(api|[$`])"));
+	or any(readings[]; test("(^|[^a-z0-9_.+-])gh(?![a-z0-9_.+-])[\\s\\S]*(api|[$`])"))
+	or (test("\\\\\n") and (gsub("\\\\\n"; "") | dequoted | test("gh(?![a-z0-9_.+-])[\\s\\S]*(api|[$`])")));
 
 # A command line this can't read as one plain command (shell_words' $why):
 # a chain, a pipe, a second line, a substitution, a redirect. agy checks

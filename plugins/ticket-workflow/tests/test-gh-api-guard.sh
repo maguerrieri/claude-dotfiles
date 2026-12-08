@@ -190,6 +190,10 @@ denied 'an ANSI-C numeric escape on a line with no gh or api in letters' "printf
 # A backslash-newline ends a line after a comment or an escaped backslash.
 denied 'gh api after a comment that ends in a backslash' "# a\\"$'\n'"gh api -X PUT repos/o/r/pulls/5/merge"
 denied 'gh api after an escaped backslash at the end of a line' "echo a\\\\"$'\n'"gh api -X PUT repos/o/r/pulls/5/merge"
+denied 'a comment ending a line, then gh split by a continuation' "# a\\"$'\n'"g\\"$'\n'"h api -X PUT repos/o/r/pulls/5/merge"
+denied 'an escaped backslash ending a line, then api split by a continuation' "echo a\\\\"$'\n'"gh a\\"$'\n'"pi -X PUT repos/o/r/pulls/5/merge"
+denied 'a control escape that ends its quote' "g\$'\\c@'h api -X PUT repos/o/r/pulls/5/merge"
+denied "an ANSI-C quote's \$ and ' split by a continuation" "\$\\"$'\n'"'\\x67h' api -X PUT repos/o/r/pulls/5/merge"
 # gh, then a variable, with no api anywhere on the line.
 denied 'gh then a variable, no api in letters' 'gh $a -X PUT repos/o/r/pulls/5/merge'
 denied "gh then a variable inside a shell's -c, no api in letters" "bash -c 'gh \$a -X PUT repos/o/r/pulls/5/merge'"
