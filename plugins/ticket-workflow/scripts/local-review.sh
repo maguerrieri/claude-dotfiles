@@ -112,13 +112,14 @@
 # and the repository's own trust (authenticating commits is #370). Nor can it
 # revoke a version: any the history holds stays acceptable, so one whose hook
 # wasn't inert would too (a floor or a revocation list is #442). That version must also bring agy nothing but its
-# manifests, its skills and its role hooks, which in a reviewer's run inject
-# nothing, touch no file and answer nothing: its conversation has no role
-# marker, and agy gets no Claude Code session id from the cleaned environment
-# below, the one thing that arms their deny of a role-marker.sh write in
-# Claude Code's form (the comment above agy_plugin_check says what is allowed
-# and why). And no PATH entry the
-# reviewer's terminal could write reaches agy, which finds that hook's `bash`
+# manifests, its skills, its role hooks and its gh api guard (#447), which in
+# a reviewer's run inject nothing, touch no file and answer nothing: its
+# conversation has no role marker, and agy gets from the cleaned environment
+# below no Claude Code session id, the one thing that arms the role hooks'
+# deny of a role-marker.sh write in Claude Code's form, and no
+# PR_NOTIFIER_AGY_TURN, the one thing that arms the guard (the comment above
+# agy_plugin_check says what is allowed and why). And no PATH entry the
+# reviewer's terminal could write reaches agy, which finds those hooks' `bash`
 # through PATH, and may find its gate's shell that way too, outside the
 # sandbox.
 # Each CLI itself still runs as this user, with its own login, under
@@ -598,7 +599,8 @@ fi
 # below). Its tool gate (below) needs jq.
 #
 # Why that one is allowed: what it registers in agy, its root hooks.json, runs
-# hooks/antigravity-hook.sh alone. In a conversation with no role marker, and
+# hooks/antigravity-hook.sh and, on PreToolUse alone, hooks/gh-api-guard.sh
+# (#447; the second paragraph below). In a conversation with no role marker, and
 # a reviewer's conversation is a new one, with none, that hook injects
 # nothing, touches no file and prints nothing. Its one other answer, a deny
 # of a role-marker.sh write in Claude Code's form (with no --antigravity),
@@ -611,9 +613,19 @@ fi
 # ./hooks/antigravity-hook.sh`, runs `bash` and `cat` through PATH before it
 # looks for a marker, and `jq` only for a pinned conversation or for that
 # deny, so in a reviewer's run `bash` and `cat` alone; the reviewer's PATH
-# holds no directory its terminal can write (rpath, above). The check below holds every version to that: a version that adds
-# an MCP config, rules, subagents, tools, another hook command, or a manifest
-# field beyond the plain ones is refused until this script allows it.
+# holds no directory its terminal can write (rpath, above).
+#
+# The gh api guard's command, `bash ./hooks/gh-api-guard.sh PreToolUse`, also
+# runs `bash` and `cat` through PATH (it reads its input whole), then answers
+# nothing and exits 0 unless PR_NOTIFIER_AGY_TURN is set, which only
+# pr-notifier's runner sets on agy and which env -i leaves out unless
+# LOCAL_REVIEW_KEEP_ENV names it. Even then its one answer is a deny of a
+# gh api call, so it too can only narrow what the reviewer may do (its tests
+# check both, the first with a PATH of `bash` and `cat` alone). The check
+# below holds every version to all of that: a version that adds an MCP config,
+# rules, subagents, tools, another hook command (either of these two on
+# another event, or with another argument, included), or a manifest field
+# beyond the plain ones is refused until this script allows it.
 tw_install=.gemini/config/plugins/ticket-workflow # under the home directory, where `agy plugin install` copies it
 agy_plugins=none # the summary's `plugins:` line
 gr() { # gr <repo dir> <git args...>: git on that repository, with every object read the one its id names
@@ -903,15 +915,17 @@ $keys
 EOF
 	done
 	# Its hooks: hooks.json registers, under each group, only PreInvocation and
-	# PreToolUse, each the role-hook adapter's command for that event, with no
-	# field beyond the type, the command, a timeout and a PreToolUse matcher
-	# (no environment, no working directory). A version with no hooks.json
-	# registers none.
+	# PreToolUse, each the role-hook adapter's command for that event or, on
+	# PreToolUse, the gh api guard's, with no field beyond the type, the
+	# command, a timeout and a PreToolUse matcher (no environment, no working
+	# directory). A version with no hooks.json registers none.
 	case $nl$inst$nl in
 	*" hooks.json$nl"*)
 		cmds=$(gr "$hit_repo" cat-file blob "$hit:plugins/ticket-workflow/hooks.json" 2>/dev/null | jq -r '
 			def cmd($ev): type == "object" and (keys - ["type", "command", "timeout"] | length) == 0
-				and .type == "command" and .command == "bash ./hooks/antigravity-hook.sh " + $ev;
+				and .type == "command"
+				and (.command == "bash ./hooks/antigravity-hook.sh " + $ev
+					or ($ev == "PreToolUse" and .command == "bash ./hooks/gh-api-guard.sh PreToolUse"));
 			if type == "object" and all(.[]; type == "object" and all(to_entries[];
 					.key as $ev | ($ev == "PreInvocation" or $ev == "PreToolUse") and (.value | type) == "array"
 					and all(.value[]; cmd($ev)
@@ -919,7 +933,7 @@ EOF
 							and (.hooks | type) == "array" and all(.hooks[]; cmd($ev))))))
 			then "ok" else "other" end' 2>/dev/null)
 		[ "$cmds" = ok ] ||
-			unavailable "agy's ticket-workflow, as shipped at $hit, has a hooks.json that registers more than 'bash ./hooks/antigravity-hook.sh <event>' on PreInvocation and PreToolUse, which this script doesn't allow"
+			unavailable "agy's ticket-workflow, as shipped at $hit, has a hooks.json that registers more than 'bash ./hooks/antigravity-hook.sh <event>' on PreInvocation and PreToolUse and 'bash ./hooks/gh-api-guard.sh PreToolUse' on PreToolUse, which this script doesn't allow"
 		;;
 	esac
 	# agy lists a version though its own manifest carries none: the only one in

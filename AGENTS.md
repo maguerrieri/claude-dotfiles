@@ -250,8 +250,12 @@ turn (`PR_NOTIFIER_AGY_TURN`) and denies every `gh api` call but the review
 loop's own (the foreign-implementer skill's *`gh api` in a runner turn* lists
 them). It is what the runner's `gh_guard` looks for before it grants a turn
 `command(gh api)`, so keep the group's name, and keep every file it reads under
-`hooks/` or `scripts/`, which the runner compares with the installed copy. Its
-tests: `bash plugins/ticket-workflow/tests/test-gh-api-guard.sh`, which also
+`hooks/` or `scripts/`, which the runner compares with the installed copy.
+Outside a runner turn it reads its input with `cat` and answers nothing, so the
+local review's `agy` reviewer runs beside it as beside the role hooks:
+`local-review.sh` allows exactly its command on `PreToolUse`, and a change to
+that command, or another hook, needs the script's check widened in the same PR.
+Its tests: `bash plugins/ticket-workflow/tests/test-gh-api-guard.sh`, which also
 run the skill's `gh api` commands through it. What agy 1.5.20 does with a hook,
 tested headless on #447:
 

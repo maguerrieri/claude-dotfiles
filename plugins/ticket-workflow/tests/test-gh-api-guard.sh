@@ -295,6 +295,13 @@ record allow 'hook: a git command in a runner turn' "$(decision "$(run_hook h1 "
 out=$(run_hook "" "$(payload "$merge")")
 record allow 'hook: outside a runner turn, no opinion (the runner grants gh api only in one)' "$(decision "$out")"
 record 0 'hook: exits 0 outside a turn' "$(cat "$tmp/status")"
+# As in a local review's agy run (local-review.sh, the comment above its
+# agy_plugin_check), which has no turn: bash and cat alone on PATH, no jq.
+bashcat="$tmp/bashcat"
+mkdir -p "$bashcat"
+for tool in bash cat; do ln -s "$(command -v "$tool")" "$bashcat/$tool"; done
+record '' 'hook: outside a turn, with bash and cat alone, it prints nothing' "$(run_hook "" "$(payload "$merge")" "$bashcat")"
+record 0 'hook: and exits 0' "$(cat "$tmp/status")"
 record allow 'hook: another tool, whose text names gh api' \
 	"$(decision "$(run_hook h1 '{"toolCall":{"name":"write_to_file","args":{"TargetFile":"/w/x.md","CodeContent":"gh api -X PUT repos/o/r/pulls/5/merge"}}}')")"
 record deny 'hook: a renamed tool that carries a command line (an agy that renamed run_command)' \
