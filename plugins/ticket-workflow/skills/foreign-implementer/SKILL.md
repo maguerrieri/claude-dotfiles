@@ -167,9 +167,10 @@ shell's run of a line would reveal (a variable's value, `eval`, `xargs`)
 isn't one your allow list grants either: your harness's reviewers see it
 like any other command the list doesn't cover. A deny stops only that call, and your turn goes on: your
 harness hands you the guard's reason as the call's result (tested on agy
-1.5.20, #447). Don't retry a denied call in another form. What it was for
-is the owner's, or a Claude Code session's, to do, so say so in your
-hand-back. While the install carries no current guard, a `gh api` call goes
+1.5.20, #447). Where its reason says how to run the call (as the command
+itself, alone, or with its query as `-f query='…'`), run it that way. Don't
+retry any other denied call in another form: what it was for is the owner's,
+or a Claude Code session's, to do, so say so in your hand-back. While the install carries no current guard, a `gh api` call goes
 to your harness's reviewers like any other command your allow list doesn't
 cover, and one they refuse ends your turn.
 

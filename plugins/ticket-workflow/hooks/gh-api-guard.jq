@@ -349,8 +349,10 @@ def guide:
 	+ " a GraphQL query with no mutation, its text inline as -f query='…';"
 	+ " or the review loop's thread reply or resolve, exactly as the foreign-implementer skill writes them"
 	+ " (the reply's body may come from a file, -F body=@<path>)."
-	+ " A denied call is only that call: don't retry it in another form."
-	+ " What it was for is the owner's, or a Claude Code session's, to do: say so in your hand-back.";
+	+ " A denied call is only that call. Where the reason above says how to run it"
+	+ " (as the command itself, alone, or with -f query='…'), run it that way."
+	+ " Otherwise don't retry it in another form: what it was for is the owner's,"
+	+ " or a Claude Code session's, to do, so say so in your hand-back.";
 
 if $mode == "classify" then
 	classify | "\(.verdict)\t\(.why)"
