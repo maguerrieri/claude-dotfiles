@@ -287,8 +287,9 @@ lessons from the runs bear on every foreign child:
   ticket-workflow child runs, with no bare `command(gh)` (the owner's decision
   on #408: no merge, close, reopen or `gh pr review`; both runs still had the
   bare rule); `command(gh api)` only while #447's guard is installed and
-  current (`.plugin.gh_guard`), so until #447 lands a foreign child can't
-  reply to or resolve a review bot's threads; each script by path in
+  current (`.plugin.gh_guard`), so until the global install carries a
+  current one a foreign child can't reply to or resolve a review bot's
+  threads; each script by path in
   the global install (only while the runner's plugin check reads `match`) and
   in the spawner's own copy (unless that copy sits under the launch
   directory); and the notifier's `wait`, `unwait`, `subscribe`,

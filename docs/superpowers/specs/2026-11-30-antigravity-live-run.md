@@ -30,8 +30,8 @@ changed what these runs exercised, and the record keeps what was observed:
   `command(git)`. The runner now names the `gh` subcommands a ticket-workflow child runs
   (no merge, close, reopen or `gh pr review`), allows `gh api` only while #447's guard is
   installed and current, and has no bare `command(gh)`. So a `gh` call that matched a rule
-  in these runs may now go to `agy`'s reviewers, and until #447 lands a child can't reply
-  to or resolve a review bot's threads.
+  in these runs may now go to `agy`'s reviewers, and until #447's guard is installed and
+  current a child can't reply to or resolve a review bot's threads.
 - **The edge's messages.** In both runs the child's pings (`pushed:`, `done:`, `resumed:`,
   `blocked:`) were comments on its PR, and the spawner's wakes down the edge carried no
   text. Now nothing on the edge goes to GitHub: a child pings with `pr-notifier ping`, which

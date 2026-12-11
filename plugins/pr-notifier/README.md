@@ -1176,7 +1176,7 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   such a copy, before the script rules existed, and run 2 the global install. `agy`'s own
   log has a `loaded <n> named hooks from <n> hooks.json file(s)` line whose count includes
   the plugin when it found its hooks (`1` in #397's runs, where it was the only plugin with
-  hooks). The same install is where #447's `gh api` guard will go: until a current one is
+  hooks). The same install is where #447's `gh api` guard goes: until a current one is
   there (the launch record's `.plugin.gh_guard` reads `current`), a child's `gh api` calls
   get no rule, so it can't reply to or resolve a review bot's threads (*What the rules
   approve*, above).
