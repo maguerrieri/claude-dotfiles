@@ -181,6 +181,16 @@ repos/*/collaborators/*/permission)
 	# becomes the answer from the next read on (admin removed mid-run).
 	[ ! -f "$STUB/perm-$login.then" ] || mv "$STUB/perm-$login.then" "$STUB/perm-$login"
 	;;
+repos/*/pulls/*/comments*)
+	# A PR's review comments (#398, #451): $STUB/review-comments-<n>.json, none by default;
+	# $STUB/review-comments.fail makes the read fail as an outage does.
+	[ ! -f "$STUB/review-comments.fail" ] || { echo 'gh: HTTP 502: Bad Gateway' >&2; exit 1; }
+	n=${ep%/comments*}
+	n=${n##*/}
+	f=$STUB/review-comments-$n.json
+	[ -f "$f" ] || f=/dev/null
+	if [ -n "$slurp" ]; then out=$(jq -sc '[(.[0] // [])]' "$f"); else out=$(jq -sc '.[0] // []' "$f"); fi
+	;;
 repos/*/pulls/*)
 	# $STUB/pulls.fail makes a PR read fail as an outage does.
 	[ ! -f "$STUB/pulls.fail" ] || { echo 'gh: HTTP 502: Bad Gateway' >&2; exit 1; }
@@ -555,6 +565,128 @@ record '- review https://github.com/o/r/pull/7#pullrequestreview-401
 record 3 'one block, two event lines' "$(prompt | events | wc -l | tr -d ' ')"
 record '  - line-comment https://github.com/o/r/pull/7#discussion_r501|  - line-comment https://github.com/o/r/pull/7#discussion_r502' \
 	"the review's own line comments are listed under it" "$(prompt | grep '^  - ' | cut -d' ' -f1-5 | paste -sd'|' -)"
+
+# An owner's reply in a review thread (#451, found in #398's live check on
+# PR #448): GitHub's issue timeline lists the first review but neither the
+# reply nor the review GitHub gives it, so the notifier reads the PR's review
+# comments too (pulls/<n>/comments) and adds each one the timeline lacks.
+rcm() { # rcm <id> <review id> <login> <type> <created> [reply to id] [body]: one comment as pulls/<n>/comments lists it
+	jq -n --argjson id "$1" --argjson r "$2" --arg u "$3" --arg t "$4" --arg c "$5" --arg to "${6:-}" --arg b "${7:-a line}" '
+		{id: $id, node_id: "PRRC_\($id)", pull_request_review_id: $r, user: {login: $u, type: $t},
+		 created_at: $c, updated_at: $c, html_url: "https://github.com/o/r/pull/7#discussion_r\($id)",
+		 path: "a.sh", line: 1, side: "RIGHT", body: $b}
+		+ (if $to == "" then {} else {in_reply_to_id: ($to | tonumber)} end)'
+}
+rcms() { printf '%s\n' "$@" | jq -s . >"$STUB/review-comments-7.json"; } # rcms <comment json...>: PR #7's review comments
+reset
+T2=$(iso $((T0 + 300)))
+T3=$(iso $((T0 + 360)))
+timeline 7 "$(review 7 601 mari User "$T1")"
+rcms "$(rcm 701 601 mari User "$T1" '' 'Hello!')"
+nt "$T" check
+record "1|- review https://github.com/o/r/pull/7#pullrequestreview-601|  - line-comment https://github.com/o/r/pull/7#discussion_r701" \
+	"#451: the owner's review wakes once, its line comment (only in pulls/comments) listed under it" \
+	"$(wakes)|$(prompt | events | tail -n 1)|$(prompt | grep '^  - ' | cut -d' ' -f1-5)"
+rcms "$(rcm 701 601 mari User "$T1" '' 'Hello!')" "$(rcm 702 602 mari User "$T2" 701 "How's the probe going?")"
+nt $((T + 400)) check
+record "2|- review https://github.com/o/r/pull/7#discussion_r702" \
+	"#451: the owner's reply in that thread, whose review the timeline leaves out, wakes the session" "$(wakes)|$(prompt 2 | events | tail -n 1)"
+record yes 'naming what it replies to' "$(prompt 2 | grep -q '^- review https://github.com/o/r/pull/7#discussion_r702 by=mari type=User .*reply_to=701 review=602' && echo yes || echo no)"
+record yes 'kept as the owner' "$(logged 'key=review_comment:702 actor=mari verdict=keep reason="owner"')"
+# A reply by the tree's own login, or by a stranger, wakes nobody, as their
+# other items don't; a configured bot's does, as its reviews do.
+rcms "$(rcm 701 601 mari User "$T1" '' 'Hello!')" "$(rcm 702 602 mari User "$T2" 701)" \
+	"$(rcm 703 603 sprue-works-bot User "$T3" 701)" "$(rcm 704 604 eve User "$T3" 701)"
+nt $((T + 800)) check
+record "2|yes|yes" "#451: replies by the tree's own login and by a stranger wake nobody" \
+	"$(wakes)|$(logged 'key=review_comment:703 actor=sprue-works-bot verdict=drop reason="own login"')|$(logged 'key=review_comment:704 actor=eve verdict=drop')"
+rcms "$(rcm 701 601 mari User "$T1" '' 'Hello!')" "$(rcm 702 602 mari User "$T2" 701)" \
+	"$(rcm 705 605 'copilot-pull-request-reviewer[bot]' Bot "$T3" 701)"
+nt $((T + 1200)) check
+record "3|yes" "#451: a configured bot's reply wakes, as its reviews do" \
+	"$(wakes)|$(logged 'key=review_comment:705 actor=copilot-pull-request-reviewer[bot] verdict=keep')"
+# A reply that comes in the same read as its parent review: one wake, with
+# the review and the reply as its two events.
+reset
+timeline 7 "$(review 7 601 mari User "$T1")"
+rcms "$(rcm 701 601 mari User "$T1" '' 'Hello!')" "$(rcm 702 602 mari User "$T2" 701)"
+nt "$T" check
+record "1|- review https://github.com/o/r/pull/7#pullrequestreview-601|- review https://github.com/o/r/pull/7#discussion_r702" \
+	"#451: the parent review and its reply in one read: one wake, two events" "$(wakes)|$(prompt | events | tail -n 2 | paste -sd'|' -)"
+# A comment the timeline does list as line-commented isn't added twice.
+reset
+line_r() { jq -n --argjson c "$1" --argjson r "$2" --arg at "$3" '{event: "line-commented", comments: [{id: $c, node_id: "PRRC_\($c)", pull_request_review_id: $r,
+	user: {login: "mari", type: "User"}, created_at: $at, html_url: "https://github.com/o/r/pull/7#discussion_r\($c)", in_reply_to_id: 701}]}'; }
+timeline 7 "$(review 7 601 mari User "$T1")" "$(line_r 702 602 "$T2")"
+rcms "$(rcm 701 601 mari User "$T1")" "$(rcm 702 602 mari User "$T2" 701)"
+nt "$T" check
+record "1|2" "#451: a reply the timeline lists too is one event, not two" "$(wakes)|$(prompt | events | grep -c '^- ')"
+# A plain line comment whose review the timeline doesn't show yet (submitted
+# between the two reads, or shown late) waits for its review: one event for
+# the review once it shows, never one for the comment first.
+reset
+rcms "$(rcm 701 601 mari User "$T1" '' 'Hello!')"
+nt "$T" check
+record "0|" "#451: a plain line comment whose review isn't on the timeline yet wakes nothing" "$(wakes)|$(prompt | events | grep '^- ')"
+timeline 7 "$(review 7 601 mari User "$T1")"
+nt $((T + 400)) check
+record "1|- review https://github.com/o/r/pull/7#pullrequestreview-601|  - line-comment https://github.com/o/r/pull/7#discussion_r701" \
+	"#451: once the review shows, one event, the comment under it" "$(wakes)|$(prompt | events | grep '^- ')|$(prompt | grep '^  - ' | cut -d' ' -f1-5)"
+# A reply can't wait for its review, which may never show. One sent in a
+# review with a verdict, whose review the timeline shows late, wakes on its
+# own first; once the review shows, its event lists the reply no more
+# (#398's self-review: it woke twice, the reply in both).
+reset
+rcms "$(rcm 702 602 mari User "$T2" 701 'Done?')"
+nt "$T" check
+record "1|- review https://github.com/o/r/pull/7#discussion_r702" \
+	"#451: a reply whose review the timeline doesn't show yet wakes on its own" "$(wakes)|$(prompt | events | grep '^- ')"
+timeline 7 "$(review 7 602 mari User "$T2" | jq -c '.state = "approved"')"
+nt $((T + 400)) check
+record "2|- review https://github.com/o/r/pull/7#pullrequestreview-602|0" \
+	"once its review shows, with a verdict: one event for it, the reply not listed again" \
+	"$(wakes)|$(prompt 2 | events | grep '^- ')|$(prompt 2 | grep -c '^  - ')"
+# A bare review (no body, state commented) whose only line is that reply
+# adds no event.
+reset
+rcms "$(rcm 702 602 mari User "$T2" 701 'Done?')"
+nt "$T" check
+timeline 7 "$(review 7 602 mari User "$T2" | jq -c '.body = ""')"
+nt $((T + 400)) check
+record "1|yes" "a bare review whose reply already woke: no second wake" \
+	"$(wakes)|$(logged 'key=review:602 actor=mari verdict=drop reason="its replies already woke the session"')"
+# A bare review that also carries a plain line comment wakes for that one:
+# the plain comment waited for its review, the reply didn't.
+reset
+rcms "$(rcm 702 602 mari User "$T2" 701 'Done?')" "$(rcm 703 602 mari User "$T2" '' 'And this.')"
+nt "$T" check
+record "1|- review https://github.com/o/r/pull/7#discussion_r702" \
+	"#451: the reply wakes, its review's plain comment waits" "$(wakes)|$(prompt | events | grep '^- ')"
+timeline 7 "$(review 7 602 mari User "$T2" | jq -c '.body = ""')"
+nt $((T + 400)) check
+record "2|- review https://github.com/o/r/pull/7#pullrequestreview-602|  - line-comment https://github.com/o/r/pull/7#discussion_r703" \
+	"once the bare review shows: one event, listing only the plain comment" \
+	"$(wakes)|$(prompt 2 | events | grep '^- ')|$(prompt 2 | grep '^  - ' | cut -d' ' -f1-5 | paste -sd'|' -)"
+# A timeline review with no id and a comment with no review id don't match
+# (the agy local review of 2ad6cd26: jq's index finds null in [null]).
+reset
+timeline 7 "$(jq -n --arg at "$T1" '{event: "reviewed", state: "commented", user: {login: "mari", type: "User"}, submitted_at: $at}')"
+rcms "$(rcm 701 null mari User "$T1" '' 'Hello!')"
+nt "$T" check
+record 0 "#451: a comment with no review id never matches a timeline review with none" "$(prompt | grep -c 'discussion_r701')"
+# A failed read of the review comments is a failed PR read: nothing is
+# queued from the timeline alone, and the PR is read again.
+reset
+timeline 7 "$(review 7 601 mari User "$T1")"
+rcms "$(rcm 701 601 mari User "$T1")" "$(rcm 702 602 mari User "$T2" 701)"
+: >"$STUB/review-comments.fail"
+nt "$T" check
+record "0|yes|0|true" "#451: the review comments' read fails: no wake, logged, nothing held, the PR still marked" \
+	"$(wakes)|$(logged 'examine pr=o/r#7 error="review comments unreadable"')|$(held)|$(jq -r '.prs["o/r#7"].dirty' "$PR_NOTIFIER_HOME/state.json")"
+rm -f "$STUB/review-comments.fail"
+nt $((T + 120)) check
+record "1|2" "#451: the next read, once it works, wakes with both" "$(wakes)|$(prompt | events | grep -c '^- ')"
+rm -f "$STUB/review-comments-7.json"
 
 reset
 timeline 7 "$(comment 7 101 mari User "$T1")" "$(review 7 201 Copilot Bot "$(iso $((T0 + 70)))")" \
@@ -4264,6 +4396,133 @@ record "4|yes|0" "another harness's wake quotes nothing: the owner's item says t
 	"$(cat "$STUB/fakes")|$(grep -q 'issuecomment-152 by=mari type=User .*text=withheld' "$STUB/fake.4" 2>/dev/null && echo yes || echo no)|$(grep -c SECRET "$STUB/fake.4" 2>/dev/null)"
 rm -f "$PR_NOTIFIER_HOME/config.json"
 
+# A subscribed session of another harness (#398): its PR's activity wakes it
+# as it wakes a Claude session, through its harness's delivery, with the same
+# text. --dir records the directory it works in, its worktree.
+fsub() { jq -r '.subscriptions[] | select(.harness == "fake") | '"$1" "$PR_NOTIFIER_HOME/registry.json"; } # fsub <filter>
+reset
+rm -rf "$tmp/child-wt"
+mkdir -p "$tmp/child-wt"
+nt "$T0" subscribe o/r#7 --harness fake --session child-1 --dir "$tmp/child-wt/" >/dev/null
+record "fake:child-1|$tmp/child-wt|null" 'subscribe --dir: the directory, its trailing slash dropped, and no PATH' \
+	"$(fsub '"\(.session_id)|\(.dir)|\(.path)"')"
+nt "$T0" subscribe o/r#7 --harness fake --session child-1 >/dev/null
+record "$tmp/child-wt" 'subscribing again without --dir keeps it' "$(fsub .dir)"
+record 1 '--dir for a Claude session: refused' "$(nt "$T0" subscribe o/r#7 --session "$SID" --dir "$tmp/child-wt" >/dev/null 2>&1; echo $?)"
+record 1 '--dir that is not absolute: refused' \
+	"$(nt "$T0" subscribe o/r#7 --harness fake --session child-1 --dir child-wt >/dev/null 2>&1; echo $?)"
+record 1 '--dir with a line break: refused' \
+	"$(nt "$T0" subscribe o/r#7 --harness fake --session child-1 --dir "$tmp/a
+b" >/dev/null 2>&1; echo $?)"
+record 1 "--dir that isn't a directory: refused" \
+	"$(nt "$T0" subscribe o/r#7 --harness fake --session child-1 --dir "$tmp/no-such-wt" >/dev/null 2>&1; echo $?)"
+record "$tmp/child-wt" 'and a refused one changes nothing' "$(fsub .dir)"
+record "subscription o/r#7 session=fake:child-1 name=\"\" harness=fake root=default since=$(iso $((T0 - 120))) path=none dir=\"$tmp/child-wt\"" \
+	'status names its harness and directory' "$(nt "$T0" status | grep '^subscription o/r#7 session=fake:')"
+timeline 7 "$(comment 7 101 mari User "$T1" "$T1" 'please rename the file')"
+nt "$T" check
+record "1|1" 'an owner comment wakes both: the Claude session by a resume, the other by its delivery' "$(wakes)|$(cat "$STUB/fakes")"
+record "  > please rename the file" "the Claude session's resume quotes the owner's words" "$(prompt | grep '^  > ')"
+record "fake:child-1|$(prompt | grep -v '^  > ' | sed 's/ text=full$/ text=withheld/')" \
+	"the other gets the same wake text, with the quote withheld, as a relay's is (#354)" "$(cat "$STUB/fake.1")"
+record null 'and its events go' "$(jq -c '.pending["fake:child-1"]' "$PR_NOTIFIER_HOME/state.json")"
+record "$tmp/child-wt" 'and its subscription stays' "$(fsub .dir)"
+# The owner's reply in a review thread wakes it too (#451), though the issue
+# timeline leaves the reply out: it comes from the PR's review comments.
+rcms "$(rcm 702 602 mari User "$(iso $((T0 + 300)))" 701 "How's the probe going?")"
+nt $((T + 400)) check
+record "2|yes" "a thread reply the timeline leaves out wakes the other harness's session (#451)" \
+	"$(cat "$STUB/fakes")|$(grep -q '^- review https://github.com/o/r/pull/7#discussion_r702 by=mari type=User ' "$STUB/fake.2" && echo yes || echo no)"
+rm -f "$STUB/review-comments-7.json"
+
+# One wake for a session holding a wait's end and its PR's activity together.
+wreset
+rm -f "$STUB/fakes"
+nt "$T" subscribe o/r#7 --harness fake --session child-1 --dir "$tmp/child-wt" >/dev/null
+nt "$T" wait o/r#7 --for ci --head "$HA" --harness fake --session child-1 >/dev/null
+answer '0 ci #7 aaaaaaaaaaaa: green 1 passed'
+timeline 7 "$(comment 7 103 mari User "$(iso $((T + 5)))")"
+nt $((T + 60)) check
+record 1 "a wait's end and an owner comment held together: one delivery" "$(cat "$STUB/fakes")"
+record "yes|1|yes|yes" 'under the GitHub header, one PR block, the comment and the wait line' \
+	"$(sed 's/^fake:child-1|//' "$STUB/fake.1" | head -n 1 | grep -q '^pr-notifier wake v1: GitHub activity on PRs' && echo yes || echo no)|$(grep -c '^PR https://github.com/o/r/pull/7 ' "$STUB/fake.1")|$(grep -q '^- comment https://github.com/o/r/pull/7#issuecomment-103 ' "$STUB/fake.1" && echo yes || echo no)|$(grep -q '^- wait for=ci outcome=green ' "$STUB/fake.1" && echo yes || echo no)"
+
+# Its worktree missing: the wake is held for a minute, in case a turn is
+# making it again; back within that, the wake goes.
+timeline 7 "$(comment 7 103 mari User "$(iso $((T + 5)))")" "$(comment 7 104 mari User "$(iso $((T + 70)))")"
+rmdir "$tmp/child-wt"
+nt $((T + 400)) check
+record "1|o/r#7|yes" 'its directory missing: held, not delivered, and still subscribed' \
+	"$(cat "$STUB/fakes")|$(fsub .pr)|$(logged 'hold session=fake:child-1 reason=dir-missing pr=o/r#7; dropped once gone for 60s')"
+mkdir "$tmp/child-wt"
+nt $((T + 430)) check
+record "2|null" 'back within the minute: delivered, and nothing left held' "$(cat "$STUB/fakes")|$(jq -c '.pending["fake:child-1"]' "$PR_NOTIFIER_HOME/state.json")"
+# Gone for a minute: its subscription to that PR goes, with its open waits and
+# held events there, and nothing is woken.
+answer '8 ci #7 bbbbbbbbbbbb: pending 1 of 1 running: test'
+nt $((T + 440)) wait o/r#7 --for ci --head "$HB" --harness fake --session child-1 >/dev/null
+timeline 7 "$(comment 7 103 mari User "$(iso $((T + 5)))")" "$(comment 7 104 mari User "$(iso $((T + 70)))")" \
+	"$(comment 7 105 mari User "$(iso $((T + 700)))")"
+rmdir "$tmp/child-wt"
+nt $((T + 740)) check
+record "2|o/r#7|o/r#7@ci@fake:child-1" 'missing at first: held' "$(cat "$STUB/fakes")|$(fsub .pr)|$(waits)"
+nt $((T + 810)) check
+record "2|||null" 'gone for a minute: no delivery, no subscription, no wait, nothing held' \
+	"$(cat "$STUB/fakes")|$(fsub .pr)|$(waits)|$(jq -c '.pending["fake:child-1"]' "$PR_NOTIFIER_HOME/state.json")"
+record "yes|yes" 'logged' "$(logged "dir-gone pr=o/r#7 session=fake:child-1 dir=\"$tmp/child-wt\"")|$(logged 'unsubscribe pr=o/r#7 session=fake:child-1 reason=dir-gone')"
+
+# A merge's final wake ends its subscription, as it ends a Claude session's.
+wreset
+rm -f "$STUB/fakes"
+mkdir -p "$tmp/child-wt"
+nt "$T" subscribe o/r#7 --harness fake --session child-1 --dir "$tmp/child-wt" >/dev/null
+pr 7 merged "$(iso $((T + 5)))"
+nt $((T + 60)) check
+record "1|yes|" 'its PR merged: delivered, and the final wake ends the subscription' \
+	"$(cat "$STUB/fakes")|$(grep -q '^- merged https://github.com/o/r/pull/7' "$STUB/fake.1" && echo yes || echo no)|$(fsub .pr)"
+rmdir "$tmp/child-wt"
+pr 7 open
+
+# Only a PR with something held has its directory checked (the agy local
+# review of 2ad6cd26): another subscription's missing directory neither holds
+# that wake nor starts a clock of its own. Two subscriptions, both
+# directories gone, and an owner comment on one of them: that one goes after
+# the minute, and the other stays, with no state left half-made.
+wreset
+rm -f "$STUB/fakes"
+mkdir -p "$tmp/child-wt" "$tmp/child-wt8"
+pr 8 open
+timeline 8
+nt "$T" subscribe o/r#7 --harness fake --session child-1 --dir "$tmp/child-wt" >/dev/null
+nt "$T" subscribe o/r#8 --harness fake --session child-1 --dir "$tmp/child-wt8" >/dev/null
+rmdir "$tmp/child-wt" "$tmp/child-wt8"
+timeline 7 "$(comment 7 106 mari User "$(iso $((T + 5)))")"
+nt $((T + 60)) check
+record "0|o/r#7,o/r#8" 'both directories missing, a comment on one: held, both still subscribed' \
+	"$(cat "$STUB/fakes" 2>/dev/null || echo 0)|$(fsub .pr | paste -sd, -)"
+nt $((T + 130)) check
+record "0|o/r#8|null|1" "a minute on: that PR's subscription goes, the other's stays, and nothing half-made is left" \
+	"$(cat "$STUB/fakes" 2>/dev/null || echo 0)|$(fsub .pr | paste -sd, -)|$(jq -c '.pending["fake:child-1"]' "$PR_NOTIFIER_HOME/state.json")|$(nt $((T + 131)) status --json | jq '.subscriptions | length')"
+# A message to it isn't held behind a missing directory whose PR has nothing
+# held: it goes at once.
+out=$(nt $((T + 140)) wake fake child-1)
+record "0|delivered|1" "a message, with only another PR's directory missing: delivered at once" "$?|$out|$(cat "$STUB/fakes" 2>/dev/null || echo 0)"
+# unsubscribe takes that PR's clock with it, so a later subscription to it
+# gets its full minute: here a message stays held (the turn runs) past the
+# unsubscribe, which keeps the session's held state.
+mkdir -p "$tmp/child-wt8"
+timeline 8 "$(comment 8 806 mari User "$(iso $((T + 150)))")"
+echo 75 >"$STUB/fake.rc"
+rmdir "$tmp/child-wt8"
+nt $((T + 160)) check
+nt $((T + 165)) wake fake child-1 >/dev/null
+record yes 'its clock started' "$(jq -e '.pending["fake:child-1"].dir_gone["o/r#8"] != null' "$PR_NOTIFIER_HOME/state.json" >/dev/null && echo yes || echo no)"
+nt $((T + 170)) unsubscribe o/r#8 --harness fake --session child-1 >/dev/null
+record "null|1" "unsubscribed with a message still held: the PR's clock goes, the message stays" \
+	"$(jq -c '.pending["fake:child-1"].dir_gone["o/r#8"]' "$PR_NOTIFIER_HOME/state.json")|$(jq '[.pending["fake:child-1"].events[] | select(.kind == "message")] | length' "$PR_NOTIFIER_HOME/state.json")"
+echo 0 >"$STUB/fake.rc"
+rm -f "$STUB/pr-8.json" "$STUB/timeline-8.json"
+
 # --- wake (#392): a direct wake of one session, by local message ---------------------
 
 export PR_NOTIFIER_HARNESS_DIR=$tmp/harness
@@ -4483,6 +4742,15 @@ record "73|failed: not queued: fake:child-1 holds 20 messages with text it hasn'
 	'a 21st text wake waiting: not queued (73), the 20 kept' \
 	"$?|$out|$(jq '[.pending["fake:child-1"].events[] | select(.details.text != null)] | length' "$PR_NOTIFIER_HOME/state.json")"
 record 75 'a textless one still queues' "$(nt $((T + 71)) wake fake child-1 >/dev/null; echo $?)"
+# Only a message's or a ping's text counts (#398): a subscribed session of
+# another harness holds its PR's events too, which carry the owner's quote in
+# their details where owner_text is on, and those don't fill its queue.
+jq --arg at "$(iso "$T")" '.pending["fake:child-1"].events = [range(0; 25) | {kind: "comment", key: "comment:\(.)", pr: "o/r#12",
+	url: "https://github.com/o/r/pull/12#issuecomment-\(. + 1)", at: $at, details: {by: "owner", type: "User", at: $at, text: "quoted \(.)"}}]' \
+	"$PR_NOTIFIER_HOME/state.json" >"$tmp/st" && mv "$tmp/st" "$PR_NOTIFIER_HOME/state.json"
+out=$(printf 'still room' | CLAUDE_CODE_SESSION_ID=$SID nt $((T + 72)) wake fake child-1)
+record "75|queued|26" "25 of its PR's events held with the owner's quote: a text wake still queues (#398)" \
+	"$?|$out|$(jq '.pending["fake:child-1"].events | length' "$PR_NOTIFIER_HOME/state.json")"
 echo 0 >"$STUB/fake.rc"
 
 # turn-ended: a runner's wake of the spawner, naming the child, how its turn

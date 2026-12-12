@@ -442,6 +442,82 @@ script_rules() { # script_rules <handle>: an allow rule per ticket-workflow scri
 	done
 }
 
+turn_path() { # turn_path <handle>: the PATH it launched with, then any of this caller's entries it lacks, less what a turn could write to, each by its real path
+	# As the notifier's resume_path merges a Claude session's. The caller's
+	# entries pass the same check as the recorded ones, every turn: a
+	# spawner's wake would otherwise bring back an entry its launch left out.
+	# Each goes in by its real path as it is when the turn starts, not as
+	# written, since a spelling can pass through a place a turn writes (a
+	# symlink in /tmp, //tmp/…, /TMP/… on macOS) that the turn could then
+	# repoint while it runs. A launch record from before #398 has no PATH, so
+	# its turns get the caller's alone. Nothing printed (no entry left, or a
+	# record it can't read) refuses the turn (cmd_turn): an empty PATH would
+	# have the exec search the turn's directory, which a turn writes.
+	local f dir p
+	f=$(record "$1")
+	dir=$(jq -r '.dir // empty | strings' "$f" 2>/dev/null) && [ -n "$dir" ] || return 0
+	p=$(jq -r '.path // empty | strings' "$f" 2>/dev/null) || return 0
+	safe_path "$dir" "$p:${PATH:-}" real
+}
+
+# launch_path <dir>: this caller's PATH less what a turn could write to, as
+# written, so a symlink such as a tool's current version resolves afresh at
+# each turn (turn_path).
+launch_path() { safe_path "$1" "${PATH:-}"; }
+
+safe_path() { # safe_path <dir> <path> [real]: <path>'s absolute directories, each once, less each one a turn could write to; with real, each by its real path
+	# That is one under the launch directory or a temporary one (agy's
+	# sandboxed terminal writes both), where a program a turn left would run in
+	# place of a rule-allowed one, such as command(git), on a later turn
+	# (#398's self-review). An entry is checked as written and by its real
+	# path, against each such place as given, in its /private form and by its
+	# real path, so a symlink, a .. or macOS's /tmp and /var can't carry one
+	# past the check. A real path is /bin/pwd's, which names each directory
+	# as the disk does: bash's own pwd -P keeps the case it was given, which
+	# a case-insensitive disk (macOS's default) would let past. An entry
+	# that isn't a directory yet is left out, since a turn might make it one
+	# somewhere it writes, as is a relative one, and so is one whose real
+	# path holds a colon, which a PATH would split. If one of those places is
+	# the root, as given or by its real path, every directory is under it,
+	# and nothing is printed.
+	local d=$1 rest=$2: how=${3:-} e r n v bad out= seen=:
+	local no
+	no=()
+	for n in "$d" "${TMPDIR:-}" /tmp /var/tmp; do
+		case $n in /*) ;; *) continue ;; esac
+		one_line "$n" || continue
+		while [ "${n%/}" != "$n" ]; do n=${n%/}; done
+		[ -n "$n" ] || return 0
+		no+=("$n" "/private$n")
+		if r=$(cd -P "$n" 2>/dev/null && /bin/pwd -P); then
+			[ "$r" != / ] || return 0
+			no+=("$r")
+		fi
+	done
+	while [ -n "$rest" ]; do
+		e=${rest%%:*}
+		rest=${rest#*:}
+		case $e in /*) ;; *) continue ;; esac
+		one_line "$e" || continue
+		[ -d "$e" ] || continue
+		r=$(cd -P "$e" 2>/dev/null && /bin/pwd -P) || continue
+		one_line "$r" || continue
+		case $r in *:*) continue ;; esac
+		bad=
+		for n in "${no[@]}"; do
+			case $e in "$n" | "$n"/*) bad=1 ;; esac
+			case $r in "$n" | "$n"/*) bad=1 ;; esac
+		done
+		[ -z "$bad" ] || continue
+		v=$e
+		[ "$how" != real ] || v=$r
+		case $seen in *":$v:"*) continue ;; esac
+		seen=$seen$v:
+		out=${out:+$out:}$v
+	done
+	printf '%s' "$out"
+}
+
 refuse_in_turn() { # refuse_in_turn <what>: a command an Antigravity turn's own calls may never run
 	# Every turn marks agy's environment (PR_NOTIFIER_AGY_TURN), so a call the
 	# agent makes can't launch a session or adopt one, under rules of its
@@ -618,9 +694,15 @@ cmd_launch() {
 	[[ $h =~ ^agy-[0-9a-f]{8}$ ]] || fail "can't make a handle"
 	(umask 077 && mkdir "$state/$h") || fail "can't make $state/$h"
 	hf=$(files_file "$h" "$hk") || fail "can't write its launch record"
+	# The launching session's PATH, which every turn runs under (turn_path), as
+	# the notifier resumes a Claude session under the PATH it recorded: a turn
+	# a check starts, with no spawner alive (#398), would otherwise get the
+	# launchd job's PATH, and every other turn its waker's. Less what a turn
+	# could write to (launch_path). (spawner.path is another thing: the
+	# spawner's own, for resuming it.)
 	jq -n --arg h "$h" --arg name "$name" --arg dir "$dir" --arg sp "$spawner" --arg cfg "$cfg" \
 		--arg sppath "$(spawner_path "$spawner")" \
-		--arg pr "$plugin_root" --argjson pt "$pt" --arg at "$(now_iso)" \
+		--arg pr "$plugin_root" --argjson pt "$pt" --arg at "$(now_iso)" --arg path "$(launch_path "$dir")" \
 		--argjson d "$(printf '%s\n' "${default_allow[@]}" | jq -Rsc 'split("\n") | map(select(. != ""))')" \
 		--slurpfile hk "$hf" \
 		--args '{handle: $h, name: $name, dir: $dir, conversation_id: null,
@@ -628,6 +710,7 @@ cmd_launch() {
 		                                                path: (if $sppath == "" then null else $sppath end)} end),
 		         allow: ($d + $ARGS.positional | unique),
 		         print_timeout: $pt, plugin_root: (if $pr == "" then null else $pr end),
+		         path: (if $path == "" then null else $path end),
 		         launched_at: $at, turns: 0, turn: null, last: null, plugin: null, allow_version: 2,
 		         hooks: {files: $hk[0], recorded_at: $at}}' \
 		${rules[@]+"${rules[@]}"} >"$(record "$h")" || { rm -f "$hf"; fail "can't write its launch record"; }
@@ -715,7 +798,7 @@ cmd_deliver() {
 }
 
 cmd_turn() {
-	local h=${1:-} d prompt conv settings pt dir args rc result err sp cfg out wrc word pending=no started n input tries cur changes hf
+	local h=${1:-} d prompt conv settings pt tp dir args rc result err sp cfg out wrc word pending=no started n input tries cur changes hf
 	refuse_in_turn turn
 	[ $# -eq 1 ] && known "$h" || exit 1
 	d=$state/$h
@@ -777,6 +860,12 @@ Session handle: $h"
 	# size. A turn never starts without it.
 	input=$(printf '%s' "$prompt" | jq -Rsc '{event: "user", message: {role: "user", content: .}}') && [ -n "$input" ] ||
 		{ log "$h" "turn-refused reason=unserializable-prompt"; exit 1; }
+	# Its PATH (turn_path), worked out before it starts: with no entry left,
+	# an empty PATH would have the exec below search its directory, which a
+	# turn writes, so a program left there would run outside the sandbox
+	# (the push's code review on #398).
+	tp=$(turn_path "$h")
+	[ -n "$tp" ] || { log "$h" "turn-refused reason=no-safe-path"; exit 1; }
 	pt=$(jq -r '.print_timeout // 3600' "$(record "$h")")
 	# gh api only while #447's guard is installed and current (gh_guard, the
 	# owner's decision on #408): the guard denies every gh api call but the
@@ -802,13 +891,17 @@ Session handle: $h"
 	# stdin.
 	args=(-p '' --input-format stream-json --output-format stream-json --print-timeout "${pt}s" --settings "$settings")
 	[ -z "$conv" ] || args+=(--conversation "$conv")
-	local env_cmd=(env) v
+	# sh and env by absolute path: they start in the turn's directory, still
+	# under this caller's PATH, which can hold an entry a turn writes (the
+	# push's local review on #398). perl and agy are looked up under the
+	# turn's own (turn_path).
+	local env_cmd=(/usr/bin/env) v
 	for v in "${session_vars[@]}" "${turn_unset_vars[@]}"; do env_cmd+=(-u "$v"); done
-	env_cmd+=("PR_NOTIFIER_AGY_TURN=$h") # refuse_in_turn
+	env_cmd+=("PR_NOTIFIER_AGY_TURN=$h" "PATH=$tp") # refuse_in_turn; turn_path
 	# agy's own print timeout ends the turn; a hard stop five minutes past it
 	# keeps a hung agy from holding the conversation for good. Every step
 	# execs, so the pid sh writes to the lock is agy's own (holder_live).
-	printf '%s\n' "$input" | (cd "$dir" && exec sh -c 'echo $$ >"$1"; shift; exec "$@"' sh "$d/lock/agy-pid" \
+	printf '%s\n' "$input" | (cd "$dir" && exec /bin/sh -c 'echo $$ >"$1"; shift; exec "$@"' sh "$d/lock/agy-pid" \
 		"${env_cmd[@]}" perl -e 'alarm shift; exec @ARGV or die "exec: $!\n"' $((pt + 300)) \
 		"$agy_bin" "${args[@]}" 2>"$d/turn.err") | watch_init "$h"
 	rc=${PIPESTATUS[1]}

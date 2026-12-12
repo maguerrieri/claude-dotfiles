@@ -490,27 +490,44 @@ to GitHub. Its edge works so:
   when the turn your wake started ends `ok`, and not cut off by the tests
   above, halts its layer, as an idle child's does in EPIC Step 7's *Restack a
   layer*. A turn cut off before then is woken again, as above.
-- **Wake it with no text** when it only needs to look: when its PR merges or
-  closes (it then runs its cleanup and pings `merged`), and to resume a
-  cut-off turn. The same command with stdin empty, and `--pr` again only
-  once the PR exists:
+- **Its PR's own activity wakes it once it subscribes.** At each hand-back
+  the child subscribes its PR to the notifier, as a Claude Code child does
+  (#398). Subscribed, it is woken by the notifier itself, with no wake of
+  yours, for the owner's comments and reviews, a configured review bot's
+  review, and its PR's merge or close (after which it runs its cleanup and
+  pings `merged`, or `blocked` for a PR closed unmerged). Each such turn's
+  end wakes you, as above. That wake is a pointer with no text: the child
+  reads each item on GitHub and checks whose it is. It can't yet reply in a
+  review thread, which takes `gh api` (#447): it answers an owner's line
+  comment with a top-level comment that links it, and pings `blocked` on a
+  review bot's threads (the foreign-implementer skill's *Your inputs*, item
+  1). Whether it is subscribed you read from the notifier, never from its
+  hand-back report, which stays in its own conversation: its key,
+  `antigravity:<handle>`, with its PR's `<owner>/<repo>#<n>` (lowercased),
+  among `"$HOME/.local/bin/pr-notifier" status --json`'s `subscriptions`.
+- **Wake it with no text** when it only needs to look: to resume a cut-off
+  turn, and, when that shows no subscription, when its PR merges or closes
+  (it then runs its cleanup and pings `merged`, or `blocked` for one closed
+  unmerged). The same command with stdin empty, and `--pr` again only once
+  the PR exists:
 
   ```bash
   "$HOME/.local/bin/pr-notifier" wake <harness> <handle> --pr <owner>/<repo>#<pr> < /dev/null
   ```
 
-  The notifier doesn't wake a session of another harness on its
-  PR's activity (#398), so a comment the owner leaves on its PR after its
-  hand-back reaches the child only through you or by the owner typing into its
+  Unsubscribed, a comment the owner leaves on its PR after its hand-back
+  reaches the child only through you or by the owner typing into its
   conversation. When the owner asks you to pass one on, send its URL as the
-  text (`the owner commented: <comment URL>`): the child reads the comment on
-  GitHub and checks whose it is.
+  text (`the owner commented: <comment URL>`): the child finds the comment in
+  its own read of its PR and checks whose it is. A wake on top of the
+  notifier's (a coordinator's after it lands the child's layer, say) is a
+  repeat, which the child handles as one.
 - **No `finish:` or `approval:` goes to it.** No merge authority crosses to a
   foreign harness, so it stops at a reviewed PR whatever arrives. Report its
   ready PR upward as `ready; needs the owner`: the owner merges it, or asks a
   Claude Code session to finish it. A coordinator holding an epic grant lands
   it in EPIC Step 7 from its own session, as it lands any layer, and wakes the
-  child for its cleanup.
+  child for its cleanup when it isn't subscribed (above).
 - **Relaying its hand-back, add where the owner can open it**, from your
   launch record, as the `spawn` skill's backend for that harness builds it
   (Antigravity's arrives with epic #374): a link built from values read on the

@@ -77,7 +77,8 @@ macOS user and shared by all of that user's config roots:
   for a review, its timeout, `registered_at` and `deadline`, and, for a Claude session,
   whether it is `in_place`, with the root, name and `PATH` under subscribe's rules. Every
   record carries its `harness` (none means `claude`), and a session of another harness
-  is keyed `<harness>:<handle>` wherever a Claude session's id would go.
+  is keyed `<harness>:<handle>` wherever a Claude session's id would go; its subscription
+  can carry the directory it works in (`dir`, #398) in place of a root and `PATH`.
 - `state.json`: the feed's cursor (`Last-Modified`, `since`, the next poll time), the
   direct poll's pace (`pr_poll`: its next time, mode, failures, and the GraphQL budget it
   last read), each PR's cursor (timeline items seen, owner checks being retried, tracked
@@ -138,7 +139,8 @@ skipped=locked` and exits 0), then:
    query reads a summary of every subscribed PR, and a PR whose summary moved since the
    last one is marked to be read, as the feed marks it.
 3. **Read every PR that is marked, or due a sweep** (`sweep_interval`, five minutes):
-   the PR itself and its issue timeline. The sweep is what makes a missed notification
+   the PR itself, its issue timeline, and its review comments (*The filter*, below, says
+   why both). The sweep is what makes a missed notification
    harmless. The spike couldn't yet say whether the owner's reviews and line comments
    move the notification thread (its Q4 owner rows wait on Mari's actions on #296), so
    the feed is only the fast path, and every subscribed PR is read on the sweep whether
@@ -228,9 +230,9 @@ token:
 | The direct poll, 20 PRs | 240 (1 a query, 240 queries) | `GET /rate_limit` when it marks a PR, which costs none |
 | The direct poll, 100 PRs | 480 (2 a query) | the same |
 | The feed | none | up to 60 (a 304 doesn't count, the spike found) |
-| The sweep, 20 PRs | none | about 480 (the PR and its timeline, every five minutes) |
-| The sweep, 100 PRs | none | about 2,400 |
-| A marked PR | none | 2 or 3 a read (the PR, its timeline pages, owner checks for new logins) |
+| The sweep, 20 PRs | none | about 720 (the PR, its timeline and its review comments, every five minutes) |
+| The sweep, 100 PRs | none | about 3,600 |
+| A marked PR | none | 3 or 4 a read (the PR, its timeline pages, its review comments' pages, owner checks for new logins) |
 | An edited comment | 1 a PR read | none |
 
 The query's cost was measured with `rateLimit(dryRun: true)`: 1 point for 20 PRs and 2 for
@@ -238,14 +240,25 @@ The query's cost was measured with `rateLimit(dryRun: true)`: 1 point for 20 PRs
 sessions' own comments and pushes included, and reads it on the check it moves in and on
 the next: twice for each move, where the feed read it once for each moved thread. A PR in
 a review loop moves perhaps 20 to 60 times an hour (pushes, reviews, one review per thread
-reply, comments), about 80 to 360 REST requests; `rest_reserve` bounds the worst case. A relay wake is a short Haiku session on the user's
+reply, comments), about 80 to 360 REST requests; `rest_reserve` bounds the worst case. The
+sweep isn't held by `rest_reserve`, and since #451 it reads three things a PR (the PR, its
+review comments and its timeline, more with more pages), so past about 130 subscribed PRs the
+sweep alone uses the hourly REST budget at the default `sweep_interval`: raise it for more. A relay wake is a short Haiku session on the user's
 Claude login, $0.0003 to $0.0009 each.
 
 ## The filter
 
 It reads the PR's issue timeline, never the notification, which carries no author and
-no event type (the spike's *Filter: read the PR, not the notification*). For each new
-`commented`, `reviewed` or `line-commented` item at or after the earliest subscription:
+no event type (the spike's *Filter: read the PR, not the notification*), and the PR's
+review comments (`pulls/<n>/comments`), since the timeline leaves out a review that is
+only a reply in an existing thread, and the line comments under it (#451: an owner's reply
+on PR #448, in #398's live check, was in neither its `reviewed` nor any `line-commented`
+item, and woke nobody). The review comments are read first, then the timeline, and each
+reply the timeline lacks, and each other review comment whose review it does show, is added
+as a `line-commented` item of its own. A plain line comment whose review isn't on the timeline
+yet (submitted between the two reads, or shown late) waits for a read that shows the review,
+so one review never wakes twice. For each new `commented`, `reviewed` or
+`line-commented` item at or after the earliest subscription:
 
 | Actor | Verdict |
 |---|---|
@@ -265,7 +278,11 @@ no event type (the spike's *Filter: read the PR, not the notification*). For eac
   settles. Only a yes is cached (for `owner_ttl`, an hour). So a GitHub hiccup during an
   owner check delays the owner's event instead of losing it.
 - A review's own line comments can also appear as `line-commented` items; those whose
-  review is on the timeline are left to that review, so one review is one event.
+  review is on the timeline are left to that review, so one review is one event. A reply
+  whose review isn't there (the usual case for a reply in a thread) is an event of its own,
+  a `review` on its `#discussion_r<id>` anchor, under the same author rules as any item, so
+  the sessions' own replies wake nobody and a configured bot's do. A reply read together
+  with its parent review is two events in one wake.
 - The PR's own state: a merge or a close is kept whoever did it, as `merged` or
   `closed`.
 - Codex's clean result edits its old summary comment and adds a 👍, and neither is a
@@ -656,6 +673,60 @@ holding only such events isn't woken at all (`hold … reason=nothing-renders`, 
 stale like any other hold) rather than sent an empty wake on every check. A new kind
 reaches its session once `lib/wake.jq` renders it and `rendered_def` admits it.
 
+### A subscribed session of another harness (#398)
+
+`subscribe` and `unsubscribe` take `--harness <name> --session <handle>` as `wait` does, and
+`subscribe` also takes `--dir <dir>`, the absolute path of the worktree the session works on
+the PR in (an existing directory, one line, at most 1,024 characters; a Claude session's is
+refused, since its row names its cwd). Its PR's activity then wakes it as it wakes a Claude
+session: the same filter, the same events, and the same wake text, handed to its harness's
+delivery, except that it never quotes the owner's text: where `owner_text` quotes it at all
+(#444), a foreign session's wake marks those items `text=withheld`, as a relay's does (#354),
+so the session reads each item from GitHub. It stays a pointer, with none of a message
+wake's text. Each guard on the subscribe path that reads a Claude row means this for it:
+
+- **Only a background session subscribes** (ticket-workflow's `pr-subscription.sh`), since a
+  resume would bring a terminal one back in the background. Nothing resumes another harness's
+  session: its harness delivers, and an Antigravity wake is a headless turn its runner starts,
+  so there is no terminal to bring back. The runner's lock keeps its own turns one at a time;
+  the owner typing into the conversation while one runs isn't held behind it, as with any wake
+  since #392.
+- **The recorded `PATH`.** A resume passes a Claude session's own `PATH` back. Another
+  harness's subscription records none, since its turns' environment is its harness's: the
+  Antigravity runner records the launching session's `PATH` and runs every turn under it, then
+  any of its caller's entries it lacks (*Antigravity*, below). So a turn `check` starts, with
+  no spawner alive, runs as the first one did, not under `wake_path` alone.
+- **The cwd-gone drop.** A stopped Claude session whose row's cwd is gone is dropped, after a
+  fresh read of the row. Another harness's session has no row, so `--dir` records its
+  worktree. When delivery holds something for that PR (an event or a wait's end) and finds
+  its directory missing, it holds the wake (`dir-missing` in the hold's reason), since a
+  turn may be removing and making it again. The whole wake waits, as any hold's does, so
+  meanwhile a spawner's `wake` with text answers `queued`, and its line waits with the
+  rest until the directory is back or its minute is up; once it has been gone for a minute
+  (`dir_grace`), delivery unsubscribes the session from that PR, with its waits and held
+  events there (`dir-gone` in the log), and wakes nothing. A directory back within the
+  minute clears it, and so does an unsubscribe. A PR with nothing held isn't checked, so its
+  missing directory holds no message and no other PR's events, and its minute starts with
+  its next event. A subscription made without `--dir` has no such check. Its
+  harness's exit 69 still drops the whole session: for Antigravity, a launch record, launch
+  directory or conversation that is gone.
+- **No `claude agents` row.** The 30-minute hold and the drop notice on the PR are for a
+  Claude session whose row vanished. Another harness's liveness is its harness's: `subscribe`
+  refuses a handle `handle_ok_<harness>` doesn't know (for Antigravity, one with no launch
+  record), and delivery's 69 drops one that is gone, with no notice, as the cwd-gone drop
+  posts none. Both are found when there is something to deliver, as a Claude session's are,
+  so a session with nothing held keeps its subscription until its PR's next event, or the
+  final wake of its merge or close, which ends it either way.
+
+**One wake for what is held.** A session holding a wait's end and its PR's activity gets them
+in one wake, under one PR block, with any message wakes held for it beside them. While its
+turn runs, its harness answers 75 and the events wait. When the turn ends they go as the next
+turn: carried by the runner's turn-end wake of the spawner (which delivers the ended
+session's held events whether or not the spawner can be woken), or, with no spawner recorded,
+by the `check` the runner runs then, and in any case by the next check of the launchd job. So
+a child whose spawner is gone is woken by its PR's activity all the same
+(`tests/test-agy-runner.sh` runs it end to end against a stubbed `agy`).
+
 ## Wake and ping (#392)
 
 The spawn tree's edges that cross harnesses (epic #374), where SendMessage doesn't reach,
@@ -1022,12 +1093,39 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   user's and not a symlink, and never under `/tmp`, which `agy`'s sandboxed terminal can
   write to and swap a file for a symlink in. Per handle: `record.json` (the launch
   record: name, launch directory, conversation id once known, the spawner and its root,
-  the allow list, the turn count, the turn running and the last one's result, each with
-  the kinds of the pings it sent, the newest ping (`.last_ping`), the last ten pings with
-  their text (`.pings`), and the plugin check), `lock/`, `pending` and `runner.log` (a line
-  a turn, and one a ping, naming its kind). No prompt or response is stored. A ping's text
-  is, cleaned, since a spawner woken by relay reads it there (*Wake and ping*, above), and
-  never in the log.
+  the allow list, the `PATH` it was launched with, the turn count, the turn running and the
+  last one's result, each with the kinds of the pings it sent, the newest ping
+  (`.last_ping`), the last ten pings with their text (`.pings`), and the plugin check),
+  `lock/`, `pending` and `runner.log` (a line a turn, and one a ping, naming its kind). No
+  prompt or response is stored. A ping's text is, cleaned, since a spawner woken by relay
+  reads it there (*Wake and ping*, above), and never in the log.
+- **The `PATH`** (#398): launch records the launching session's `PATH`: its absolute
+  directories, each once, as written, less each one under the launch directory or a
+  temporary one (`/tmp`, `/var/tmp`, `$TMPDIR`), where agy's sandboxed terminal can write,
+  so a program one turn leaves there can't run in place of a rule-allowed one
+  (`command(git)`) on the next. An entry is checked as written and by its real path (as the
+  disk names it, so a case-insensitive disk's other spellings count too), against each of
+  those places as given, in its `/private` form and by its real path, so a symlink, a `..`
+  or a spelling can't carry one past the check, and one that isn't a directory yet is left
+  out, since a turn could make it one. Each turn runs `agy` under it, then any absolute
+  entries of its caller's `PATH` it lacks, as the notifier merges a resumed Claude
+  session's recorded `PATH` with `wake_path`, and checks the whole of it the same way
+  again, so a spawner's wake can't bring back an entry the launch left out. The turn gets
+  each entry by its real path as the turn starts, not as written, since a spelling that
+  passes through one of those places (a symlink in `/tmp`, say) could be repointed by the
+  turn while it runs; the record keeps them as written, so a symlink such as a tool's
+  current version resolves afresh at each turn. A turn with none left is refused
+  (`turn-refused reason=no-safe-path`), since an empty `PATH` would have its exec search
+  the launch directory, and so is every turn when one of those places is the root. A
+  turn's caller is the spawner for a launch or a wake it sends, and the launchd job for a
+  turn a `check` starts, so without it a child woken with no spawner alive would run under
+  the job's `PATH` alone. A launch record from before #398 has none, and its turns get
+  their caller's, checked the same way. The turn-end wake and the runner's own commands
+  keep the caller's `PATH` as it is, except the `sh` and `env` that start the turn from its
+  directory, which run by absolute path, so nothing a turn leaves in an entry of the
+  caller's can stand in for them. This is the child's own `PATH`; the record's
+  `spawner.path` is the spawner's, recorded only when the spawner launched it, for resuming
+  the spawner.
 - **The installed plugin.** Each turn compares the ticket-workflow plugin installed in
   `agy`'s config (`~/.gemini/config/plugins/ticket-workflow`, the global install #374
   decided on) with the current one (the spawner's `CLAUDE_TICKET_WORKFLOW_ROOT`, or
@@ -1067,8 +1165,9 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   sources with `|| exit 0`, say) isn't current. The record's
   `.plugin.gh_guard` says which: `current`, or the first condition that failed, in that
   order: `no-install`, `not-match`, `no-current`, `untrusted-root`, `unparsed` (the
-  root `hooks.json` missing or not an object), `no-guard`, `stale`. That is the contract #447's guard meets; `main` has no root
-  `hooks.json` yet, so today every turn reads `no-guard` or earlier.
+  root `hooks.json` missing or not an object), `no-guard`, `stale`. That is the contract #447's guard meets; `main`'s root
+  `hooks.json` (the Antigravity role hooks, #395) has no `gh-api-guard` yet, so today every turn
+  reads `no-guard` or earlier.
 - **Global rule files** steer a child too: `agy` loads `~/.gemini/GEMINI.md`,
   `~/.gemini/AGENTS.md`, and `GEMINI.md`, `AGENTS.md` and `rules/AGENTS.md` under its config
   directory into every turn, whoever wrote them (tested on 1.5.20; another name under
@@ -1128,8 +1227,9 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
 
 ### What an Antigravity launch needs, and how to tell it works
 
-#397 ran issues end to end this way (its record, one section per run:
-`docs/superpowers/specs/2026-11-30-antigravity-live-run.md`). A launch needs:
+#397 ran issues end to end this way, and #398's live check was a third run (their record,
+one section per run: `docs/superpowers/specs/2026-11-30-antigravity-live-run.md`). A launch
+needs:
 
 - **This notifier**, a version with the runner, `wake` and `ping` (#392) and the waits (#358),
   and **its launchd job running**: a child's waits are delivered only by `check`, as are the
@@ -1182,7 +1282,10 @@ What shows it working, all on this machine:
   wake of its own (`… sent you a ping.`), whose text a resume quotes and a relay withholds
   (`text=withheld`: read it in `.pings` with `pr-notifier antigravity status <handle>`).
   Nothing on the edge goes to GitHub (the owner's decision on #408, 2026-12-04). #397's
-  runs predate it: their pings were comments on the child's PR.
+  runs predate it: their pings were comments on the child's PR. Run 3 (2026-12-11) showed
+  it: every ping reached the spawner as a relayed wake with `text=withheld`, and its text was
+  in `.pings`; a spawner's `wake` with text, logged as `kind=message from=spawner …
+  text=yes`, started a turn, and the child answered it by ping.
 
 Four things read wrong unless you know them:
 

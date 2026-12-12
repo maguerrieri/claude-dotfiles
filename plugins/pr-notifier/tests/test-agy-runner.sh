@@ -619,6 +619,133 @@ settled "$h" 1
 record 'none|check|<unset>' 'no spawner: no turn-end wake, and a pending wake goes to a check' \
 	"$(rec "$h" '.last.spawner_wake')|$(cut -d'|' -f1 "$STUB/cli.log")|$(sed 's/.*cfg=\([^|]*\)|.*/\1/' "$STUB/cli.log")"
 
+# The PATH it launched with (#398): every turn runs under it, then any of its
+# caller's entries it lacks, so a turn a check starts, with no spawner alive,
+# runs as the first one did, not under the launchd job's PATH. These tests
+# set every PATH from a fixed base (/usr/bin, /bin and jq's directory, which
+# must not be a temporary one) rather than the caller's, so no entry of the
+# caller's can make them pass or fail. Only directories count, so the
+# entries only one caller has are system directories, on macOS and Linux
+# alike, that the base lacks, and never under the scratch directory, which
+# is a temporary one. launch records each entry as written; a turn runs
+# under each one's real path.
+raw() { # raw <PATH>: its absolute directories, each once, as written: what launch records
+	printf '%s' "$1" | awk -v RS=: '/^\// && !seen[$0]++' | while IFS= read -r e; do [ -d "$e" ] && printf '%s\n' "$e"; done | paste -sd: -
+}
+real() { # real <PATH>: its absolute directories by real path, each once: a turn's PATH
+	printf '%s' "$1" | awk -v RS=: '/^\//' | while IFS= read -r e; do [ -d "$e" ] && (cd -P "$e" && /bin/pwd -P); done | awk '!seen[$0]++' | paste -sd: -
+}
+agy_path() { sed -n 's/^PATH=//p' "$STUB/agy.env.$1"; } # agy_path <n>: the nth turn's PATH
+base=/usr/bin:/bin
+jqd=$(dirname "$(command -v jq)")
+case :$base: in *":$jqd:"*) ;; *) base=$base:$jqd ;; esac
+lp=/usr/share # an entry only the launching session has
+jp=/etc       # and one only a later turn's caller has
+reset
+h=$(PATH="$lp:/no/such/dir:$base" launch)
+record "$(raw "$lp:$base")" 'launch records the launching PATH, its directories alone, as written' "$(rec "$h" '.path')"
+record "$(real "$lp:$base")" 'and the first turn runs under it, each directory by its real path' "$(agy_path 1)"
+release 1
+settled "$h" 1
+printf 'a wake' | PATH="$jp:/usr/bin:/bin:relative/bin:$base" bash "$runner" deliver "$h" >/dev/null
+record "$(real "$lp:$base:$jp")" "a later turn's caller (a check, say): its new absolute entries come after" "$(agy_path 2)"
+release 2
+settled "$h" 2
+jq 'del(.path)' "$state/$h/record.json" >"$tmp/rec" && mv "$tmp/rec" "$state/$h/record.json"
+printf 'a wake' | PATH="$jp:/tmp:$base" bash "$runner" deliver "$h" >/dev/null
+record "$(real "$jp:$base")" 'a launch record from before #398, with no PATH: the caller'"'"'s, less the same entries' "$(agy_path 3)"
+release 3
+settled "$h" 3
+# Less each entry a turn could write to (#398's self-review): one under its
+# launch directory or a temporary one, where a program a turn left would run
+# in place of a rule-allowed one on every later turn. On macOS, whose scratch
+# directory is under /var/folders, the launch directory's rule alone catches
+# $ws/bin, and TMPDIR's alone $tmp/t/z; on Linux, whose scratch directory is
+# under /tmp, /tmp's rule catches both as well.
+reset
+mkdir -p "$ws/bin" "$tmp/t/z"
+h=$(TMPDIR=$tmp/t/ PATH="$ws/bin:/tmp:/private/tmp:$tmp/t/z:/var/tmp:$lp:$base" launch)
+record "$(raw "$lp:$base")" 'launch records none of its directory'"'"'s entries, nor a temporary directory'"'"'s' "$(rec "$h" '.path')"
+release 1
+settled "$h" 1
+printf 'a wake' | PATH="$jp:$base" bash "$runner" deliver "$h" >/dev/null
+record "$(real "$lp:$base:$jp")" 'so a later turn a check starts runs under none of them' "$(agy_path 2)"
+release 2
+settled "$h" 2
+# Nor does a turn its caller's (the push's security review): a spawner's wake
+# would bring back an entry its launch left out.
+printf 'a wake' | PATH="$ws/bin:/tmp:$jp:$base" bash "$runner" deliver "$h" >/dev/null
+record "$(real "$lp:$base:$jp")" 'a later turn runs under none of its caller'"'"'s either' "$(agy_path 3)"
+release 3
+settled "$h" 3
+# And the runner's own sh and env, which start in the turn's directory under
+# the caller's PATH, are never looked up there (the push's local review): a
+# turn that left them in an entry of the caller's it writes would have them
+# run outside the sandbox.
+for f in sh env; do
+	printf '#!/bin/sh\n: >"%s"\n' "$tmp/planted-$f" >"$ws/bin/$f"
+	chmod +x "$ws/bin/$f"
+done
+printf 'a wake' | PATH="$ws/bin:$jp:$base" bash "$runner" deliver "$h" >/dev/null
+started 4
+record 'no|no|yes' 'the runner runs no sh or env from an entry a turn writes, and the turn still runs' \
+	"$([ -e "$tmp/planted-sh" ] && echo yes || echo no)|$([ -e "$tmp/planted-env" ] && echo yes || echo no)|$([ -e "$STUB/agy.env.4" ] && echo yes || echo no)"
+release 4
+settled "$h" 4
+rm -f "$ws/bin/sh" "$ws/bin/env"
+# Checked by real path too, so a .., a symlink or a spelling can't carry one
+# past it. The symlink to the launch directory is caught by its real path
+# alone on macOS; on Linux /tmp's rule catches it as well. The .. is caught
+# by its real path alone on both. /VAR/TMP is /var/tmp on macOS's
+# case-insensitive disk, where only /bin/pwd's real path names it so (bash's
+# pwd -P keeps the case given); on Linux it names nothing.
+reset
+mkdir -p "$ws/bin" "$tmp/t"
+ln -s "$ws" "$tmp/link"
+h=$(TMPDIR=$tmp/t PATH="$tmp/link/bin:$lp/../../tmp:/VAR/TMP:$lp:$base" launch)
+record "$(raw "$lp:$base")" 'launch records no entry whose real path is its directory or a temporary one' "$(rec "$h" '.path')"
+release 1
+settled "$h" 1
+rm -f "$tmp/link"
+# And a turn runs under each entry's real path, not as written (the push's
+# local review): a spelling that passes through a place a turn writes, such
+# as a symlink there, could be repointed by the turn while it runs. Each of
+# these resolves to /usr/share, so the turn names it once, as that. On
+# macOS, $tmp/chain passes through $TMPDIR's symlink $tmp/t/stage, and
+# /USR/SHARE is another case; on Linux /tmp's rule drops the first and the
+# second names nothing. /usr//share is kept as written on both.
+ln -s /usr/share "$tmp/t/stage"
+ln -s "$tmp/t/stage" "$tmp/chain"
+printf 'a wake' | TMPDIR=$tmp/t PATH="$tmp/chain:/usr//share:/USR/SHARE:$jp:$base" bash "$runner" deliver "$h" >/dev/null
+record "$(real "$lp:$base:$jp")" 'a turn names each entry by its real path, once' "$(agy_path 2)"
+release 2
+settled "$h" 2
+rm -f "$tmp/chain" "$tmp/t/stage"
+# A turn with no entry left is refused before it starts (the push's code
+# review): an empty PATH would have its exec search its directory, which a
+# turn writes, so a perl left there would run. Its caller's PATH here is
+# only a temporary directory holding the tools the runner needs. So is one
+# whose temporary directory is the root, as given or through a symlink (the
+# push's local review), since every directory is under it.
+mkdir -p "$tmp/tools"
+ln -sf /bin/* /usr/bin/* "$(command -v jq)" "$tmp/tools/" 2>/dev/null
+printf '#!/bin/sh\n: >"%s"\n' "$tmp/planted-ran" >"$ws/perl"
+chmod +x "$ws/perl"
+jq '.path = ""' "$state/$h/record.json" >"$tmp/rec" && mv "$tmp/rec" "$state/$h/record.json"
+printf 'a wake' | TMPDIR=$tmp/ PATH=$tmp/tools bash "$runner" turn "$h" >/dev/null 2>&1
+rc=$?
+record '1|1|no|no' 'a turn with no PATH entry left is refused, and runs nothing from its directory' \
+	"$rc|$(grep -c 'turn-refused reason=no-safe-path' "$state/$h/runner.log")|$([ -e "$tmp/planted-ran" ] && echo yes || echo no)|$([ -e "$STUB/agy.env.3" ] && echo yes || echo no)"
+rm -rf "$tmp/tools" "$ws/perl"
+ln -s / "$tmp/rootlink"
+printf 'a wake' | TMPDIR=/ PATH="$lp:$base" bash "$runner" turn "$h" >/dev/null 2>&1
+rc=$?
+printf 'a wake' | TMPDIR=$tmp/rootlink PATH="$lp:$base" bash "$runner" turn "$h" >/dev/null 2>&1
+rc2=$?
+record '1|1|3|no' 'and one whose temporary directory is the root, or a symlink to it' \
+	"$rc|$rc2|$(grep -c 'turn-refused reason=no-safe-path' "$state/$h/runner.log")|$([ -e "$STUB/agy.env.3" ] && echo yes || echo no)"
+rm -f "$tmp/rootlink"
+
 # --- a turn print mode cut off (#418) -----------------------------------------------
 
 reset
@@ -1395,6 +1522,49 @@ record "1|yes|1" 'a ping to a spawner its root no longer lists: 1, held' \
 	"$?|$([[ $out == 'failed: no claude agents row'* ]] && echo yes || echo no)|$(jq --arg s "$SID" '[.pending[$s].events[] | select(.kind == "ping")] | length' "$PR_NOTIFIER_HOME/state.json")"
 release "$((n0 + 1))"
 settled "$h" "$((n0 + 1))"
+
+# A subscribed session with no spawner alive (#398): its PR's activity, held
+# while a turn runs, is its next turn once that turn ends, through the check
+# its runner runs. (gh fails every read here, so the event is put in the
+# state as a check that read the PR would have queued it.)
+held_comment() { # held_comment <handle> <comment id>
+	[ -f "$PR_NOTIFIER_HOME/state.json" ] || echo '{}' >"$PR_NOTIFIER_HOME/state.json"
+	jq --arg k "antigravity:$1" --argjson id "$2" '.pending[$k] = {first_at: 1, events: [{kind: "comment", key: "comment:\($id)",
+		pr: "o/r#7", at: "2026-11-01T00:00:00Z", url: "https://github.com/o/r/pull/7#issuecomment-\($id)",
+		pr_url: "https://github.com/o/r/pull/7", pr_state: "open", details: {by: "mari", type: "User", at: "2026-11-01T00:00:00Z"}}]}' \
+		"$PR_NOTIFIER_HOME/state.json" >"$tmp/st" && mv "$tmp/st" "$PR_NOTIFIER_HOME/state.json"
+}
+reset
+echo '[]' >"$STUB/agents.json"
+h=$(printf 'first prompt' | bash "$cli" antigravity launch --dir "$ws" 2>"$tmp/launch.err")
+mkdir -p "$ws/wt"
+PR_NOTIFIER_AGY_TURN=$h bash "$cli" subscribe o/r#7 --harness antigravity --session "$h" --dir "$ws/wt" >/dev/null 2>&1
+record "0|null|$ws/wt" 'launched with no spawner; inside its turn it subscribes itself, with its worktree' \
+	"$?|$(rec "$h" '.spawner')|$(jq -r '.subscriptions[0].dir' "$PR_NOTIFIER_HOME/registry.json")"
+held_comment "$h" 101
+bash "$cli" check 2>/dev/null
+record "busy (antigravity)|yes" 'a check while its turn runs: held, and the runner told a wake came' \
+	"$(jq -r --arg k "antigravity:$h" '.pending[$k].last_hold' "$PR_NOTIFIER_HOME/state.json")|$([ -f "$state/$h/pending" ] && echo yes || echo no)"
+release 1
+started 2
+woke "$h" 1
+record "none|yes" "the turn ends: no spawner to wake, and the runner's check delivers the held wake as the next turn" \
+	"$(rec "$h" '.last.spawner_wake')|$(head -n 1 "$STUB/agy.prompt.2" | grep -q '^pr-notifier wake v1: GitHub activity on PRs this session subscribed to\.' && echo yes || echo no)"
+record yes 'the PR block and the owner comment, as a Claude session gets them' \
+	"$(grep -q '^- comment https://github.com/o/r/pull/7#issuecomment-101 by=mari type=User ' "$STUB/agy.prompt.2" && echo yes || echo no)"
+record "null|$ws/wt" 'its events go, and its subscription stays' \
+	"$(jq -c --arg k "antigravity:$h" '.pending[$k]' "$PR_NOTIFIER_HOME/state.json")|$(jq -r '.subscriptions[0].dir' "$PR_NOTIFIER_HOME/registry.json")"
+release 2
+settled "$h" 2
+# Its worktree removed: held a minute, then the subscription goes, and no
+# turn ever starts.
+rmdir "$ws/wt"
+held_comment "$h" 102
+bash "$cli" check 2>/dev/null
+record "2|1" 'its worktree missing: held, no turn' "$(turns)|$(jq '.subscriptions | length' "$PR_NOTIFIER_HOME/registry.json")"
+PR_NOTIFIER_NOW=$(($(date -u +%s) + 120)) bash "$cli" check 2>/dev/null
+record "2|0|null" 'gone for a minute: no turn, no subscription, nothing held' \
+	"$(turns)|$(jq '.subscriptions | length' "$PR_NOTIFIER_HOME/registry.json")|$(jq -c --arg k "antigravity:$h" '.pending[$k]' "$PR_NOTIFIER_HOME/state.json")"
 
 printf '%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

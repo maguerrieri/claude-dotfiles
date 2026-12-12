@@ -285,8 +285,11 @@ session woken earlier keeps the `PATH` it was resumed with until its process res
 A Claude Code spawner can launch a ticket-workflow implementer on Antigravity (`agy`)
 through this notifier's runner (the [README](README.md)'s *Antigravity*). None of this is
 needed until a repo sets `Session harness (implementer): antigravity` (ticket-workflow's
-`launch-model.md`). The steps are grouped by where each one belongs, and ordered within
-each group. #397's live run is what they rest on: its record,
+`launch-model.md`), and no repo should set it until #455 (a pinned implementer denied the
+notifier's `adopt` and `trust`) and #459 (failing closed when the Antigravity role hooks
+don't run) have landed, as well as #447 (the `gh api` guard). The steps are grouped by
+where each one belongs, and ordered within each group. They rest on three live runs,
+#397's two and #398's, the first to exercise the edge as local messages: their record,
 [`2026-11-30-antigravity-live-run.md`](../../docs/superpowers/specs/2026-11-30-antigravity-live-run.md),
 says what was tested and what wasn't.
 
@@ -304,14 +307,17 @@ says what was tested and what wasn't.
    delivers it as the next turn when this one ends, through its turn-end wake of the
    spawner. It goes to `check` only when the launch recorded no spawner, or when that
    delivery fails and is retried.)
-3. **Put `agy` on the job's `PATH`.** A turn that `check` starts (a wait's outcome, a held
-   wake it retries or that has no spawner to carry it) runs `agy` by name under the job's
-   `PATH`, which is `wake_path` (the *Checklist*'s step 1 sets it). Install `agy` and sign it in as bot first, then
+3. **Put `agy` on the job's `PATH`.** A turn that `check` starts (a wait's outcome, its
+   PR's activity once it has subscribed, a held wake it retries or that has no spawner to
+   carry it) runs `agy` by name under the `PATH` the child was launched with, then the
+   job's, which is `wake_path` (the *Checklist*'s step 1 sets it). A launch record made
+   before #398 keeps no `PATH`, so its turns get the job's alone. Install `agy` and sign it in as bot first, then
    check that `jq -r .wake_path ~/.local/state/pr-notifier/config.json` lists `agy`'s
    directory (`/opt/homebrew/bin` for Homebrew's cask), and if it doesn't, run `pni` again
-   as *After changing bot's shell `PATH`* says. Otherwise such a turn can't start, and the
-   child is never woken. #397's run didn't test this path: its stand-in for the job ran
-   from a shell.
+   as *After changing bot's shell `PATH`* says. Otherwise such a turn can depend on a
+   spawner's `PATH` that you can't see from here, or not start at all, and the child is
+   never woken. #397's run didn't test this path: its stand-in for the job ran from a
+   shell.
 
 **bot's Antigravity config** (`~/.gemini/config`, as bot):
 
@@ -427,7 +433,9 @@ says what was tested and what wasn't.
    launch, the wakes, a wait, a raise on the child's PR), nor in #383's spike. (Since
    2026-12-04 a spawner's line to the child, such as a raise's `raise:` hint, goes down the
    edge as a `pr-notifier wake` with text, and a child's pings come back by `pr-notifier
-   ping`, both local: the runs didn't exercise those.) One refusal
+   ping`, both local. #397's runs predate those; in #398's run 3, on 2026-12-11, the
+   spawner's launch, its `wake` with text and its `antigravity status` reads all ran.) One
+   refusal
    comes from Claude Code itself, not from the config: a spawner in a worktree-isolated
    background session runs under its isolation guard. On Claude Code 2.1.335 that guard
    refused a launch whose name or prompt held "git" anywhere (`GitHub` and `digital`

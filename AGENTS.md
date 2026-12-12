@@ -243,24 +243,28 @@ hand is both loaded and listed. An uninstall leaves
 with every other import, so leave it in place (all tested on agy 1.5.20, #393
 and #395).
 
-#397 ran issues end to end on Antigravity under a Claude Code spawner; its
-record, one section per run, is
+#397 ran issues end to end on Antigravity under a Claude Code spawner, and
+#398's live check was a third run; their record, one section per run, is
 `docs/superpowers/specs/2026-11-30-antigravity-live-run.md`. A foreign launch
 needs the pr-notifier with its runner, `wake`, `ping` and waits, and its launchd job
 running; `agy` on `PATH`, signed in as the sessions' user; and the plugin
 installed in `agy`'s global config, where SPAWN's prompt points and one of the
 places the runner's script rules cover. The pr-notifier README's *What an Antigravity
 launch needs, and how to tell it works* lists what shows it working, and its
-INSTALL.md's *Antigravity children* is the owner's install list. The runs used the
-edge's first form, in which the child posted each ping on its PR; since the owner's
-decision on #408 (2026-12-04) it is local messages, `pr-notifier ping` up and a
-`pr-notifier wake` with text down, which no live run has exercised yet. Three
+INSTALL.md's *Antigravity children* is the owner's install list. Runs 1 and 2 used
+the edge's first form, in which the child posted each ping on its PR; since the
+owner's decision on #408 (2026-12-04) it is local messages, `pr-notifier ping` up
+and a `pr-notifier wake` with text down. Run 3 (2026-12-11) exercised that form:
+the child's pings reached its spawner as relayed wakes, whose text the spawner
+read back with `antigravity status`; a spawner's line reached the child as a
+wake's text and was answered by ping; and the owner's review and a reply in its
+thread each woke the handed-back child through its subscription. Three
 lessons from the runs bear on every foreign child:
 
 - **A call no rule matches goes to `agy`'s reviewers, and a refusal ends the
   turn.** The rules are `command(git)`; the named `gh` subcommands a
   ticket-workflow child runs, with no bare `command(gh)` (the owner's decision
-  on #408: no merge, close, reopen or `gh pr review`; both runs still had the
+  on #408: no merge, close, reopen or `gh pr review`; runs 1 and 2 still had the
   bare rule); `command(gh api)` only while #447's guard is installed and
   current (`.plugin.gh_guard`), so until #447 lands a foreign child can't
   reply to or resolve a review bot's threads; each script by path in
@@ -384,6 +388,22 @@ drops trailing newlines, so `$(lc "$v")`, `$(basename "$v")` or `$(cd -P "$v"
 && pwd -P)` can turn a value ending in one into another that passes. Check a
 value as given, before any `$(…)` touches it. pr-notifier's `agy-runner.sh`
 has the helper, `one_line`. Found in its `--name` and `--allow` checks (#437).
+
+## Bash scripts: an empty `PATH` searches the current directory, and `pwd -P` keeps the case given
+
+An empty `PATH` isn't no `PATH`. `execvp`, which `env` and `exec` use, reads an
+empty entry as the current directory, so `env PATH= perl …` runs a `perl` left
+in the directory it starts from (tested with macOS's `env`: a planted one ran). A
+script that narrows a `PATH` for safety must refuse to run when nothing is
+left, never pass `PATH=` through.
+
+bash's builtin `pwd -P` resolves symlinks but keeps the case it was given: after
+`cd -P /Private/Var/Tmp`, it prints `/Private/Var/Tmp` (bash 5 and 3.2 alike),
+which on macOS's case-insensitive disk is `/private/var/tmp` under another
+spelling. To compare a path against a fixed one, take its real path from
+`/bin/pwd -P`, which names each directory as the disk does. Both were found in
+`agy-runner.sh`'s `safe_path` by the review of #398's fix for its push's
+security review.
 
 ## jq: a `$name` parameter also defines `name`
 

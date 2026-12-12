@@ -6,7 +6,7 @@
 # The plugin's README has the design; skills/pr-notifier/SKILL.md has the
 # contract sessions rely on (the stable path and the wake prompt).
 #
-#   pr-notifier subscribe <owner>/<repo>#<n> [--session <handle>] [--harness <name>] [--name <name>]
+#   pr-notifier subscribe <owner>/<repo>#<n> [--session <handle>] [--harness <name>] [--name <name>] [--dir <dir>]
 #   pr-notifier unsubscribe <owner>/<repo>#<n> [--session <handle>] [--harness <name>] [--with-usage-watch]
 #   pr-notifier wait <owner>/<repo>#<n> --for ci|review|mergeable --head <sha> [--timeout <dur>]
 #                    [--bot <bot>] [--session <handle>] [--harness <name>] [--name <name>] [--in-place]
@@ -86,7 +86,7 @@ case $now in '' | *[!0-9]*) echo "pr-notifier: PR_NOTIFIER_NOW must be epoch sec
 
 usage() {
 	cat >&2 <<'USAGE_EOF'
-usage: pr-notifier subscribe <owner>/<repo>#<n> [--session <handle>] [--harness <name>] [--name <name>]
+usage: pr-notifier subscribe <owner>/<repo>#<n> [--session <handle>] [--harness <name>] [--name <name>] [--dir <dir>]
        pr-notifier unsubscribe <owner>/<repo>#<n> [--session <handle>] [--harness <name>] [--with-usage-watch]
        pr-notifier wait <owner>/<repo>#<n> --for ci|review|mergeable --head <sha> [--timeout <dur>]
                         [--bot <bot>] [--session <handle>] [--harness <name>] [--name <name>] [--in-place]
@@ -467,18 +467,37 @@ claude_name() { # claude_name <session id>: its name in claude agents, best-effo
 }
 
 cmd_subscribe() {
-	local ref= sid= harness=claude name= have_name= cfg=
+	local ref= sid= harness=claude name= have_name= cfg= dir= have_dir=
 	while [ $# -gt 0 ]; do
 		case $1 in
 		--session) [ $# -ge 2 ] || usage; sid=$2; shift 2 ;;
 		--harness) [ $# -ge 2 ] || usage; harness=$2; shift 2 ;;
 		--name) [ $# -ge 2 ] || usage; name=$2; have_name=1; shift 2 ;;
+		--dir) [ $# -ge 2 ] || usage; dir=$2; have_dir=1; shift 2 ;;
 		-*) usage ;;
 		*) [ -z "$ref" ] || usage; ref=$1; shift ;;
 		esac
 	done
 	[ -n "$ref" ] || usage
 	ref=$(parse_ref "$ref") || die "'$ref' isn't <owner>/<repo>#<n>"
+	# --dir (#398): the directory another harness's session works on the PR
+	# in, its worktree, which nothing else here knows: a Claude session's is
+	# its claude agents row's cwd, and an Antigravity session's launch record
+	# names only the directory it was launched from. Delivery unsubscribes the
+	# session from the PR once that directory is gone (deliver_harness). Only
+	# ever tested with -d, never entered or read.
+	if [ -n "$have_dir" ]; then
+		[ "$harness" != claude ] || die "--dir is for a session of another harness: a Claude Code session's directory is its claude agents row's cwd"
+		case $dir in /*) ;; *) die "--dir must be an absolute path" ;; esac
+		# A pattern, not grep, which reads by line and so never sees a newline.
+		case $dir in *[[:cntrl:]]*) die "--dir must be one line, with no control characters" ;; esac
+		[ "${#dir}" -le 1024 ] || die "--dir must be at most 1024 characters"
+		# One that isn't there would be dropped at the first event, and the
+		# session told it was subscribed.
+		[ -d "$dir" ] || die "--dir '$dir' isn't a directory"
+		dir=${dir%/}
+		[ -n "$dir" ] || dir=/
+	fi
 	sid=$(session_of "$harness" "$sid") || exit 1
 	# The config root, name and PATH are Claude Code's; another harness's
 	# session records none of them, since its own delivery knows its session.
@@ -498,8 +517,9 @@ cmd_subscribe() {
 	# session's, so the one already recorded stays.
 	local own_path=
 	[ "$harness" != claude ] || [ "$sid" != "$(lc "${CLAUDE_CODE_SESSION_ID:-}")" ] || own_path=${PATH:-}
+	# A subscribe again without --dir keeps the directory already recorded.
 	edit "$work_registry" --arg pr "$ref" --arg sid "$sid" --arg name "$name" --arg cfg "$cfg" \
-		--arg at "$(iso $((now - 120)))" --arg path "$own_path" --arg h "$harness" '
+		--arg at "$(iso $((now - 120)))" --arg path "$own_path" --arg h "$harness" --arg dir "$dir" '
 		(.subscriptions | map(select(.pr == $pr and .session_id == $sid)) | first) as $old
 		| (if $path == "" then ([(.subscriptions[], (.usage_watches // [])[], (.waits // [])[]) | select(.session_id == $sid) | .path | strings] | last)
 		   else $path end) as $p
@@ -508,13 +528,14 @@ cmd_subscribe() {
 			+ [{pr: $pr, session_id: $sid, harness: $h, name: $name,
 			    config_dir: (if $cfg == "" then null else $cfg end),
 			    path: $p,
-			    subscribed_at: ($old.subscribed_at // $at)}]
+			    subscribed_at: ($old.subscribed_at // $at)}
+			   + (if $dir != "" then {dir: $dir} elif ($old.dir | type) == "string" then {dir: $old.dir} else {} end)]
 		| if $path == "" then .
 		  else (if has("usage_watches") then .usage_watches |= map(if .session_id == $sid then .path = $path else . end) else . end)
 		       | (if has("waits") then .waits |= map(if .session_id == $sid then .path = $path else . end) else . end) end' ||
 		die "can't update the registry"
 	save "$work_registry" "$registry"
-	log "subscribe pr=$ref session=$(short "$sid") name=$(jq -rn --arg n "$name" '$n | @json') root=${cfg:-default} path=$(if [ -n "$own_path" ]; then printf '%s' "$own_path" | awk -F: '{ print NF " entries" }' | tr ' ' _; else echo kept; fi)"
+	log "subscribe pr=$ref session=$(short "$sid") name=$(jq -rn --arg n "$name" '$n | @json') root=${cfg:-default} path=$(if [ -n "$own_path" ]; then printf '%s' "$own_path" | awk -F: '{ print NF " entries" }' | tr ' ' _; else echo kept; fi)${dir:+ dir=$(jq -rn --arg d "$dir" '$d | @json')}"
 	echo "pr-notifier: subscribed $(short "$sid") to $ref"
 }
 
@@ -653,6 +674,9 @@ unsubscribe() { # unsubscribe <ref> <session id> <reason>: drops the subscriptio
 	edit "$work_state" --arg pr "$ref" --arg sid "$sid" --slurpfile reg "$work_registry" '
 		if .pending[$sid] then
 			.pending[$sid].events = [.pending[$sid].events[] | select(.pr != $pr)]
+			# Its directory clock goes too (deliver_harness, #398): a later
+			# subscription to the PR gets its full grace.
+			| if .pending[$sid].dir_gone then .pending[$sid].dir_gone |= del(.[$pr]) else . end
 			| if (.pending[$sid].events | length) == 0 then .pending |= del(.[$sid]) else . end
 		else . end
 		| if any($reg[0].subscriptions[]; .pr == $pr) then . else .prs |= del(.[$pr]) end'
@@ -937,8 +961,11 @@ direct_queue() { # direct_queue <key> <kind> <details JSON> <text file> <config 
 	# Messages with text pile up while a session is busy (a turn running, a
 	# closed terminal), each kept, never coalesced, and every one held goes
 	# in its next wake, in the order sent. So at most 20 (with 16 KiB each,
-	# at most 320 KiB of quotes in one prompt): one more isn't queued.
-	if [ -s "$tf" ] && [ "$(jq -r --arg s "$key" '[(.pending[$s].events // [])[] | select(.details.text != null)] | length' "$work_state")" -ge 20 ]; then
+	# at most 320 KiB of quotes in one prompt): one more isn't queued. Only
+	# a message's or a ping's text counts: a subscribed session of another
+	# harness (#398) holds its PR's events too, which carry the owner's quote
+	# where owner_text is on, and owner_text_budget caps those.
+	if [ -s "$tf" ] && [ "$(jq -r --arg s "$key" '[(.pending[$s].events // [])[] | select((.kind == "message" or .kind == "ping") and .details.text != null)] | length' "$work_state")" -ge 20 ]; then
 		direct_unqueued "$(short "$key") holds 20 messages with text it hasn't taken yet; send this once it has"
 	fi
 	id=$(new_id)
@@ -1250,7 +1277,7 @@ cmd_status() {
 		($st.pending // {}) as $p
 		| "pr-notifier: \($reg.subscriptions | length) subscription(s), \(($reg.waits // []) | length) wait(s), \($p | length) session(s) with held events",
 		  "check last=\(if $st.checked_at then ($st.checked_at | todate) else "never" end)\(if check_stale($st; $now; $live) then " STALE" else "" end)",
-		  ($reg.subscriptions[] | "subscription \(.pr) session=\(.session_id | short_key) name=\(.name | @json) root=\(.config_dir // "default") since=\(.subscribed_at) path=\(if (.path | type) == "string" then "recorded" else "none" end)"),
+		  ($reg.subscriptions[] | "subscription \(.pr) session=\(.session_id | short_key) name=\(.name | @json)\(if (.harness // "claude") != "claude" then " harness=\(.harness)" else "" end) root=\(.config_dir // "default") since=\(.subscribed_at) path=\(if (.path | type) == "string" then "recorded" else "none" end)\(if (.dir | type) == "string" then " dir=\(.dir | @json)" else "" end)"),
 		  (waits_view($reg; $st; $now; $grace; $win; $live)[]
 		    | "wait \(.id) \(.pr) for=\(.for) head=\(.head[0:12]) session=\(.session_id | short_key) name=\(.name | @json)\(if (.harness // "claude") != "claude" then " harness=\(.harness)" else "" end)\(if .in_place then " in-place" else "" end) deadline=\(.deadline | todate) last=\(.last // "unread")"
 		      + (if .outage then " outage tries=\(.outage.tries) next-try=\(.outage.next_try_at | todate)" else "" end)
@@ -1455,7 +1482,7 @@ poll_prs() { # marks subscribed PRs whose summary moved as dirty, at most every 
 		| [$fps[] | select(.fp != null)] as $f
 		| "\([$f[] | select($st.prs[.pr].fp != .fp) | .pr] | join(",")) \([$f[] | select($st.prs[.pr].fp == .fp and $st.prs[.pr].recheck == true) | .pr] | join(","))"' \
 		"$work_state")"
-	# Each PR it marks costs a REST read (the PR, its timeline, owner checks),
+	# Each PR it marks costs a REST read (the PR, its review comments, its timeline, owner checks),
 	# a budget of its own. The rate_limit endpoint costs none, so with
 	# rest_reserve requests or fewer left, nothing is marked and nothing
 	# recorded: the next poll marks them once the budget is back, and the feed
@@ -1628,10 +1655,42 @@ examine() { # examine <ref>: reads the PR and queues its new events; 1 if a read
 		log "examine pr=$ref error=\"PR unreadable\" detail=$(head -c 200 "$run_tmp/err" | jq -Rrs '@json')"
 		return 1
 	}
+	# The PR's review comments too (#398, #451): the issue timeline leaves out
+	# a review that is only a reply in an existing thread, and the line
+	# comment under it (an owner's reply on PR #448 was in neither), so an
+	# owner replying in a thread woke nobody. Each comment the timeline lacks
+	# goes in as a line-commented item of its own, which lib/examine.jq
+	# already reads: one whose review is on the timeline stays that review's,
+	# any other is an event of its own. They are read before the timeline, so
+	# a review submitted between the two reads isn't half seen. A plain line
+	# comment waits for its review, which the timeline lists once it shows
+	# there (PR #448's "Hello!" review was). A reply can't wait, since its
+	# review may never show; when it does show later (a reply sent in a review
+	# with a body or a verdict, which the timeline listed late), lib/examine.jq
+	# lists under it none of the replies that already woke, and a bare review
+	# left with none of its own adds no event. A failed read is a failed PR read.
+	"$gh_bin" api "repos/$repo_path/pulls/$n/comments?per_page=100" --paginate --slurp </dev/null \
+		>"$run_tmp/rc.json" 2>"$run_tmp/err" &&
+		jq -e 'type == "array"' "$run_tmp/rc.json" >/dev/null 2>&1 || {
+		log "examine pr=$ref error=\"review comments unreadable\" detail=$(head -c 200 "$run_tmp/err" | jq -Rrs '@json')"
+		return 1
+	}
 	"$gh_bin" api "repos/$repo_path/issues/$n/timeline?per_page=100" --paginate --slurp </dev/null \
 		>"$run_tmp/tl.json" 2>"$run_tmp/err" &&
 		jq -e 'type == "array"' "$run_tmp/tl.json" >/dev/null 2>&1 || {
 		log "examine pr=$ref error=\"timeline unreadable\" detail=$(head -c 200 "$run_tmp/err" | jq -Rrs '@json')"
+		return 1
+	}
+	jq -c --slurpfile rc "$run_tmp/rc.json" '
+		([.[][]? | select(type == "object" and .event == "line-commented") | (.comments // [])[] | .id? | numbers]) as $have
+		| ([.[][]? | select(type == "object" and .event == "reviewed") | .id? | numbers]) as $reviews
+		| . + [[$rc[0] | flatten[] | select(type == "object" and (.id | type) == "number")
+		        | select(.id as $i | any($have[]; . == $i) | not)
+		        | select(.in_reply_to_id != null
+		                 or (.pull_request_review_id as $r | ($r | type) == "number" and any($reviews[]; . == $r)))
+		        | {event: "line-commented", comments: [.]}]]' \
+		"$run_tmp/tl.json" >"$run_tmp/tl.merged" && mv "$run_tmp/tl.merged" "$run_tmp/tl.json" || {
+		log "examine pr=$ref error=\"review comments unreadable\" detail=\"can't merge them into the timeline\""
 		return 1
 	}
 	jq --arg r "$ref" '.prs[$r] // {}' "$work_state" >"$run_tmp/ps.json"
@@ -1742,6 +1801,7 @@ session_vars=(CLAUDE_SESSION_ID CLAUDE_CODE_SESSION_ID CLAUDE_CODE_MESSAGING_SOC
 	CLAUDE_CODE_SESSION_ATTENDED CLAUDE_PID CLAUDECODE CLAUDE_JOB_DIR
 	PR_NOTIFIER_AGY_TURN) # an Antigravity turn's mark (agy-runner.sh): never passed on to a session this starts
 claude_timeout=120 # no claude call holds the lock longer than this
+dir_grace=60       # how long another harness's --dir stays gone before its subscription goes (deliver_harness, #398)
 
 # Every claude call runs from /, which must stay untrusted. A --resume that
 # reaches a session Claude Code's daemon still counts as running (as one does
@@ -2426,6 +2486,60 @@ deliver_harness() { # deliver_harness <key>: another harness's session, through 
 		# Registered under a harness this install no longer has (a plugin
 		# downgrade): held, and reported stale like any other hold.
 		hold "$key" "no delivery for harness $h"
+		return
+	fi
+	# Its worktree gone (#398): a subscription made with --dir records the
+	# directory the session works on that PR in. Once it has been gone for
+	# dir_grace (the session's own cleanup, or anyone's, removed it), the
+	# session is done with the PR, so the subscription goes, with its waits
+	# and its held events on that PR, as a stopped Claude session whose cwd
+	# is gone is dropped: a wake would only start a turn with nowhere to
+	# work. Only that PR's: the harness answers for the session itself (its
+	# 69). Within the grace, a directory a turn removed and is making again
+	# (Claude's drop re-reads a fresh row for the same reason) holds the
+	# wake; one that is back clears it.
+	# Only a PR with something held for it (an event or a wait's end) has its
+	# directory checked, and its clock runs only while that lasts: a
+	# subscription with nothing held holds neither a message nor another
+	# PR's events, however long its directory is gone, and its own drop
+	# comes with its next event, as a Claude session's comes with its next
+	# wake. One with something held does hold the whole wake, messages and
+	# other PRs' events included, as any hold does, for dir_grace at most.
+	local ref dir held since missing=
+	jq -r --arg s "$key" --slurpfile st "$work_state" '
+		[($st[0].pending[$s].events // [])[] | .pr | strings] as $held
+		| .subscriptions[] | select(.session_id == $s and (.dir | type) == "string")
+		| .pr as $p | "\($p)\t\(.dir)\t\(if any($held[]; . == $p) then "held" else "-" end)"' \
+		"$work_registry" >"$run_tmp/dirs"
+	while IFS=$'\t' read -r ref dir held; do
+		[ -n "$ref" ] && [ -n "$dir" ] || continue
+		if [ "$held" != held ] || [ -d "$dir" ]; then
+			! jq -e --arg s "$key" --arg r "$ref" '.pending[$s].dir_gone[$r] != null' "$work_state" >/dev/null ||
+				edit "$work_state" --arg s "$key" --arg r "$ref" '.pending[$s].dir_gone |= del(.[$r])'
+			continue
+		fi
+		since=$(jq -r --arg s "$key" --arg r "$ref" '.pending[$s].dir_gone[$r] // empty' "$work_state")
+		if [ -z "$since" ]; then
+			# Never on a session with nothing held: a half-made entry would
+			# break every later edit. Only a PR with something held gets here,
+			# which a drop above leaves alone, so this is a second guard; the
+			# tests show either one alone keeps the entry whole.
+			edit "$work_state" --arg s "$key" --arg r "$ref" --argjson now "$now" \
+				'if .pending[$s].events then .pending[$s].dir_gone[$r] = $now else . end'
+			since=$now
+		fi
+		if [ $((now - since)) -lt "$dir_grace" ]; then
+			missing=$ref
+			continue
+		fi
+		log "dir-gone pr=$ref session=$(short "$key") dir=$(jq -rn --arg d "$dir" '$d | @json')"
+		unsubscribe "$ref" "$key" dir-gone
+		drop_waits "$key" "$ref" "" dir-gone || :
+		drop_wait_events "$key" "$ref" || :
+	done <"$run_tmp/dirs"
+	jq -e --arg s "$key" '(.pending[$s].events // []) | length > 0' "$work_state" >/dev/null || return 0
+	if [ -n "$missing" ]; then
+		hold "$key" "dir-missing pr=$missing; dropped once gone for ${dir_grace}s"
 		return
 	fi
 	! over_budget "$key" || return
