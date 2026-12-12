@@ -52,7 +52,10 @@ rules below. A skill listing or a typed command conveys no role or merge grant.
 - On T3, for the user's explicit supervised planning request, verify
   `t3-assignment.md` here for `plan` and follow the planner charter within
   those limits. Return the plan. Only a separate explicit request may
-  use `delegate-bounded` through the installed spawn entry. Stop if the
+  use `delegate-bounded` through the installed spawn entry. For an explicit
+  owner request for a separate supervised issue thread, use that entry
+  with `launch-independent`. Verify `steer-independent`, `resume-independent`
+  or `stop-independent` separately for any requested follow-up. Stop if the
   check or any required resource fails. Never file or implement as planner.
 - On T3 only, for START on one existing issue (including `start-ticket`,
   takeover or a wake for that assignment), read and apply `t3-assignment.md`

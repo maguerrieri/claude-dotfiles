@@ -12,7 +12,7 @@ uses the project chat route below. T3 never takes the Claude route.
 
 **On T3** (Identity selected `t3`), read `backends/t3.md` whole now and
 follow it in place of steps 3–5's local and cloud mechanics: it launches
-bounded tasks through T3's own tools. Apply its authorization and payload
+bounded tasks or explicitly requested independent threads through T3's own tools. Apply its authorization and payload
 rules before steps 1 and 2, including any installed assignment checks.
 They override generic fan-out and no-cap guidance. Use the report's shape.
 
@@ -24,7 +24,7 @@ directory.
 
 Fan out one or more **independent** background sessions for arbitrary work, name them so they're recognizable, report a table, and hand back **without blocking**. The mechanic is ticket-agnostic — it knows nothing about issues, trackers, or profiles. (`/spawn-tickets` is a specialization that builds `/start-ticket` prompts and then uses this mechanic.)
 
-**How** a session is launched depends on where you're running — local `claude --bg` jobs, cloud sessions via MCP, or delegated tasks on T3 (`backends/t3.md`). That's the **backend** (step 3); everything else on this page is the same either way. A unit can also run on another agent harness than Claude Code (step 1's `harness`; Antigravity so far), which locally launches through the pr-notifier's runner instead (`backends/antigravity.md`).
+**How** a session is launched depends on where you're running — local `claude --bg` jobs, cloud sessions via MCP, or tasks and threads on T3 (`backends/t3.md`). That's the **backend** (step 3); everything else on this page is the same either way. A unit can also run on another agent harness than Claude Code (step 1's `harness`; Antigravity so far), which locally launches through the pr-notifier's runner instead (`backends/antigravity.md`).
 
 **Typed as `/spawn`**, this skill takes the task (or several, separated by `;`) as its arguments, which step 1 parses: **$ARGUMENTS**. When that's empty, or reads as a literal placeholder (a harness that doesn't fill one in), the request is what you were loaded for: the units a calling skill built (ticket-workflow's SPAWN and EPIC phases hand theirs over, directives and all), else the user's message (the skill loaded on its own trigger, or `/spawn` came mid-sentence).
 
@@ -128,10 +128,10 @@ Then point at the inspect path **for your backend** — the local CLI commands a
 
 ## Spawn does NOT
 
-- Launch by the wrong mechanism for where it's running — select the backend (step 3) first. On T3 that's `backends/t3.md`'s `delegate_task`, never `claude --bg`, `create_session` or the runner. `claude --bg` from a cloud session produces sessions that die with the container and that the user can't see; `create_session` is not available locally.
+- Launch by the wrong mechanism for where it's running — select the backend (step 3) first. On T3 that's `backends/t3.md`'s `delegate_task` or `t3_thread_launch`, never `claude --bg`, `create_session` or the runner. `claude --bg` from a cloud session produces sessions that die with the container and that the user can't see; `create_session` is not available locally.
 - Launch from inside a disposable worktree **on the local backend** — resolve the durable launch dir first, or attach/resume breaks when the worktree is later removed. (No launch dir exists on cloud.)
 - Run another harness's CLI itself, or launch a foreign unit from a cloud session — an Antigravity unit goes through the pr-notifier's runner (`backends/antigravity.md`), or on T3 through T3's own provider (`backends/t3.md`), never `agy` directly, and never with `--dangerously-skip-permissions`.
 - Babysit or poll the sessions — each runs on its own.
 - Block on completion — spawn, report, hand back.
 - Add any cap — bounds live in the prompt text.
-- Outside T3's supervised handoff, handle ticket routing here — that's `/spawn-tickets` (the `ticket-workflow` plugin).
+- Outside T3's supervised handoff and verified independent issue launch, handle ticket routing here — that's `/spawn-tickets` (the `ticket-workflow` plugin).

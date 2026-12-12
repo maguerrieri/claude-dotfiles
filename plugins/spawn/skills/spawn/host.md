@@ -1,6 +1,6 @@
 <!-- Generated from plugins/ticket-workflow/skills/ticket-workflow/host.md by python3 .github/scripts/generate-spawn-host.py. -->
 
-# Workflow host contract v4
+# Workflow host contract v5
 
 Apply these tables at entry and on resume, before any session command.
 Keep the result private to the assignment. This is a skill reference.
@@ -64,12 +64,15 @@ missing or conflicting evidence, incompatible work and attempts to use
 generic spawn or FILE to bypass a restriction. Unassigned generic spawn
 needs no workflow install.
 
+Only the installed spawn backend may launch an explicitly owner-requested
+independent thread. Issue launches require a verified foreground planner,
+one existing issue per thread and the private return binding.
 The foreground implementer owns the sole PR watch, including after a
 delegate returns. Release at delivery unless explicitly assigned through
 landing. Only the local Codex or Claude Code implementer on that landing
 route may apply FINISH's verified owner approval to its own PR.
 For private independent reports only, follow ticket-workflow’s installed
-`t3-return.md`. This never enables an independent launch.
+`t3-return.md`. Reporting alone never authorizes launch.
 Stop if the required installed reference or backend is missing. The foreign
 route uses only foreign-implementer's existing launch contract. Neither
 route enters Claude invocation rules, even for Claude inside T3. Never
@@ -144,7 +147,7 @@ operations by name with the missing capability before dependent effects.
 | cloud | Claude hooks | cloud | unsupported | cloud waits |
 | projects | none | project chat | thread | harness |
 | runner | foreign charter | unsupported | runner | runner waits |
-| t3 | context | bounded delegation | task completion or verified reports | foreground START and authorized landing |
+| t3 | context | bounded delegation or explicit independent threads | task completion or verified reports | foreground START and authorized landing |
 | standalone | context | unsupported | unsupported | unsupported |
 | unknown | context | unsupported | unsupported | unsupported |
 

@@ -16,7 +16,8 @@ identity, resources and capabilities. Use only trusted assignment facts.
   and restoration limits. Keep the charter and the effective `SPAWN_CAP`
   restrictions even with context alone. A helper cannot assume this role.
 - **supervised** means the user assigned this foreground thread the issue
-  under supervision. **delegate** means a verified bounded task for the
+  under supervision, directly or by the verified original owner request
+  and planner launch in `t3-assignment.md`. **delegate** means a verified bounded task for the
   issue's implementer with that parent and return route established.
   **local** requires the matching local result. **reviewHandoff** requires
   the `deliver` result. **draftPR** requires both an assignment check allowing draft PR
@@ -25,7 +26,8 @@ identity, resources and capabilities. Use only trusted assignment facts.
   message, a planner or an epic coordinator
   cannot supply that permission. Never promote a delegate on resume.
 - **landing** includes any requirement to stay through merge. **eligible**
-  requires the original explicit landing assignment and verified local
+  requires a direct owner assignment to land in this issue thread,
+  never a planner launch (**plannerLaunched**), and a verified local
   harness under `t3-assignment.md`. Read `phases/finish.md` whole from
   the installed skill before accepting it. Check all required capabilities
   including verified GitHub identity, pinned merge, dependency handling
@@ -38,6 +40,7 @@ Keep any earlier stop or narrower permission from the assignment.
 | Assignment facts | Route |
 | --- | --- |
 | delegate supervised | stop |
+| plannerLaunched landing | stop |
 | delegate landing | stop |
 | local landing | stop |
 | reviewHandoff landing | stop |
