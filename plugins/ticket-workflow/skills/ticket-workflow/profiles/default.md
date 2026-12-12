@@ -96,10 +96,27 @@ here), else through REST/CCR routes keyed on a comment id. Both paths use standa
 via `--jq` on one `per_page=100` page, and start it with `.[]` instead of `.[][]` — a single page is
 a flat array, not `--slurp`'s array of pages — exact until the PR passes 100 reviews, 100 PR
 comments, *or* 100 timeline events, the three collections it reads; past any, walk `?page=N` by
-hand until a short page). Copilot
-is the default bot; CodeRabbit or a CI review action are handled the same way (resolve their threads).
+hand until a short page).
 
-- **Detect, don't guess.** Copilot-review availability is *not* visible in the repo tree — an
+- **Copilot policy.** Apply this first on every head, including resumes, owner pushes,
+  CI fixes, conflict merges and restacks. Read Step 0's trusted setting. It governs this
+  op wherever inherited. An explicit replacement of this op sets its own policy.
+  - **Off (default)** means no request, retry, review wait or fallback comment for Copilot.
+    Skip *Detect*, *Request*, *Waiting*, the timeline and stale-head logic, and *Unable
+    to review* for it. Even a pending run, previous request, quota notice, notifier wake
+    or review on another head never opts the PR in. Keep CI waits and event subscriptions.
+    Read threads and review bodies now and again at each gate, including hand-back and
+    FINISH. A failed read is an error. With no real review there is no Copilot condition
+    to satisfy. Ignore quota-only bodies. For each real review, including late ones and
+    those on older heads, check for an answer after that review and dispose of every
+    unanswered finding as below. A later review cannot erase an unanswered one.
+    Count actual rounds as usual, including the cap and held-finding rules. With no
+    reviews the count stays zero. Never infer a round from a push.
+  - **On** runs the full Copilot loop below, including the head requirement, retry,
+    fallback and round cap. Only this mode uses the Copilot request and wait instructions
+    anywhere in the workflow. Other configured bots keep their own loops in either mode.
+
+- **Detect, don't guess (Copilot on).** Copilot-review availability is *not* visible in the repo tree — an
   absent `.github/` means no Actions/CI, **not** no review bot. After opening the PR, check whether
   Copilot is already engaged — and note `requested_reviewers` lists only *pending* reviewers, so a
   bot that already **submitted** drops off it; check existing reviews too:
@@ -117,7 +134,7 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
   - **Neither** → no *automatic* review, not "no review." Request one (next bullet); only fall back to
     "no bot" if the request fails (Copilot disabled for the repo).
 
-- **Request a review** (when not already engaged): `gh pr edit <pr> --add-reviewer "@copilot"`.
+- **Request a review (Copilot on)** (when not already engaged): `gh pr edit <pr> --add-reviewer "@copilot"`.
   Best-effort — if it errors (Copilot review not enabled for the repo/account), post the no-bot
   fallback comment (the *Unable to review* bullet; the gates read that marker) and rely on CI + the user's own review. (CodeRabbit and most CI review bots auto-trigger on push, so
   they need no explicit request.)
@@ -126,7 +143,7 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
   loop you write.** Every wait in this op (for a pending review, after a re-request, after the
   *Unable to review* retry) is first handed to the pr-notifier, as START Step 8 hands it the `ci`
   wait (`pr-subscription.sh wait <pr url> --for review --head <head sha> --bot <bot>`, the engaged
-  bot, `copilot` by default, which a bot `pr-wait.sh` can't read yet, Codex's included, gets refused
+  bot, named explicitly, which a bot `pr-wait.sh` can't read yet, Codex's included, gets refused
   for, so it is waited in-turn; exit 0 parks the turn,
   and the wake's `outcome=` is the exit code's word below: `clean`, `findings`, `unable`, `idle`,
   `moved`, `merged`, `closed`, `timeout`, `unavailable` or `error`). Any other exit makes it one
@@ -171,27 +188,27 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
   of the review that opened the thread. The first comment's `url` ends in `#discussion_r<id>`,
   which is the anchor a v2 Copilot body's `Open` entry links to (body shape, below).
   The valid cap marker's coverage check below runs this query **without** the `isResolved`
-  filter and keeps the threads whose `pullRequestReview.url` ends in the newest bot review's `id`.
+  filter and keeps the threads whose `pullRequestReview.url` ends in the review's `id`.
 
-- **Then read the bot's newest review body.** Copilot lists findings in the review body that have
+- **Then read Copilot's review bodies.** Copilot lists findings in the review body that have
   no thread (legacy *suppressed comments*; v2 *Previously missed* entries): a 🔵 *Needs a closer
   look* review can have **zero** threads and still carry findings, and a 🟡 *Changes recommended*
   review can have body findings on top of its inline ones. This step and gate (2)
-  below are Copilot-specific: with another bot (CodeRabbit, a CI action) or none, the query returns
-  no review and gate (2) is vacuously met — those bots' findings are threads. Fetch the latest review
-  (last by `submitted_at`; `--slurp` so `last` spans all pages — a review cycle passes 30 easily —
+  below are Copilot-specific. Read even when another bot is engaged. Use the literal
+  `--arg mode off` for all reviews in submission order, or `--arg mode on` for the newest
+  when opted in (last by `submitted_at`; `--slurp` so `last` spans all pages — a review cycle passes 30 easily —
   piped to standalone `jq`, since `gh` rejects `--slurp` together with `--jq`). The `gsub` rewrites
   each v2 severity badge (a `<picture>` element) to its `alt` text in brackets, e.g.
   `[High severity]`, so the body reads as plain text:
   ```bash
   gh api "repos/OWNER/REPO/pulls/<pr>/reviews?per_page=100" --paginate --slurp \
-    | jq '[.[][] | select(.user.login=="copilot-pull-request-reviewer[bot]")]
-           | sort_by(.submitted_at) | last // empty
+    | jq --arg mode off '[.[][] | select(.user.login=="copilot-pull-request-reviewer[bot]")]
+           | sort_by(.submitted_at) | if $mode == "on" then last // empty else .[] end
            | {id, submitted_at, commit_id,
               body: ((.body // "")
                      | gsub("<picture>(?:.|\n)*?alt=\"(?<a>[^\"]*)\"(?:.|\n)*?</picture>"; "[\(.a)]"))}'
   ```
-  No output (`// empty` keeps an empty array from printing a null record) → no Copilot review yet.
+  **With Copilot off, go straight to Body shape.** With it on, no output (`// empty` keeps an empty array from printing a null record) → no Copilot review yet.
   One may still be coming if Copilot was **ever** requested on this PR (by you, or
   auto-requested). That fact is durable on the PR itself, so read it there, never from memory — a
   later turn or a fresh coordinator sees the same answer:
@@ -202,8 +219,8 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
   Non-zero → wait for the head's review (*Waiting for the review*, above), which reads the two
   pending signals fresh and allows for the moment GitHub can show neither while it schedules a
   run; an `idle` ending means none is coming, so take the stale case's re-request below. Zero →
-  Copilot was never requested (the other-bot / no-bot case) and has no review; only
-  for such a PR is gate (2) below vacuous. Otherwise its `commit_id` must be the PR head. A review on an **older** commit is a
+  If there is no fallback and no request yet, return to *Detect*. If a request
+  just ended `idle` without registering, take the failed-request fallback. For a submitted review its `commit_id` must be the PR head. A review on an **older** commit is a
   previous round's — never gate on it — so wait for the head's (*Waiting for the review*). Only
   when that wait ends `idle` (the push didn't auto-request) re-request now and record it with a
   one-line PR comment (`Copilot re-requested on <head sha>`), so a later pass that finds the same
@@ -372,9 +389,9 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
   request's words come from (below):
   - **The request record**: `Owner request: <the owner's words, quoted or closely summarized>
     (owner: <where and when>)`. The child posts it **right before the push that lands it, once no
-    bot review is pending on its current head**: the count pairs a record with the first head the
+    required bot review is pending on its current head**: the count pairs a record with the first head the
     bot reviews after it, so a record posted while a review is in flight pairs with that head and
-    frees nothing. The words come from one of three places:
+    frees nothing. With Copilot off, never delay an owner push for it. The words come from one of three places:
     - the owner in the child's own session;
     - a comment of the owner's on the child's PR (or its issue, where the login settles it),
       which the record links. *The owner's comments*, below, says whose comment that is. The
@@ -572,7 +589,7 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     line — a comment that omits a finding is not an answer, whatever its `<m>`;
   - its `<m>` equals that comment's `agree, held` lines.
 
-  A pending or unable bot review on the head keeps the gate open (the unable path below runs first).
+  For a required bot, a pending or unable review on the head keeps the gate open (the unable path below runs first).
 
   The hand-back doesn't settle the held findings, and they block any merge until each one is
   decided (FINISH Step 1's held-findings check, the skill's `phases/finish.md`): by the owner, by
@@ -775,23 +792,25 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
 - **Pushes the cap never blocks.** A **CI fix**, a **restack** a `restack:` request asks for (rebase
   onto a new base; START Step 8's *Restack on request*), and a merge of the base that clears a
   **conflict** always push, since a red, mis-based, or unmergeable PR isn't a reviewed PR:
-  count the review it triggers, answer it by disposition, and rewrite the line. If that push doesn't
-  auto-request a review (the wait for its review ends `idle`), request once for the new head and record
-  it, per the stale-review rule above; the round the push costs still needs its review. An *unable
-  to review* body on that head takes the *Unable to review* bullet's single retry as written: the retry is on the
+  count any review it triggers, answer it by disposition, and rewrite the line.
+  Only with Copilot enabled, if that push doesn't auto-request a review (the wait ends `idle`),
+  request once for the new head and record it per the stale-review rule above. In that mode
+  an *unable to review* body takes the *Unable to review* bullet's single retry on the
   **same** head, so it adds no round, and its fallback applies unchanged. An **owner head**
   (*Owner requests*) isn't blocked either, and its review costs no round.
 
 - **Loop** until **all three** hold — the completion gate:
   1. the unresolved-threads query returns nothing;
-  2. for Copilot, the **newest** review — on the PR head, and not an *unable to review* body — has
+  2. with Copilot off, every real Copilot body entry has its disposition as *Copilot policy*
+     requires, even at the cap or alongside another bot. No Copilot review is required. With
+     Copilot on, the **newest** review — on the PR head, and not an *unable to review* body — has
      every **body entry**, as the body shape above defines it, answered by its own line in a PR
      comment posted **after** it (an anchor two entries share needs two lines). A review with no
      body entries meets this vacuously. That is the normal 🟢 *Approval recommended* case. A 🟡/🔵
      review with no section entries and no unresolved thread still has one: its summary sentence.
      `**Findings:** None` never stands in for counting. An answer to an earlier review doesn't
      carry over; after each push, answer the newest review's list (repeats included). Also met
-     when the engaged bot isn't Copilot, or the no-bot fallback comment (the *Unable to review* bullet) is already
+     when the no-bot fallback comment (the *Unable to review* bullet) is already
      on the PR with no Copilot review on the head newer than it (other than an *unable to review*
      body). **A reached round cap meets it the same way** — the newest
      round's disposition lines *are* that PR comment, and the `Review rounds:` line in the PR
@@ -807,11 +826,12 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
   gh api "repos/OWNER/REPO/issues/<pr>/comments?per_page=100" --paginate --slurp \
     | jq '[.[][] | select(.created_at > "<submitted_at>")] | map(.body)'
   ```
-  Push fixes, let the bot re-review (a push re-triggers Copilot/CodeRabbit) and wait for it
-  (*Waiting for the review*), re-read threads and the newest body, repeat — while the round count is below the cap (the bullet above); at the cap the
+  Push fixes, wait only for required bots
+  (*Waiting for the review*), re-read threads and bodies per *Copilot policy*, repeat — while the round count is below the cap (the bullet above); at the cap the
   round's dispositions and the `Review rounds:` line close the loop instead of a push.
 - Other bots (CodeRabbit, a CI review action): same loop — read their threads, address, resolve.
-- **"Unable to review" is not a review.** A newest review whose body, after any v2 marker and
+- **"Unable to review" is not a review.** With Copilot off, skip this bullet.
+  A newest review whose body, after any v2 marker and
   overview heading, is only *"Copilot was unable to review this pull request …"* (e.g. quota)
   neither passes nor fails gate (2). Re-request **once**
   (`gh pr edit <pr> --add-reviewer "@copilot"`) and record the retry in the same step with a
@@ -843,8 +863,8 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
   there is nothing to wait on. The reviewer is read-only and posts nothing, and its charter,
   `roles/reviewer.md`, says what it may and may not do. The pass is of the self-review's kind,
   not the review bot's: its findings are handled as START Step 7's self-review findings are, it
-  is no review round and costs none, and the bot review above, or the no-bot fallback, stays
-  the gate. **With no `Local review:` line, nothing in this bullet applies** and the review step
+  is no review round and costs none, and never changes the completion gate.
+  **With no `Local review:` line, nothing in this bullet applies** and the review step
   is the one above. The same holds for a session that can't run the reviewers, such as a cloud
   session or a Projects thread, whose machine doesn't have them. Letting a local review stand in
   for the bot as a gate is #432.
@@ -920,7 +940,7 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     and EPIC's gates already read those held lines. A call that ended any way but `done` gets a
     line the owner can see, `Local review: <reviewer> on <head sha>: <unavailable | refused |
     failed twice | timed out twice | withheld> — <cause>`, and the hand-back says so. It neither
-    passes nor blocks a gate, since the bot review or the no-bot fallback is the gate. Write the
+    passes nor blocks a gate, since the completion gate above still applies. Write the
     lines in your own words, never spelling a review bot's trigger phrase.
   - **What the reviewer is given**, and so what it can do: a scratch copy of the scoped diff and
     of each file at the head, outside every git work tree, never a checkout. Its commands reach no
@@ -1030,7 +1050,7 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
   instead, on cloud the harness's (reviews, review comments, CI failures) and locally the
   pr-notifier's (the owner's and review bots' activity), which START subscribes your PR to at
   each hand-back where it is installed. After a push, wait on CI and on a review bot's
-  requested review of your head (never the owner's review request, which your hand-back makes
+  requested review of your head only when the effective REVIEW_BOT requires it (never the owner's review request, which your hand-back makes
   so the PR waits on them, not on you), parked on the pr-notifier where it holds the wait,
   else in-turn, as START Step 8 says; a parked turn is no hand-back. Once you have
   handed back at the reviewed stopping point, stop — the coordinator or a human wakes you if

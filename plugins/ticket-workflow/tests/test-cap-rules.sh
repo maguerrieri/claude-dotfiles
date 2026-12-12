@@ -215,8 +215,40 @@ record 1 "deciding a Self-review line leaves <m> as it is" \
 record 1 "the multi-layer pass waits for the bot's review of the rebased head first" \
 	"$(has "$finish_md" 'so next wait for the PR')"
 record 1 "a wait with no review stops the pass, never reads as nothing held" \
-	"$(grep -F 'A missing review never reads as nothing held' "$finish_md" | grep -cF 'a bot `pr-wait.sh` has no wait for yet')"
+	"$(grep -F 'A missing required review never reads as nothing held' "$finish_md" | grep -cF 'a bot `pr-wait.sh` has no wait for yet')"
 record 1 "only declines and deferrals keep the owner's approval standing" \
 	"$(grep '^4\. \*\*START is complete\.\*\*' "$finish_md" | grep -cF 'Only declines and deferrals keep the approval standing')"
+
+# Exercise the actual body read. An unsolicited review can precede a quota
+# notice or a clean review on another page. Neither erases its findings.
+body_read=$(extract_block "$profile" 'jq --arg mode off' | sed 's/<pr>/42/g')
+gh() {
+	printf '%s\n' "$pages"
+}
+read_ids() (
+	export -f gh
+	export pages
+	bash -c "${body_read/--arg mode off/--arg mode $1}" | jq -cs 'map(.id)'
+)
+pages='[[]]'
+record '[]' "off needs no review" "$(read_ids off)"
+pages='[[{"id":1,"submitted_at":"a","user":{"login":"copilot-pull-request-reviewer[bot]"},"body":"finding"},
+         {"id":2,"submitted_at":"b","user":{"login":"someone"}}],
+        [{"id":3,"submitted_at":"c","user":{"login":"copilot-pull-request-reviewer[bot]"},"body":"Copilot was unable to review this pull request"}]]'
+record '[1,3]' "off reads earlier feedback even behind a quota notice" "$(read_ids off)"
+record '[3]' "on takes the newest verdict into the retry loop" "$(read_ids on)"
+record 1 "only trusted opt-in starts the loop" "$(grep -F 'Copilot review: on' "$skill/SKILL.md" | grep -cF 'remote pin and stacked base')"
+record 1 "explicit profile override wins" "$(has "$skill/SKILL.md" 'A replacement `REVIEW_BOT` wins')"
+record 1 "START keeps unresolved threads blocking" "$(has "$skill/SKILL.md" '**zero unresolved threads**')"
+record 1 "a notifier wake cannot opt in" "$(has "$skill/notifier.md" 'A subscription to bot events never opts into a review')"
+record 1 "off ignores quota-only bodies" "$(has "$profile" 'Ignore quota-only bodies')"
+record 1 "on still falls back after retry" "$(has "$profile" 'No Copilot review for this PR')"
+record 1 "off skips requests, retries, waits and fallback" "$(joined "$profile" | grep -cF 'no request, retry, review wait or fallback comment')"
+record 1 "on keeps the retry" "$(has "$profile" 'Re-request **once**')"
+record 1 "restack requests require opt-in" "$(has "$profile" 'Only with Copilot enabled, if that push')"
+record 1 "child briefing guards waits" "$(printf '%s' "$payload" | grep -cF 'only when the effective REVIEW_BOT requires it')"
+record 1 "foreign waits follow the profile" "$(has "$skill/../foreign-implementer/SKILL.md" 'Copilot is opt-in')"
+record 1 "EPIC cloud missing-review rule is conditional" "$(has "$epic_md" 'only for a bot the effective profile requires')"
+record 1 "FINISH rechecks actual feedback after a replay" "$(has "$finish_md" 'With Copilot off, recheck threads and body entries')"
 
 finish

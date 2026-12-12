@@ -262,8 +262,8 @@ Follow START in `SKILL.md`, with these differences:
   reviewers, so nothing in that bullet applies to you. Its `agy` reviewer
   won't run while any plugin is installed in your Antigravity config, which
   holds this one, and which reviewer should see a foreign child's head is
-  #428's to settle. That pass is an additional one and no gate (the bot
-  review, or the no-bot fallback, stays the gate), so the rest of this step
+  #428's to settle. That pass is an additional one and no gate (the effective
+  `REVIEW_BOT` gate still applies), so the rest of this step
   stands as written: say in your hand-back that you ran no local review, and
   hand back with `done:` as usual.
 - **Step 9:** no ledger and no subscribe. Sweep the PR first (`notifier.md`,
@@ -367,8 +367,10 @@ wait* says:
   foreground command. It times out by itself after 30 minutes. If your harness
   ends the turn first (a print timeout cuts the command off), your spawner
   sees the turn cut off and wakes you again: read the PR again and wait again.
-- A review wait requests nothing. Request the review first, as `REVIEW_BOT`
-  says.
+- Follow the effective `REVIEW_BOT` before requesting or waiting. In the
+  default op Copilot is opt-in, including after restacks. When off, skip
+  both review waits and requests for it and still answer actual feedback.
+  A required wait itself requests nothing.
 
 ## Your inputs
 

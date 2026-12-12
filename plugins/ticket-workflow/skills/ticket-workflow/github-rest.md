@@ -227,7 +227,7 @@ COMMENT_EOF_<suffix>
 bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/gh-rest-list.sh" 'repos/{owner}/{repo}/pulls/<pr>/reviews' | jq -c '[.[].user.login] | unique'
 ```
 
-**Request Copilot** (`gh pr edit <pr> --add-reviewer "@copilot"`). Use the GitHub MCP tool
+**Request Copilot only when the effective `REVIEW_BOT` calls for it** (opt-in in the default op) (`gh pr edit <pr> --add-reviewer "@copilot"`). Use the GitHub MCP tool
 `request_copilot_review` when it's loaded, else the call below. A success response doesn't mean
 the request registered: on #222 (2026-10-09) both returned success and left no `review_requested`
 event on the PR. So wait for the review (`REVIEW_BOT`'s *Waiting for the review*, whose

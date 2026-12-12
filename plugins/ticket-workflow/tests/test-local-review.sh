@@ -42,13 +42,13 @@ here=$(cd "$(dirname "$0")" && pwd)
 plugin=$(cd "$here/.." && pwd)
 script="$plugin/scripts/local-review.sh"
 charter="$plugin/skills/ticket-workflow/roles/reviewer.md"
-tmp=$(mktemp -d)
+tmp=$(mktemp -d) || exit 1
 tmp=$(cd "$tmp" && pwd -P)
 # agy refuses an --out in a shared temporary directory (its sandbox can write
 # /tmp), so its runs write under a private scratch directory in ~/.cache, and
 # its default --out lands there too.
 mkdir -p "$HOME/.cache"
-priv=$(mktemp -d "$HOME/.cache/test-local-review.XXXXXX")
+priv=$(mktemp -d "$HOME/.cache/test-local-review.XXXXXX") || exit 1
 priv=$(cd "$priv" && pwd -P)
 export XDG_CACHE_HOME="$priv/cache"
 # A home of the tests' own, so no run reads this user's agy config (its
@@ -1219,9 +1219,9 @@ record 1 "the profile says unavailable is checked before the review, never read 
 record 1 "only unavailable() prints the unavailable state" \
 	"$(grep -c 'echo "local-review: unavailable' "$script")"
 # The local pass is an additional one: its findings go to ## Self-review, and
-# the bot review or the no-bot fallback stays the gate.
+# the completion gate is independent of local review.
 record 1 "the profile makes the local pass additional, never the gate" \
-	"$(grep -c 'is no review round and costs none, and the bot review above, or the no-bot fallback, stays' "$profile")"
+	"$(grep -c 'is no review round and costs none, and never changes the completion gate.' "$profile")"
 record 0 "no Local review record type or answer groups remain" \
 	"$(grep -c 'Answering <' "$profile")"
 
