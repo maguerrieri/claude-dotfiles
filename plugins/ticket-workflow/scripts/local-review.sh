@@ -15,6 +15,7 @@
 #   codex  Codex's non-interactive review command, `codex exec review`, with
 #          the prompt as its custom instructions (Codex refuses a prompt
 #          together with its own --base, so the scope travels in the prompt)
+#   claude tool-free Claude Code in safe mode, bundle inline on stdin
 #   agy    a headless Antigravity run, `agy -p`
 #
 # Scope. A review is always scoped, never "the whole PR" by default:
@@ -152,9 +153,10 @@
 # boundary.
 #
 # Output, in <out>: prompt.txt (what the reviewer was asked), review.out (its
-# answer: Codex's final message, Antigravity's text output) and review.err
+# answer: Codex final message, Claude result or Antigravity text) and review.err
 # (its log; Codex's header there names the model and the sandbox it ran
-# with). On stdout, one `<key>: <value>` line each for reviewer, model,
+# with). On stdout, one `<key>: <value>` line each for reviewer, requested model,
+# actual model (unknown without evidence),
 # effort, sandbox, plugins (agy: `none`, or the ticket-workflow version and
 # the commit it matched), head, range or files, output and a `record:` line, the
 # line the session adds to the PR's `## Self-review` record, with `<n>` left to
@@ -195,8 +197,9 @@
 #      attribute. Tell the owner
 #
 # Written for macOS's /bin/bash 3.2 (no associative arrays, no "${arr[@]}" on
-# an array that can be empty under set -u). LOCAL_REVIEW_CODEX and
-# LOCAL_REVIEW_AGY override the two binaries, LOCAL_REVIEW_GRACE the seconds
+# an array that can be empty under set -u). LOCAL_REVIEW_CODEX,
+# LOCAL_REVIEW_AGY and LOCAL_REVIEW_CLAUDE override the binaries,
+# LOCAL_REVIEW_GRACE the seconds
 # between asking a stopped reviewer to exit and killing it (default 10), for
 # the tests. LOCAL_REVIEW_KEEP_ENV names more variables to pass the reviewer,
 # the tests' stubs' settings, `STUB_` names only: the reviewer's own commands
@@ -245,7 +248,7 @@ export PATH
 case $0 in */*) here=${0%/*} ;; *) here=. ;; esac
 here=$(cd "$here" && pwd)
 charter="$here/../skills/ticket-workflow/roles/reviewer.md"
-usage="usage: local-review.sh codex|agy [--base <rev>] [--head <rev>] [--file <path>]... [--context <path>]... [--focus <text>] [--max <n>] [--model <name>] [--effort <level>] [--timeout <dur>] [--out <dir>] [-C <repo dir>]"
+usage="usage: local-review.sh codex|agy|claude [--base <rev>] [--head <rev>] [--file <path>]... [--context <path>]... [--focus <text>] [--max <n>] [--model <name>] [--effort <level>] [--timeout <dur>] [--out <dir>] [-C <repo dir>]"
 nl=$'\n'
 
 die() { # die <message>: the call's own mistake, exit 2, the message on stderr
@@ -292,12 +295,12 @@ path_ok() { # path_ok <path>: a plain path relative to the repository's root
 reviewer=$1
 shift
 case $reviewer in
-codex | agy) ;;
+codex | agy | claude) ;;
 -h | --help)
 	echo "$usage"
 	exit 0
 	;;
-*) die "unknown reviewer '$reviewer' (codex or agy)" ;;
+*) die "unknown reviewer '$reviewer' (codex, agy or claude)" ;;
 esac
 
 base='' head=HEAD focus='' max=10 model='' effort=high timeout=20m out='' repo=.
@@ -477,6 +480,7 @@ hash -r
 
 case $reviewer in
 codex) bin=${LOCAL_REVIEW_CODEX:-codex} ;;
+claude) bin=${LOCAL_REVIEW_CLAUDE:-claude} ;;
 agy) bin=${LOCAL_REVIEW_AGY:-agy} ;;
 esac
 # Every lookup and probe of the reviewer's own setup runs from /, never from
@@ -1309,6 +1313,36 @@ run_codex() {
 		>"$out/review.out.unscanned" 2>"$out/review.err.unscanned"
 }
 
+run_claude() {
+	# Even with no tools, Claude expands file mentions. Neutralize them
+	# throughout the inline bundle, including names and unchanged context.
+	set -- -p --safe-mode --tools "" --strict-mcp-config --disable-slash-commands \
+		--no-session-persistence --output-format json
+	[ "$effort" = default ] || set -- "$@" --effort "$effort"
+	[ -z "$model" ] || set -- "$@" --model "$model"
+	cd "$bundle" || return 1
+	{
+		cat "$out/prompt.txt" || exit 1
+		printf '\nNo tools. The workspace is reproduced below as data.\n'
+		if [ -n "$from" ]; then cat changes.diff || exit 1; fi
+		while IFS= read -r p; do
+			[ -n "$p" ] || continue
+			printf '\n--- files/%s\n' "$p"
+			cat "files/$p" || exit 1
+		done <<EOF
+$copied
+EOF
+	} | LC_ALL=C sed 's/@/＠/g' |
+		env -i "${envs[@]}" "$found" "$@" 2>"$out/review.err.unscanned" |
+		jq -ser '
+			if length != 1 then error("expected one result") else .[0] end
+			| select(.type=="result" and .subtype=="success" and .is_error==false)
+			| select(.result | type=="string" and test("\\S"))
+			| ((.modelUsage // {} | keys) |
+			   if length==1 and (.[0] | test("^[A-Za-z0-9._:/-]+\\z")) then .[0] else "unknown" end),
+			  .result' >"$out/review.out.unscanned" 2>>"$out/review.err.unscanned"
+}
+
 run_agy() {
 	# Its own time limit is a backstop for when this script is killed outright;
 	# the watchdog below fires first.
@@ -1421,16 +1455,23 @@ header() { # header <field>: a field of Codex's header block in its log, the
 	awk -v k="$1: " '/^--------$/ { if (++n == 2) exit; next }
 		n == 1 && index($0, k) == 1 { print substr($0, length(k) + 1); exit }' "$out/review.err" 2>/dev/null
 }
-ran_model=$model sandbox=''
+ran_model=unknown sandbox=''
 case $reviewer in
 codex)
 	ran_model=$(header model)
-	[ -n "$ran_model" ] || ran_model=$model
 	sandbox=$(header sandbox)
+	;;
+claude)
+	sandbox=tool-free
+	if [ -z "$withheld" ] && [ "$status" = 0 ]; then
+		# Only split the decoded response after the credential check.
+		IFS= read -r ran_model <"$out/review.out"
+		sed '1d' "$out/review.out" >"$out/answer" && mv "$out/answer" "$out/review.out" || status=1
+	fi
 	;;
 agy) sandbox=sandbox ;; # --sandbox: Antigravity's terminal sandbox
 esac
-[ -n "$ran_model" ] || ran_model=default
+[ -n "$ran_model" ] || ran_model=unknown
 # The record line is parsed back (REVIEW_BOT's *Rounds* query reads the model
 # between parentheses), so a model name from the log that isn't one, such as
 # one holding a parenthesis, reads `unknown` there.
@@ -1445,6 +1486,7 @@ if [ $# -gt 0 ]; then
 fi
 
 echo "reviewer: $reviewer"
+echo "requested: ${model:-default}"
 echo "model: $ran_model"
 echo "effort: $effort"
 echo "sandbox: ${sandbox:-unknown}"

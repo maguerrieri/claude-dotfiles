@@ -69,7 +69,9 @@ jobs:
         run: bash plugins/ticket-workflow/tests/test-commit-id.sh
       - name: Text-value check tests (a number, key or login from text, and the launches' heredocs)
         run: bash plugins/ticket-workflow/tests/test-text-value.sh
-      - name: Local review call tests (codex and agy stubbed; scope, bundle, sandbox flags, timeout, withheld output)
+      - name: Independent review selection and coverage
+        run: bash plugins/ticket-workflow/tests/test-review-families.sh
+      - name: Local review call tests (stubbed CLIs, scope, bundle, sandbox flags, timeout, withheld output)
         run: bash plugins/ticket-workflow/tests/test-local-review.sh
       - name: Owner-check tests
         run: bash plugins/ticket-workflow/tests/test-owner-check.sh

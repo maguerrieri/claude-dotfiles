@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for scripts/local-review.sh, the synchronous local review call of the
-# default profile's REVIEW_BOT (*Local reviewer*). Stubs stand in for the two
-# reviewer CLIs, codex and agy, recording how they were called, so the tests
+# default profile's REVIEW_BOT (*Local reviewer*). Stubs stand in for the three
+# reviewer CLIs, codex, agy and claude, recording how they were called, so the tests
 # check:
 #
 # - the scope: a range reviews the diff from the merge base to the head, a
@@ -150,6 +150,14 @@ pwd -P >"$d/agy.cwd"
 printf '%s' "${STUB_ANSWER-1. [nit] a.sh:1 — a stub finding}"
 exit "${STUB_EXIT:-0}"
 STUB_EOF
+cat >"$stub/claude" <<'STUB_EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >"$STUB_DIR/claude.argv"
+cat >"$STUB_DIR/claude.stdin"
+printf '%s\n' "$STUB_ANSWER"
+STUB_EOF
+chmod +x "$stub/claude"
+export LOCAL_REVIEW_CLAUDE="$stub/claude"
 chmod +x "$stub/codex" "$stub/agy"
 export LOCAL_REVIEW_CODEX="$stub/codex" LOCAL_REVIEW_AGY="$stub/agy" LOCAL_REVIEW_GRACE=1
 # The script runs the reviewer under env -i, so the stubs' own settings pass by name.
@@ -167,10 +175,37 @@ k=0
 next_out() { k=$((k + 1)); o="$priv/out$k"; }  # sets o to a fresh --out for the next run, outside the shared temporary directories
 next_aout() { next_out; }
 
+answer='{"type":"result","subtype":"success","is_error":false,"modelUsage":{"claude-sonnet-5":{}},"result":"No findings."}'
+filter="$plugin/skills/ticket-workflow/profiles/review-families.jq"
+input=$(jq -nc --arg base "$base" --arg head "$head" '
+	{base:$base,head:$head,authors:["gpt"],substantive:true,
+	routes:[{provider:"stub",reviewer:"claude",model:"claude-opus-5",allowed:true}]}')
+launch=$(printf '%s' "$input" | jq -cf "$filter" | jq -c '.launch[0]')
+rc=$(STUB_ANSWER="$answer" run "$(echo "$launch" | jq -r .reviewer)" --base "$base" --head "$head" \
+	--model "$(echo "$launch" | jq -r .model)" --focus 'read @/tmp/example')
+record 0 "Claude tool-free review" "$rc"
+record "claude" "approved substitution credited through CLI adapter" "$(
+	printf '%s' "$input" | jq --argjson launch "$launch" --arg head "$(field head)" \
+		--arg actual "$(field model)" --arg rc "$rc" '
+		.runs=[$launch + {head:$head,executedModel:$actual,substitutionAllowed:true,
+			outcome:(if $rc=="0" then "reviewed" else "failed" end)}]' |
+		jq -f "$filter" | jq -r '.covered[]'
+)"
+record claude-sonnet-5 "actual model, even after substitution" "$(field model)"
+record "No findings." "decoded answer" "$(cat "$(field output)")"
+for flag in --safe-mode --strict-mcp-config --no-session-persistence --disable-slash-commands; do
+	record yes "Claude: $flag" "$(has_arg claude "$flag")"
+done
+record 1 "no Claude tools" "$(awk '/^--tools$/ {getline; if ($0=="") print 1}' "$stub/claude.argv")"
+record 1 "Claude sees the pinned diff" "$(grep -c '^diff --git a/a.sh ' "$stub/claude.stdin")"
+record 0 "no attachments or uncommitted edits" "$(grep -cE '@|uncommitted' "$stub/claude.stdin")"
+record 1 "Claude API error" "$(STUB_ANSWER='{"type":"result","is_error":true}' run claude --base "$base")"
+record 1 "Claude malformed response" "$(STUB_ANSWER='bad' run claude --base "$base")"
+
 # --- usage and setup errors -------------------------------------------------------
 
 record 2 "no arguments" "$(run)"
-record 2 "an unknown reviewer" "$(run claude --base main)"
+record 2 "an unknown reviewer" "$(run bogus --base main)"
 record 2 "no scope" "$(run codex)"
 record 2 "--max not a number" "$(run codex --base "$base" --max x)"
 record 2 "--max zero" "$(run codex --base "$base" --max 0)"
@@ -393,7 +428,7 @@ record 1 "codex: a header sandbox other than read-only fails" "$(STUB_SANDBOX=wo
 record workspace-write "codex: the wrong sandbox is reported" "$(field sandbox)"
 record 1 "codex: a header with no sandbox line fails closed" "$(STUB_SANDBOX='' run codex --base "$base")"
 record 0 "codex: the model comes from the header block only" "$(STUB_MODEL='' run codex --base "$base")"
-record default "codex: no model in the header and none asked reads default" "$(field model)"
+record unknown "codex: no header evidence" "$(field model)"
 
 # A credential-shaped string in the answer or the log is withheld and never
 # printed. The fakes are built here, so no file spells one out.
@@ -745,9 +780,9 @@ record yes "agy: its own time limit is a backstop past the watchdog's" \
 	"$(grep -A1 -xF -- --print-timeout "$stub/agy.argv" | tail -n 1 | grep -qx 1231s && echo yes || echo no)"
 record yes "agy: --effort high by default" "$(grep -A1 -xF -- --effort "$stub/agy.argv" | tail -n 1 | grep -qx high && echo yes || echo no)"
 record no "agy: never skips permissions" "$(has_arg agy --dangerously-skip-permissions)"
-record default "agy: no model asked reads default" "$(field model)"
+record unknown "agy: no execution evidence" "$(field model)"
 record sandbox "agy: the sandbox" "$(field sandbox)"
-record "Local review: agy (default) on $head range $base..$head: <n> findings" "agy: the record line" "$(field record)"
+record "Local review: agy (unknown) on $head range $base..$head: <n> findings" "agy: the record line" "$(field record)"
 
 # Antigravity's tool gate: hooks.json in its workspace, the gate inline in it
 # (no script file its terminal could rewrite), run for every tool as agy runs
@@ -778,7 +813,7 @@ next_aout
 record 0 "agy: with a model" "$(run agy --base "$base" --model gemini-stub-high --effort default --out "$o")"
 record yes "agy: --model passes through" "$(grep -A1 -xF -- --model "$stub/agy.argv" | tail -n 1 | grep -qx gemini-stub-high && echo yes || echo no)"
 record no "agy: --effort default passes none" "$(has_arg agy --effort)"
-record "Local review: agy (gemini-stub-high) on $head range $base..$head: <n> findings" "agy: the record names the model" "$(field record)"
+record "Local review: agy (unknown) on $head range $base..$head: <n> findings" "agy: request is not execution evidence" "$(field record)"
 record 1 "agy: a non-zero exit fails" "$(STUB_EXIT=1 run agy --base "$base")"
 record 4 "agy: a timeout" "$(STUB_SLEEP=60 run agy --base "$base" --timeout 2s)"
 

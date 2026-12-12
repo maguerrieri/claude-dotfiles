@@ -179,6 +179,21 @@ Or user-wide: `claude plugin marketplace add maguerrieri/claude-toolbox && claud
 six default plugins (`gm`, `provenance` and `pr-notifier` aren't `defaults`
 dependencies; install them separately).
 
+### Independent reviews in ticket-workflow
+
+For substantive changes the default profile asks the two other model
+families to review the same pinned diff. A GPT implementer gets Claude
+and Gemini where the project permits those providers and the host can
+run them independently. Missing coverage appears in the review record.
+Each model provider may receive source code, including deleted lines.
+
+Use `Local review: off` for no extra calls, `Local review: always` to
+include trivial changes, or a fixed local list such as `Local review: codex,
+agy`. Put the line in trusted project memory or the landing branch's
+instructions. See [Local reviewer](plugins/ticket-workflow/skills/ticket-workflow/profiles/default.md#review_bot)
+for permissions, model evidence, costs and re-review. These reviews
+leave Copilot policy and merge requirements unchanged.
+
 ### Copilot review in ticket-workflow
 
 The default profile answers unsolicited feedback and resolves threads. To also

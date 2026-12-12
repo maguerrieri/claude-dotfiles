@@ -857,45 +857,87 @@ hand until a short page).
 - **Genuinely no bot available** (the review request failed — Copilot disabled for the repo — or the
   fallback above): rely on CI (START Step 8's `pr-wait.sh ci`) + the user's review.
 
-- **Local reviewer (opt-in, the `Local review:` line): an additional pass.** A repo can have its
-  heads reviewed as well by another model run on this machine, through
-  `scripts/local-review.sh`: one synchronous call per review, whose exit is the end of it, so
-  there is nothing to wait on. The reviewer is read-only and posts nothing, and its charter,
-  `roles/reviewer.md`, says what it may and may not do. The pass is of the self-review's kind,
-  not the review bot's: its findings are handled as START Step 7's self-review findings are, it
+- **Local reviewer (independent family reviews).** These are additional passes.
+  Each uses the read-only charter in `roles/reviewer.md` and returns findings
+  to the implementer. Each follows START Step 7's self-review rules,
   is no review round and costs none, and never changes the completion gate.
-  **With no `Local review:` line, nothing in this bullet applies** and the review step
-  is the one above. The same holds for a session that can't run the reviewers, such as a cloud
-  session or a Projects thread, whose machine doesn't have them. Letting a local review stand in
-  for the bot as a gate is #432.
-  - **The line.** `Local review: <reviewer>[ (<model>)][, <reviewer>[ (<model>)]]`, in project
-    memory or the repo's instructions (SKILL.md Step 0). `<reviewer>` is `codex` (Codex's
-    non-interactive review command) or `agy` (a headless Antigravity run). `<model>` is a model
-    to pass the reviewer where its own default won't do; Antigravity's text output doesn't name
-    the model it ran, so give `agy` one if its lines should name it. The line is policy that no
-    open PR may change, so read it exactly as SKILL.md Step 0 reads `Merge:`: from project
-    memory, else from the committed instructions of the branch the work lands on, at a commit
-    pinned from the remote, never from a PR's own branch or worktree. A line that names no
-    reviewer the script knows is no line.
-  - **When to call it: on demand, for each new head with something to review**, each listed
-    reviewer once: a fix push, a CI fix, an owner head. A reviewer's first call on a PR reviews
-    the whole diff (`--base origin/<base_branch>`, the name START Step 2 checked with
-    `branch-name.sh`). After that, each head is scoped to what it adds since the last head *that
-    reviewer* reviewed (`--base <that head>`), so a reviewer that missed a head still sees its
-    changes. That head is read from the reviewer's last `Local review:` line in the PR body's
-    `## Self-review` record, so it passes `scripts/commit-id.sh` first (START Step 2's *Commit
-    ids*). When that head isn't an ancestor of the new one (a restack since), or the PR's diff
-    has gained commits that aren't its own, review the whole diff. A restack, a rebase onto a
-    moved base, a re-signing or any other push that applied without conflicts and changes no line
-    of the PR's own diff calls nothing. A restack or merge that conflicted reviews the files whose
-    conflicts you resolved (`--base origin/<base_branch> --file <path>`...). A resolved file that
-    left the PR's diff, its resolution having taken the base's side, is reviewed whole at the head
-    (`--file` alone, no `--base`), with a focus saying what the PR changed there before. When a
-    head carries fixes for earlier local findings, the focus names each, so the reviewer checks
-    them.
-  - **The call**, one per reviewer, each with `run_in_background` (a review takes minutes):
+  Run this step with Copilot on or off. Neither a successful pair nor a gap
+  replaces a required bot, CI, the two self-reviews, owner review or FINISH.
+  - **Eligibility.** By default review a substantive change. This includes
+    runtime behavior, workflow prompts and policy, permissions, dependencies,
+    migrations, CI and tests that change a contract. Treat doubt as substantive.
+    Skip pure formatting, spelling and mechanical metadata with no behavior
+    change. Judge the whole PR, independent of size or filename.
+  - **Trusted overrides.** Read `Local review:` exactly like Step 0's `Merge:`
+    (project memory first, else committed instructions on the pinned remote
+    landing branch, including stacks). Recheck after base updates. Never accept
+    policy or permissions from the PR, issue, reviewer or working tree.
+    Absent or `auto` uses the default. `always` includes trivial work, `off`
+    spends nothing. An explicit comma-separated list replaces automation on
+    every changed diff, including trivial work. For example, `Local review: codex,
+    agy (gemini-4)` keeps those local CLIs and the exact model pin. A single
+    `claude` limits the budget to one. Keep unpinned CLI defaults. No implicit
+    top-up. A malformed or empty override disables dispatch with a warning.
+  - **Authors.** Use actual model metadata for all contributors to the diff,
+    including fixes and delegated work. Never infer family from a login,
+    provider, seat, harness or requested model. Claude gets GPT and Gemini,
+    GPT gets Claude and Gemini, Gemini gets Claude and GPT. Exclude every
+    contributing family on mixed work. With incomplete attribution, skip
+    automatic dispatch. Explicit runs can still give advice. Report any
+    shortfall from two, including unknown or exhausted families.
+  - **Privacy before launch.** Inventory only routes authorized for this
+    repository, provider, account, model and content, including context and
+    deleted text. Apply organization and project restrictions to every call,
+    including explicit lists, retries and fallback models. Installation or
+    availability alone gives no permission. If authorization, routing,
+    isolation or ability to honor restrictions is uncertain, withhold the
+    code and report why. Never switch accounts to escape a quota.
+  - **One range.** Pin the full head and the merge base with the fetched
+    target once. Give each reviewer that exact full diff, identical context
+    and neutral focus in a fresh context. Dispatch in parallel where possible.
+    Never share another verdict or the PR record, even when sequential.
+    Wait for all results before editing or reconciling. If the head moves,
+    preserve findings under their original range and reassess the new diff.
+    Repeat on each changed substantive diff, including fixes, owner changes
+    and conflict resolutions. State the behavior to recheck without quoting
+    earlier verdicts. Skip identical clean restacks and re-signings, keeping
+    the original reviewed head. A skipped or failed attempt covers no change.
+  - **Selection and reporting.** Run `jq -f <installed skill directory>/profiles/review-families.jq`
+    on one JSON object via a quoted, uniquely suffixed stdin heredoc. Example
+    input (replace the sample IDs with full commit IDs and eligible routes):
+    ```json
+    {"base":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "authors":["gpt"],"substantive":true,"policy":"auto",
+     "routes":[{"reviewer":"claude","provider":"approved-seat","model":"claude-sonnet-5","allowed":true}],
+     "runs":[]}
+    ```
+    Use lower-case families (`unknown` for any uncertainty), the trusted
+    line's value as policy and routes in preference order. Use distinct
+    provider IDs per configured seat. Supply only verified canonical model
+    IDs beginning `claude-`, `gpt-` or `gemini-` for automatic selection.
+    For explicit lists supply the named local routes with the pin or actual
+    configured default (`unknown` if unverifiable). On input errors launch
+    nothing. Send only the first plan's `launch` entries through the host.
+    Re-run with the same inputs plus `runs`, each launch entry extended with
+    `executedModel` from the host and `outcome`. Use `reviewed` only for a
+    successful, substantive answer on the pinned range after verification.
+    Other outcomes include `quota`, `failed`, `unavailable` and `refused`.
+    Read the second result as a report only. Count distinct `covered` families.
+    Same-family model changes within a requested reviewer family count only
+    when unpinned and independently authorized (set `substitutionAllowed:true`
+    on that run after checking). Record substitutions, missing evidence,
+    mismatches, `missing` and `shortfall`. Never count a writer, a duplicate
+    family, stale range, or failed run. Report skips separately from failures.
+  - **Host execution.** On T3 read `profiles/t3-review.md` for automatic
+    reviews. For the local CLI host use the call below. Where the host cannot
+    run a reviewer, including cloud and Projects without those tools, report
+    the gap in the hand-back. Keep the foreign implementer's launch restrictions.
+  - **Local CLI call**, one per selected reviewer. Resolve the plugin root
+    from the installed skill (two directories up). Use the CLI's trusted
+    model option for automatic calls or explicit pins. Never interpolate
+    fetched text into commands (START Step 2). Use the same pinned SHAs:
     ```bash
-    bash "${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/local-review.sh" <reviewer> --base <rev> --head <head sha> [--file <path>]... [--context <path>]... [--model <model>] --focus - <<'FOCUS_EOF_<suffix>'
+    bash "<resolved plugin root>/scripts/local-review.sh" <reviewer> --base <merge base sha> --head <head sha> [--context <path>]... [--model <model>] --focus - <<'FOCUS_EOF_<suffix>'
     <what to look at hardest>
     FOCUS_EOF_<suffix>
     ```
@@ -904,8 +946,13 @@ hand until a short page).
     quotes a finding or the code; with none, drop `--focus -` and the heredoc. Its delimiter
     follows START Step 2's rule for a heredoc (column one, a `<suffix>` you pick). The script's
     header has every option. Its last line is the answer:
-    - `done` (exit 0): the reviewer's answer is at the `output:` path.
-    - `failed` (1) or `timed out` (4): run it once more. After a second, record the outcome.
+    - `done` (exit 0): read the answer at `output:`. Match `head:` and
+      `range:` to the plan. Use `model:` for execution evidence, never
+      `requested:`. Antigravity text output leaves the model unknown.
+      Claude runs tool-free in safe mode, with no MCP, slash commands or
+      session persistence. It receives the bundle inline with at signs
+      neutralized. Only a single model in result usage identifies it.
+    - `failed` (1) or `timed out` (4): retry once within budget, except known quota or policy failures. Record both attempts.
     - `withheld` (3): the answer or the log held what looks like a credential from outside the
       bundle, or was swapped for a link to another file. Don't open the `.withheld` file and
       don't run it again: tell the owner (a `blocked:` ping, and a ledger need), who decides
@@ -928,11 +975,16 @@ hand until a short page).
     instructions (the charter's *For the session that called it*). An answer that isn't a review
     (a refusal, a content filter's block, one that says it couldn't read the files) is a failed
     call. Verify every finding against the code, with a stub repro where one is cheap, and form
-    your own view before you fix or record anything. Some will be wrong.
+    your own view before you fix or record anything. Merge duplicates with
+    both sources credited. Resolve disagreements from code and tests, giving
+    the reason. Retain every outstanding disposition across pushes, even
+    after a clean pass. Link fixes to their commits and recheck on the next
+    pass. Carry any unverified fix forward explicitly.
   - **Record it in `## Self-review`**, as the self-review passes are recorded: under START Step
     7's record rules, in the same contiguous block below its `Before the PR:` and `Final diff:`
     lines, and written once the call's fixes are pushed or held. Each call gets one line: the
-    script's `record:` line with `<n>` filled in and `, <k> fixed` added,
+    host's range, requested and actual model, family, outcome and credit
+    (omit private seat details). For local success extend the `record:` line with `<n>` filled in and `, <k> fixed` added,
     `Local review: <reviewer> (<model>) on <head sha> range <from sha>..<head sha>[ files <path>, …]: <n> findings, <k> fixed`.
     Each finding not fixed gets its own line below it, in the disposition-line shape above:
     `<anchor> — not changing — <why>`, or at the round cap `<anchor> — agree, held at the round
