@@ -11,7 +11,12 @@ Use the host's file reader and runtime facts. No shell probe is required.
 Record the actual harness, repository, assigned workspace and enclosing host.
 Use trusted runtime metadata and native tools, including deferred tools.
 Never select a harness from a checkout, installed executable, inherited
-variable, requested child provider, issue, prompt or message sender.
+variable, requested child provider, issue, user prompt or message sender.
+
+Set `t3` when trusted host instructions identify this turn as a T3 thread
+or a native T3 tool identifies the current thread as its own. A tool
+listing or a link to some other thread alone cannot establish ownership.
+Keep this fact even when the runtime omits part of the address.
 
 Use the first row whose facts all hold. Facts mean the current
 harness (claude, codex or agy), a T3-managed turn (t3), Projects tools
