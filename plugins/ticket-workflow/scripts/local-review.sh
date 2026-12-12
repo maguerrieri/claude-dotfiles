@@ -1272,8 +1272,12 @@ EOF
 	# `.`, `/`, `_` or `-` (an address, `node_modules/@types`), whatever comes
 	# before it otherwise, a Unicode space or a quote included. The second pass
 	# catches the second of two adjacent ones.
-} | LC_ALL=C sed -E -e 's/(^|[^A-Za-z0-9./_-])@/\1＠/g' -e 's/(^|[^A-Za-z0-9./_-])@/\1＠/g' \
-	>"$out/prompt.txt" || refuse "can't write $out/prompt.txt"
+	# Claude encodes the entire input once in run_claude.
+} | if [ "$reviewer" = claude ]; then
+	cat
+else
+	LC_ALL=C sed -E -e 's/(^|[^A-Za-z0-9./_-])@/\1＠/g' -e 's/(^|[^A-Za-z0-9./_-])@/\1＠/g'
+fi >"$out/prompt.txt" || refuse "can't write $out/prompt.txt"
 
 # --- the run -------------------------------------------------------------------
 
@@ -1339,7 +1343,7 @@ run_claude() {
 $copied
 EOF
 	} | LC_ALL=C sed 's/＠/＠＠/g; s/@/＠a/g' |
-		env -i "${envs[@]}" "$found" "$@" 2>"$out/review.err.unscanned" |
+		env -i "${envs[@]}" "$found" "$@" 2>>"$out/review.err.unscanned" |
 		jq -ser '
 			if length != 1 then error("expected one result") else .[0] end
 			| if .type!="result" or .subtype!="success" or .is_error!=false

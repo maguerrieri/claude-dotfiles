@@ -21,6 +21,7 @@ def requests:
 
 def select_route($slot):
   [.routes[] | select(.allowed == true and (.provider | type == "string" and length > 0))
+   | select(.reviewer == "t3" or .reviewer == "codex" or .reviewer == "agy" or .reviewer == "claude")
    | select(if $slot.family then (.model | family) == $slot.family
             else .reviewer == $slot.reviewer and ($slot.pin == null or .model == $slot.pin) end)][0];
 

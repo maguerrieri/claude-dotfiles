@@ -912,7 +912,7 @@ hand until a short page).
      "runs":[]}
     ```
     Use lower-case families (`unknown` for any uncertainty), the trusted
-    line's value as policy and routes in preference order. Use distinct
+    line's value as policy and routes in preference order. Use `t3`, `codex`, `agy` or `claude` as reviewer and distinct
     provider IDs per configured seat. Supply only verified canonical model
     IDs beginning `claude-`, `gpt-` or `gemini-` for automatic selection.
     For explicit lists supply the named local routes with the pin or actual
@@ -1047,7 +1047,8 @@ hand until a short page).
     refused. Every file and directory name of the change that starts with `.` goes into
     Antigravity's copy with `.pr` appended, so a `.agents` of the change, where Antigravity keeps
     its own config, is never read as its own, in any case, and no two paths of the change meet
-    there. Outside Claude’s inline data, an at sign in a prompt that could attach a file (any that doesn't follow a
+    there. Claude encodes the entire prompt and bundle together as above. In other prompts,
+    an at sign that could attach a file (any that doesn't follow a
     letter, a digit, `.`, `/`, `_` or `-`) goes fullwidth. The copy is read with git's own
     environment variables and replace refs ignored, and its diff with `--text`, so a hook the
     checkout runs on `cd` can't point the reads at another repository and the change's

@@ -156,6 +156,11 @@ printf '%s\n' "$@" >"$STUB_DIR/claude.argv"
 printf '%s\n' "${CLAUDE_CONFIG_DIR:-}" >"$STUB_DIR/claude.profile"
 cat >"$STUB_DIR/claude.stdin"
 printf '%s\n' "$STUB_ANSWER"
+if [ -n "${STUB_LOG:-}" ]; then
+	exec 1>&-
+	sleep 1
+	printf '%s\n' "$STUB_LOG" >&2
+fi
 STUB_EOF
 chmod +x "$stub/claude"
 export LOCAL_REVIEW_CLAUDE="$stub/claude"
@@ -183,7 +188,7 @@ input=$(jq -nc --arg base "$base" --arg head "$head" '
 	routes:[{provider:"stub",reviewer:"claude",model:"claude-opus-5",allowed:true}]}')
 launch=$(printf '%s' "$input" | jq -cf "$filter" | jq -c '.launch[0]')
 rc=$(CLAUDE_CONFIG_DIR="$priv/account" STUB_ANSWER="$answer" run "$(echo "$launch" | jq -r .reviewer)" --base "$base" --head "$head" \
-	--model "$(echo "$launch" | jq -r .model)" --focus 'read @/tmp/example')
+	--model "$(echo "$launch" | jq -r .model)" --focus 'read @/tmp/example and ＠')
 record 0 "Claude tool-free review" "$rc"
 record "claude" "approved substitution credited through CLI adapter" "$(
 	printf '%s' "$input" | jq --argjson launch "$launch" --arg head "$(field head)" \
@@ -200,12 +205,14 @@ done
 record 1 "no Claude tools" "$(awk '/^--tools$/ {getline; if ($0=="") print 1}' "$stub/claude.argv")"
 record 1 "Claude sees the pinned diff" "$(grep -c '^diff --git a/a.sh ' "$stub/claude.stdin")"
 record 0 "no attachments or uncommitted edits" "$(grep -cE '@|uncommitted' "$stub/claude.stdin")"
+record 1 "Claude focus encoded once" "$(grep -cF 'read ＠a/tmp/example and ＠＠' "$stub/claude.stdin")"
 record "$priv/account" "Claude keeps selected account" "$(cat "$stub/claude.profile")"
 record 1 "Claude explains inline encoding" "$(grep -c 'U+0040' "$stub/claude.stdin")"
 record 7 "relative Claude profile refused" "$(CLAUDE_CONFIG_DIR=relative run claude --base "$base")"
 record 7 "checkout Claude profile refused" "$(CLAUDE_CONFIG_DIR="$repo/profile" run claude --base "$base")"
-record 1 "Claude quota failure" "$(STUB_ANSWER='{"type":"result","is_error":true,"result":"rate limit exceeded"}' run claude --base "$base")"
+record 1 "Claude quota failure" "$(STUB_LOG="late diagnostic from Claude after the decoder reported the failure on stdout" STUB_ANSWER='{"type":"result","is_error":true,"result":"rate limit exceeded"}' run claude --base "$base")"
 record 1 "quota diagnostic survives screening" "$(grep -c 'rate limit exceeded' "$tmp/stderr")"
+record 1 "late CLI diagnostic survives screening" "$(grep -c 'late diagnostic' "$tmp/stderr")"
 record 1 "Claude API error" "$(STUB_ANSWER='{"type":"result","is_error":true}' run claude --base "$base")"
 record 1 "Claude malformed response" "$(STUB_ANSWER='bad' run claude --base "$base")"
 
