@@ -2,11 +2,13 @@
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 LIVE = "--live" in sys.argv
@@ -48,6 +50,14 @@ else:
     if dest.exists():
         shutil.rmtree(dest)
     shutil.copytree(src, dest)
+    if host == "agy":
+        if name != "ticket-workflow":
+            (dest / "plugin.json").write_text(json.dumps(dict(name=name, version=version)))
+        manifest = home / ".gemini/config/import_manifest.json"
+        imports = json.loads(manifest.read_text())["imports"] if manifest.exists() else []
+        if not any(i["name"] == name for i in imports):
+            imports.append(dict(name=name, source="antigravity" if name=="ticket-workflow" else "claude-code"))
+        manifest.write_text(json.dumps(dict(imports=imports)))
     data["plugins"] = [p for p in data["plugins"] if p["name"] != name]
     data["plugins"].append(dict(name=name, id=args[-1], pluginId=args[-1], scope="user",
         readFromFolder=str(src), installPath=str(dest), version=version, enabled=True,
@@ -89,7 +99,13 @@ class Provision(unittest.TestCase):
 
     def test_lifecycle(self):
         settings = self.home / ".claude/settings.json"
-        settings.parent.mkdir()
+        for folder in (self.home / ".claude", self.home / ".codex", self.home / ".gemini/config"):
+            folder.mkdir(parents=True, exist_ok=True)
+            physical = self.base / ("physical-" + folder.name)
+            folder.rename(physical)
+            folder.symlink_to(physical, target_is_directory=True)
+        obsolete = self.repo / "plugins/ticket-workflow/obsolete.txt"
+        obsolete.write_text("old release")
         settings.write_text('{"alwaysThinkingEnabled":true}')
         codex = self.home / ".codex/config.toml"
         codex.write_text('model_reasoning_effort = "medium"\n')
@@ -104,18 +120,107 @@ class Provision(unittest.TestCase):
         self.invoke("--apply", *flags)
         if not LIVE:
             self.assertEqual(calls.read_text(), before)
-        manifest = self.repo / "plugins/spawn/.claude-plugin/plugin.json"
-        manifest.write_text(json.dumps(dict(json.loads(manifest.read_text()), version="9.0.0")))
+        obsolete.unlink()
+        for name in ("spawn", "ticket-workflow"):
+            manifest = self.repo / "plugins" / name / ".claude-plugin/plugin.json"
+            manifest.write_text(json.dumps(dict(json.loads(manifest.read_text()), version="9.0.0")))
         self.invoke("--verify", ok=False)
         self.invoke("--apply", *flags, ok=False)
         self.invoke("--apply", "--update", *flags)
         self.invoke("--verify")
+        self.assertFalse((self.home / ".gemini/config/plugins/ticket-workflow/obsolete.txt").exists())
+        for config in (self.home / ".claude", self.home / ".codex", self.home / ".gemini/config"):
+            records = json.loads((config / "maguerrieri-toolbox-receipts.json").read_text())
+            self.assertEqual(records["ticket-workflow"][1], "9.0.0")
+        stale = self.home / ".gemini/config/plugins/ticket-workflow/obsolete.txt"
+        stale.write_text("unexpected")
+        self.invoke("--verify", "agy", ok=False)
+        self.invoke("--apply", "--adopt", "agy", *flags, ok=False)
+        self.assertEqual(stale.read_text(), "unexpected")
+        stale.unlink()
         self.assertTrue(json.loads(settings.read_text())["alwaysThinkingEnabled"])
         self.assertIn('model_reasoning_effort = "medium"', codex.read_text())
         installed = self.home / ".gemini/config/plugins/spawn/skills/spawn/SKILL.md"
         installed.write_text("custom")
         self.invoke("--apply", "--update", "agy", *flags, ok=False)
         self.assertEqual(installed.read_text(), "custom")
+
+    def test_manual_migration_and_project_scope(self):
+        # The old documented setup, run without any provisioning receipts.
+        def native(*args):
+            return subprocess.run(args, env=self.env, cwd=self.base / "empty", check=True,
+                                  capture_output=True, text=True).stdout
+
+        project = self.base / "empty/.claude/settings.json"
+        project.parent.mkdir()
+        project_settings = json.dumps({"extraKnownMarketplaces": {
+            MARKET: {"source": {"source": "directory", "path": str(self.base / "other")}}}})
+        for host in ("claude", "codex"):
+            native(host, "plugin", "marketplace", "add", self.repo)
+            for name in PLUGINS:
+                native(host, "plugin", "install" if host == "claude" else "add", name + "@" + MARKET)
+        for name in PLUGINS:
+            native("agy", "plugin", "install", self.repo / "plugins" / name)
+        shutil.copytree(self.repo, self.base / "other")
+        project.write_text(project_settings)
+        receipt = self.home / ".claude/maguerrieri-toolbox-receipts.json"
+        self.invoke("--verify")
+        self.invoke("--adopt")
+        self.assertFalse(receipt.exists())
+        self.invoke("--apply", "--adopt", "--dedicated-agy-home")
+        manifest = self.repo / "plugins/spawn/.claude-plugin/plugin.json"
+        manifest.write_text(json.dumps(dict(json.loads(manifest.read_text()), version="9.0.0")))
+        self.invoke("--apply", "--update", "--dedicated-agy-home")
+        self.invoke("--verify")
+        self.assertEqual(set(json.loads(receipt.read_text())), set(PLUGINS))
+        self.assertEqual(project.read_text(), project_settings)
+        if LIVE:
+            listing = json.loads(native("claude", "plugin", "marketplace", "list", "--json"))
+            self.assertEqual(next(m["path"] for m in listing if m["name"] == MARKET), str(self.repo))
+        user = self.home / ".claude/settings.json"
+        user.write_text(project_settings)
+        self.invoke("--apply", "claude", ok=False)
+        self.assertEqual(user.read_text(), project_settings)
+
+    def test_codex_config(self):
+        file = self.home / ".codex/config.toml"
+        file.write_text('# spawn@other and maguerrieri-toolbox\n'
+                        '[projects."/tmp/spawn@other"]\ntrust_level="untrusted"\n'
+                        '[plugins."other-spawn@elsewhere"]\nenabled=false\n')
+        self.invoke("--apply", "codex")
+        original = file.read_text()
+        for other in ('[plugins."spawn@other"]\nenabled=false',
+                      '[plugins."spawn\\u0040other"]\nenabled=true'):
+            text = original + "\n" + other + "\n"
+            file.write_text(text)
+            self.assertIn("spawn@other", self.invoke("--apply", "codex", ok=False))
+            self.assertEqual(file.read_text(), text)
+
+    def test_broken_links(self):
+        config = self.home / ".claude"
+        config.symlink_to(self.base / "missing")
+        self.invoke("--apply", "claude", ok=False)
+        config.unlink()
+        config.mkdir()
+        for leaf in ("plugins/cache", "maguerrieri-toolbox-receipts.json", "skills/spawn",
+                     "settings.json"):
+            link = config / leaf
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(self.base / "missing")
+            self.invoke("--apply", "claude", ok=False)
+            self.assertTrue(link.is_symlink())
+            link.unlink()
+        self.assertFalse((self.base / "missing").exists())
+        self.assertFalse((self.home / "calls").exists())
+
+    def test_failed_receipt_cleanup(self):
+        write = runpy.run_path(str(self.repo / "scripts/provision.py"))["write_receipts"]
+        file = self.base / "empty/receipt.json"
+        file.write_text("{}")
+        with patch("os.replace", side_effect=OSError("test")), self.assertRaises(OSError):
+            write(file, {"spawn": []})
+        self.assertEqual(file.read_text(), "{}")
+        self.assertEqual(list(file.parent.iterdir()), [file])
 
     @unittest.skipIf(LIVE, "synthetic inventory")
     def test_duplicate_and_unowned(self):
@@ -162,6 +267,8 @@ class Provision(unittest.TestCase):
         self.invoke("--apply", "agy", "--dedicated-agy-home", ok=False)
         exe = self.base / "bin/claude"
         exe.write_text(exe.read_text().replace("2.1.346", "1.0.0"))
+        self.assertIn("unsupported", self.invoke("--apply", "claude", ok=False))
+        exe.write_text(exe.read_text().replace("1.0.0", "2.1.346-beta"))
         self.assertIn("unsupported", self.invoke("--apply", "claude", ok=False))
         self.assertFalse((self.home / "calls").exists())
 

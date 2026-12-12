@@ -6,8 +6,9 @@ catalog says nothing about what a managed session loaded at startup.
 
 ## Provision a user account
 
-Use Python 3.9+ in a trusted, clean, persistent checkout of this repo. From
-its root, run the following to install conventions, spawn and ticket-workflow
+Use Python 3.11+ in a trusted, clean, persistent checkout of this repo.
+Python 3.9–3.10 also works with `tomli` installed for Codex. From the
+checkout root, run this to install conventions, spawn and ticket-workflow
 for all three CLIs **only in an account dedicated to implementation**.
 
 ```sh
@@ -29,7 +30,7 @@ Preview and verification call version and inventory commands only. Host
 CLIs can still initialize their own directories, logs or caches. The tool
 runs them outside your project, respects absolute `CLAUDE_CONFIG_DIR` and
 `CODEX_HOME` overrides and uses the current home for agy. It requires the
-tested versions below or newer with compatible JSON inventories. A missing
+stable versions below or newer with compatible JSON inventories. A missing
 CLI, conflict or failed step stops that host and returns a nonzero overall
 status. Other selected hosts proceed. Verification also fails for missing
 installs. Successful verification covers enabled inventory, versions and
@@ -43,10 +44,36 @@ command checks for conflicting sources (including a GitHub registration
 of the same marketplace), disabled or duplicate plugins, loose skills in
 standard user directories and unlisted installs. It refuses agy's
 `plugins.json` because registrations there can escape inventory. Codex
-settings mentioning missing plugins can block setup even in comments.
-Inspect conflicts with the host's plugin manager. Keep existing imports
-and shared settings intact. Project overrides and managed catalogs can
-still differ.
+checks the TOML plugin and marketplace tables, including disabled entries
+that the CLI can omit. A symlink to an existing config directory works.
+Broken config links and linked plugin destinations block installation.
+
+A project's marketplace declaration can differ from the user registration.
+For example, this repo's Claude settings point to GitHub under the same
+name. The command inspects the user installation outside the project. It
+doesn't change or reconcile project settings. If the user already has the
+GitHub source, keep using its plugin manager or choose a separate config
+directory for the local marketplace. Check discovery in each target project.
+
+### Migrate a manual installation
+
+If you installed the three plugins yourself from this same local checkout,
+run `python3 scripts/provision.py --verify claude codex` before advancing it.
+Matching copies work without receipts. To let the command manage future
+upgrades, preview with `--adopt`, then run the following.
+
+```sh
+python3 scripts/provision.py --apply --adopt claude codex
+```
+
+Adoption writes only receipts for a complete matching set. It cannot
+migrate another marketplace, repair modified files or upgrade old copies.
+For an older release, first match the trusted checkout to that release at
+its original path. If copies are missing, install those first. For agy,
+use `--apply --adopt agy --dedicated-agy-home` only if you recognize all
+three copies as your own direct installs. Converted plugins and imports
+can look alike. Never adopt an unrelated import. A converted workflow
+lacks the required native hooks and fails verification.
 
 ### Update, recover or roll back
 
@@ -57,9 +84,9 @@ same checkout to a trusted release, preview with `--update`, then add
 Only higher versions with matching prior installation receipts qualify.
 Each verified install records the checkout, version and file digest in
 `maguerrieri-toolbox-receipts.json` under that host's config directory.
-Matching preexisting copies pass verification without being adopted.
-Changed, unowned or stale copies require manual inspection. Claude sees
-checkout changes even before its cache updates.
+The agy record includes import metadata. A failed receipt replacement
+leaves the previous file intact. Review any unrecorded copies before
+adopting them. Claude sees checkout changes even before its cache updates.
 
 After partial failure, check `--verify`, correct the reported problem and
 repeat the command. Completed installs stay in place. If an install left
@@ -75,8 +102,13 @@ and plugin files, or remove only newly installed plugins in reverse order
   `codex plugin marketplace remove maguerrieri-toolbox` only if newly
   registered and unused.
 - Use `agy plugin uninstall NAME` only for this setup's copies. Leave
-  previously imported plugins alone. Restore the previous receipt file
-  or remove it if all managed plugins were removed.
+  previously imported plugins alone.
+
+For each host, restore its prior receipts after rollback or remove its
+receipt file if all managed copies are gone. Let the native manager clean up
+old cache versions. Claude can leave an orphaned version after uninstall.
+The command refuses unlisted install destinations and occupied upgrade
+targets. Inspect them before retrying.
 
 ### Confirm discovery
 
@@ -111,8 +143,21 @@ The test needs no model response.
 Run `python3 scripts/test-provision.py` for offline CLI doubles or add
 `--live` to exercise native install, repeat, version upgrade and verification
 in temporary homes with a disposable marketplace. The native test skips
-injected failures. It uses no model turns or authentication. The versions
-below passed that lifecycle on macOS.
+synthetic inventory and CLI failure cases. It uses no model turns or
+authentication.
+
+On macOS with Python 3.14.8, Claude Code 2.1.346, Codex CLI 0.177.3 and
+Antigravity 1.5.29 passed the isolated lifecycle with symlinked config
+roots and migration from direct CLI installs. The test simulated a release
+by bumping spawn and ticket-workflow to 9.0.0 in a disposable checkout.
+Antigravity replaced the native workflow, removed an obsolete file and
+retained its hook inventory. Verification rejected a stale file added
+afterward. Codex omitted a disabled second spawn registration from its
+installed list, and the TOML check caught it. Claude's marketplace list
+still reported the user directory in a fixture project declaring another
+source. This says nothing about which source a trusted interactive session
+will load. Discovery and invocation evidence below comes from separate
+checks.
 
 Claude's project settings also need each dependency enabled explicitly
 (see [Usage](../README.md#usage)). On Codex, installing `defaults` alone

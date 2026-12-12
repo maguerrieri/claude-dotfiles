@@ -22,8 +22,41 @@ def require(condition, message):
 
 
 def version(value):
-    require(re.fullmatch(r"\d+\.\d+\.\d+", value), f"unsupported version {value}")
+    require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value), f"unsupported version {value}")
     return tuple(map(int, value.split(".")))
+
+
+def same_directory(reported, expected):
+    # Hosts may retain a config alias or print its physical path.
+    path = Path(reported)
+    return (path.is_absolute() and expected.is_dir()
+            and path.resolve(strict=True) == expected.resolve(strict=True))
+
+
+def config_root(folder):
+    require(folder.is_absolute(), "use an absolute config directory")
+    for part in (*reversed(folder.parents), folder):
+        if part.is_symlink():
+            require(part.is_dir(), f"broken config link {part}")
+    return folder.resolve()
+
+
+def guard_paths(host, config):
+    # Permit a linked config root, never redirect a plugin write below it.
+    root = config / "plugins"
+    paths = [root, config / "maguerrieri-toolbox-receipts.json"]
+    if host != "agy":
+        paths.extend([root / "cache", root / "cache" / MARKET])
+        root = root / "cache" / MARKET
+    for name in PLUGINS:
+        paths.append(root / name)
+    for path in paths:
+        require(not path.is_symlink(), f"linked install or receipt path {path}")
+    files = {"claude": ("settings.json",), "codex": ("config.toml",),
+             "agy": ("plugins.json", "import_manifest.json")}
+    for file in files[host]:
+        path = config / file
+        require(not path.is_symlink() or path.is_file(), f"broken config link {path}")
 
 
 def read(file):
@@ -71,13 +104,13 @@ def marketplace(host):
         return False
     entry = matches[0]
     if host == "claude":
-        local = entry["source"] == "directory" and entry["path"] == str(ROOT)
+        local = entry["source"] == "directory" and same_directory(entry["path"], ROOT)
         location = entry["installLocation"]
     else:
         source = entry["marketplaceSource"]
-        local = source["sourceType"] == "local" and source["source"] == str(ROOT)
+        local = source["sourceType"] == "local" and same_directory(source["source"], ROOT)
         location = entry["root"]
-    require(len(matches) == 1 and local and location == str(ROOT),
+    require(len(matches) == 1 and local and same_directory(location, ROOT),
             f"duplicate or conflicting marketplace {MARKET}, expected {ROOT}")
     return True
 
@@ -95,21 +128,21 @@ def installed(host, config):
         require(name not in entries, f"duplicate installations of {name}")
         require(item["enabled"] is True, f"{key} disabled")
         src = ROOT / "plugins" / name
+        version(item["version"])
         if host == "agy":
             native = name == "ticket-workflow"
             require(item["source"] == ("antigravity" if native else "claude-code")
                     and (not native or name in item["hooks"]), f"unexpected import or hooks for {name}")
             folder = config / "plugins" / name
-            require(item["path"] == str(folder), f"unexpected location for {name}")
+            require(same_directory(item["path"], folder), f"unexpected location for {name}")
         else:
             require(key == name + "@" + MARKET, f"conflicting plugin {key}")
-            version(item["version"])
             folder = config / "plugins/cache" / MARKET / name / item["version"]
             if host == "claude":
-                require(item["scope"] == "user" and item["installPath"] == str(folder)
-                        and item.get("readFromFolder") == str(src), f"unexpected scope/source for {key}")
+                require(item["scope"] == "user" and same_directory(item["installPath"], folder)
+                        and same_directory(item["readFromFolder"], src), f"unexpected scope/source for {key}")
             else:
-                require(item["source"]["source"] == "local" and item["source"]["path"] == str(src),
+                require(item["source"]["source"] == "local" and same_directory(item["source"]["path"], src),
                         f"unexpected source for {key}")
         entries[name] = (item["version"], folder)
     return entries
@@ -143,8 +176,24 @@ def check_copy(host, name, entry, target, report=True):
     current, folder = entry
     require(current == target[0] and digest(folder, host == "agy" and name != "ticket-workflow")
             == target[1], f"{name} stale or modified files at {folder}")
+    if host == "agy" and name != "ticket-workflow":
+        generated = read(folder / "plugin.json")
+        require(generated["name"] == name and generated["version"] == current,
+                f"wrong converted manifest for {name}")
     if report:
         print(f"  {name} {current} verified at {folder}")
+
+
+def codex_settings(config):
+    try:
+        import tomllib
+    except ImportError:
+        try:
+            import tomli as tomllib
+        except ImportError:
+            raise ValueError("Codex requires Python 3.11+ or tomli for config.toml") from None
+    file = config / "config.toml"
+    return tomllib.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
 
 
 def conflicts(host, config, entries, registered):
@@ -153,8 +202,9 @@ def conflicts(host, config, entries, registered):
         file = config / "settings.json"
         settings = read(file) if file.exists() else {}
         declaration = settings.get("extraKnownMarketplaces", {}).get(MARKET)
-        if declaration:
-            require(registered and declaration["source"] == {"source": "directory", "path": str(ROOT)},
+        if declaration is not None:
+            require(registered and declaration["source"]["source"] == "directory"
+                    and same_directory(declaration["source"]["path"], ROOT),
                     f"conflicting marketplace in {file}")
         for key, enabled in settings.get("enabledPlugins", {}).items():
             name = key.split("@")[0]
@@ -162,13 +212,18 @@ def conflicts(host, config, entries, registered):
                 require(name in entries and enabled is True and key == name + "@" + MARKET,
                         f"conflicting setting for {key} in {file}")
     elif host == "codex":
-        file = config / "config.toml"
-        if file.exists():
-            # Conservative text check for Python versions without a TOML reader.
-            text = file.read_text()
-            for name in PLUGINS:
-                require(name in entries or name + "@" not in text, f"inspect {name} in {file}")
-            require(registered or MARKET not in text, f"inspect marketplace in {file}")
+        settings = codex_settings(config)
+        declaration = settings.get("marketplaces", {}).get(MARKET)
+        if declaration is not None:
+            require(registered and declaration["source_type"] == "local"
+                    and same_directory(declaration["source"], ROOT),
+                    f"conflicting marketplace {MARKET} in config.toml")
+        for key, plugin in settings.get("plugins", {}).items():
+            name = key.split("@")[0]
+            if name in PLUGINS:
+                require(key == name + "@" + MARKET and name in entries
+                        and plugin.get("enabled", True) is True,
+                        f"conflicting setting for {key} in config.toml")
     else:
         file = config / "import_manifest.json"
         if file.exists():
@@ -185,7 +240,8 @@ def conflicts(host, config, entries, registered):
         for skill in (ROOT / "plugins" / name / "skills").glob("*/SKILL.md"):
             for base in bases:
                 copy = base / "skills" / skill.parent.name / "SKILL.md"
-                require(not copy.exists(), f"duplicate user skill {copy}")
+                require(not copy.exists() and not copy.is_symlink() and not copy.parent.is_symlink(),
+                        f"duplicate user skill {copy}")
 
 
 def identity(host, config, name, entry):
@@ -212,9 +268,13 @@ def plan(host, config, targets, registered, entries, receipts, update):
             if current == target[0]:
                 check_copy(host, name, entry, target)
                 if receipts.get(name) != identity(host, config, name, entry):
-                    print("    preexisting installation, automatic updates unavailable")
+                    print("    unmanaged copy, review before using --adopt")
                 continue
             require(version(current) < version(target[0]), f"refusing downgrade of {name} {current}")
+            if host != "agy":
+                destination = folder.parent / target[0]
+                require(not destination.exists() and not destination.is_symlink(),
+                        f"unlisted upgrade destination at {destination}")
             print(f"  stale {name} {current} -> {target[0]}")
             require(receipts.get(name) == identity(host, config, name, entry),
                     f"{name} unmanaged or changed, inspect before updating")
@@ -232,28 +292,46 @@ def plan(host, config, targets, registered, entries, receipts, update):
     return actions
 
 
+def write_receipts(file, records):
+    tmp = tempfile.NamedTemporaryFile(mode="w", dir=file.parent, delete=False)
+    try:
+        with tmp:
+            json.dump(records, tmp, indent=2)
+        os.replace(tmp.name, file)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
+
 def provision(host, options, targets):
     require(shutil.which(host), f"missing {host} on PATH")
-    raw = run(host, "--version").strip()
-    match = re.search(r"\b\d+\.\d+\.\d+\b", raw)
-    require(match and version(match[0]) >= version(MINIMUM[host]),
-            f"unsupported {raw}, need {MINIMUM[host]} or newer")
     home = Path.home()
     config = {"claude": Path(os.environ.get("CLAUDE_CONFIG_DIR", home / ".claude")),
               "codex": Path(os.environ.get("CODEX_HOME", home / ".codex")),
               "agy": home / ".gemini/config"}[host]
-    require(config.is_absolute(), "use an absolute config directory")
-    config = config.resolve()
+    config = config_root(config)
+    guard_paths(host, config)
+    raw = run(host, "--version").strip()
+    match = re.fullmatch(r"(?:codex-cli )?(\d+\.\d+\.\d+)(?: \(Claude Code\))?", raw)
+    require(match and version(match[1]) >= version(MINIMUM[host]),
+            f"unsupported {raw}, need {MINIMUM[host]} or newer")
     print(f"{host} {raw} in {config}")
     if host == "agy" and not options.verify:
         print("  Three plugins disable agy local review. Use a separate non-reviewer account.")
         require(not options.apply or options.dedicated_agy_home, "requires --dedicated-agy-home")
     receipt = config / "maguerrieri-toolbox-receipts.json"
     receipts = read(receipt) if receipt.exists() else {}
-    require(isinstance(receipts, dict), f"invalid receipt file {receipt}")
+    require(isinstance(receipts, dict) and set(receipts) <= set(PLUGINS), f"invalid receipt file {receipt}")
     registered = marketplace(host)
     entries = installed(host, config)
     actions = plan(host, config, targets, registered, entries, receipts, options.update)
+    if options.adopt:
+        require(not actions, "adoption requires all three matching installations")
+        records = {name: identity(host, config, name, entries[name]) for name in PLUGINS}
+        if records != receipts:
+            print("  recording existing copies" if options.apply else "  would record existing copies")
+            if options.apply:
+                write_receipts(receipt, records)
+        return
     for name, args in actions:
         print(" ", "running" if options.apply else "would run", host, "plugin", *args)
         if not options.apply:
@@ -267,9 +345,7 @@ def provision(host, options, targets):
         entry = refreshed[name]
         check_copy(host, name, entry, targets[name])
         receipts[name] = identity(host, config, name, entry)
-        with tempfile.NamedTemporaryFile(mode="w", dir=config, delete=False) as tmp:
-            json.dump(receipts, tmp, indent=2)
-        os.replace(tmp.name, receipt)
+        write_receipts(receipt, receipts)
     if options.apply and actions:
         final = installed(host, config)
         for name in PLUGINS:
@@ -283,11 +359,15 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--apply", action="store_true", help="perform the planned installs")
     modes.add_argument("--verify", action="store_true", help="fail if installation is incomplete")
-    parser.add_argument("--update", action="store_true", help="allow upgrades of unchanged managed copies")
+    operation = parser.add_mutually_exclusive_group()
+    operation.add_argument("--adopt", action="store_true", help="record three matching manual installs")
+    operation.add_argument("--update", action="store_true", help="allow upgrades of unchanged managed copies")
     parser.add_argument("--dedicated-agy-home", action="store_true",
                         help="confirm this account is never used for agy local review")
     parser.add_argument("hosts", nargs="*", help="claude codex agy (default all)")
     options = parser.parse_args()
+    if options.verify and (options.adopt or options.update):
+        parser.error("--verify cannot be combined with --adopt or --update")
     if set(options.hosts) - MINIMUM.keys():
         parser.error("expected claude, codex or agy")
     manifest = read(ROOT / ".claude-plugin/marketplace.json")
@@ -301,7 +381,7 @@ def main():
     for host in dict.fromkeys(options.hosts or MINIMUM):
         try:
             provision(host, options, targets)
-        except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.TimeoutExpired) as error:
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, subprocess.TimeoutExpired) as error:
             print(f"{host} failed: {error}", file=sys.stderr)
             failed = True
     print("Inventory and files only. Check discovery and invocation in a fresh session.")
