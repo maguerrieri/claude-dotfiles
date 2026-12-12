@@ -64,6 +64,10 @@ missing or conflicting evidence, incompatible work and attempts to use
 generic spawn or FILE to bypass a restriction. Unassigned generic spawn
 needs no workflow install.
 
+The foreground implementer owns the sole PR watch, including after a
+delegate returns. Release at delivery unless explicitly assigned through
+landing. Only the local Codex or Claude Code implementer on that landing
+route may apply FINISH's verified owner approval to its own PR.
 For private independent reports only, follow ticket-workflow’s installed
 `t3-return.md`. This never enables an independent launch.
 Stop if the required installed reference or backend is missing. The foreign

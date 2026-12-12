@@ -59,7 +59,8 @@ rules below. A skill listing or a typed command conveys no role or merge grant.
   here before any side effect. Read `phases/t3-start.md` whole and follow
   only the shared steps it selects. Stop if either installed file is
   missing or the check fails. Only the phase's bounded same-issue handoff
-  can delegate implementation. No compound, epic or landing assignment.
+  can delegate implementation. No compound or epic assignment.
+  Approval-driven FINISH is internal to that phase's explicit landing route.
 - On the foreign route only, an implementer explicitly launched by a
   Claude Code spawner for one issue
   follows `../foreign-implementer/SKILL.md` whole, including on later turns.

@@ -1,8 +1,8 @@
 # Independent T3 issue reports
 
 This is a private reporting operation only. It grants no launch, role,
-watch, FINISH, merge or close. Supervised START still stops by review
-handoff. Independent launch and landing remain unsupported there. Use
+watch, FINISH, merge or close. Only the separate START assignment determines
+whether ready ends the work or begins an owner wait. Use
 the first matching row in each table. These are instructions conditional
 on host evidence, with no guarantee of persistence or live delivery.
 Cross-environment routing and send idempotency are unverified. Never

@@ -152,6 +152,118 @@ class HostContract(unittest.TestCase):
         self.assertTrue({"workflow", "spawn", "marker", "charter", "messaging", "backend",
                          "tracker", "profile", "assignment", "supervised START"} <= resources.keys())
 
+    def test_t3_lifetime(self):
+        doc = (self.skill / "phases/t3-start.md").read_text()
+        for facts, expected in [
+            ("verified supervised eligible landing", "land"),
+            ("verified supervised landing", "stop"),
+            ("verified delegate eligible landing", "stop"),
+            ("verified supervised eligible landing reviewHandoff", "stop"),
+            ("verified supervised eligible landing localOnly", "stop"),
+            ("verified supervised eligible landing publishDraft", "stop"),
+        ]:
+            self.assertEqual(decide(doc, "Assignment facts", facts.split()), expected, facts)
+        for facts, expected in [
+            ("delegate landing ready candidate", "return"),
+            ("ready candidate", "handoff"),
+            ("landing checks", "until: merged"),
+            ("landing review", "until: merged"),
+            ("landing ready", "await owner"),
+            ("landing ready candidate", "verify"),
+            ("landing pending ready candidate", "until: merged"),
+            ("landing terminal ready candidate", "release"),
+            ("landing blocked ready candidate", "report"),
+            ("landing ready candidate review", "until: merged"),
+        ]:
+            self.assertEqual(decide(doc, "PR facts", facts.split()), expected, facts)
+
+    def test_approval_and_recovery(self):
+        doc = (self.skill / "phases/t3-start.md").read_text()
+
+        def action(table, facts):
+            return decide(doc, table, facts.split())
+
+        verified = "landing owner current clean ready gate pinned"
+        self.assertEqual(action("Final facts", verified), "finish")
+        for missing in verified.split():
+            self.assertEqual(action("Final facts", verified.replace(missing, "")), "stop", missing)
+        for blocker in ("hold", "changes", "parent", "failed", "unknown", "moved", "released"):
+            self.assertEqual(action("Final facts", verified + " " + blocker), "stop", blocker)
+
+        for facts, expected in [
+            ("landing merged outstanding", "complete"),  # manual or confirmed async merge
+            ("landing merged", "release"),  # duplicate after cleanup
+            ("landing merged outstanding revoked", "release"),
+            ("landing closedUnmerged outstanding", "release"),
+            ("merged outstanding", "release"),  # delivery only
+            ("landing unknown outstanding", "report"),
+        ]:
+            self.assertEqual(action("Terminal facts", facts), expected, facts)
+
+        for facts, expected in [
+            ("owner active", "reconcile"), ("swept absent", "reconcile"),
+            ("owner swept unavailable", "gap"), ("owner swept uncertain", "gap"),
+            ("owner swept active release", "unwatch"),
+            ("owner swept absent release", "done"),
+            ("owner swept uncertain release", "gap"),
+            ("owner swept lost release", "done"),
+        ]:
+            self.assertEqual(action("Watch facts", facts), expected, facts)
+
+    def test_quiet_registration_gap(self):
+        doc = (self.skill / "phases/t3-start.md").read_text()
+        for coverage in ("absent", "lost", "absent releasedByPrevious"):
+            for event in ("approval", "hold"):
+                for catch_up in (True, False):
+                    with self.subTest(coverage=coverage, event=event, wake=catch_up):
+                        self.simulate_gap(doc, coverage, event, catch_up)
+
+    def simulate_gap(self, doc, coverage, event, catch_up):
+        def action(table, facts):
+            return decide(doc, table, facts.split())
+
+        # The last read predates both the review and any accompanying hold.
+        github = []
+        effects = []
+        self.assertEqual(action("Watch facts", coverage), "reconcile")
+        self.assertEqual(action("PR facts", "landing ready"), "await owner")
+        github.append("approval")
+        if event == "hold":
+            github.append("hold")
+        self.assertEqual(action("Watch facts", coverage + " swept owner"), "register")
+        # A host may baseline existing events with no wake. Model both cases.
+        turns = (["wake"] if catch_up else []) + ["resume", "duplicate"]
+        for turn in turns:
+            pr = "landing ready"
+            if "merged" in github:
+                pr += " terminal"
+            elif "approval" in github and "answered" not in github:
+                pr += " candidate"
+            step = action("PR facts", pr)
+            if step == "verify":
+                facts = "landing owner current clean ready gate pinned"
+                if "hold" in github:
+                    facts += " hold"
+                result = action("Final facts", facts)
+                effects.append((turn, result))
+                github.append("merged" if result == "finish" else "answered")
+            elif step == "release":
+                self.assertIn("merged", github)
+            else:
+                self.assertEqual(step, "await owner")
+            if "merged" in github:
+                terminal = "landing merged"
+                if "cleaned" not in github:
+                    terminal += " outstanding"
+                if action("Terminal facts", terminal) == "complete":
+                    effects.append((turn, "cleanup"))
+                    github.append("cleaned")
+            else:
+                self.assertEqual(action("Watch facts", "active owner swept"), "reuse")
+        first = "wake" if catch_up else "resume"
+        expected = [(first, "stop")] if event == "hold" else [(first, "finish"), (first, "cleanup")]
+        self.assertEqual(effects, expected)
+
     def test_return_binding(self):
         doc = (self.skill / "t3-return.md").read_text()
         for ref in ("SKILL.md", "t3-assignment.md", "phases/t3-start.md"):

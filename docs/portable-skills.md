@@ -102,7 +102,7 @@ The foreign implementer's own launch instructions still govern its START.
 Claude Code in a T3 thread follows the T3 route. The read-only
 `start-ticket --check` probe and direct `make-ticket` filing remain
 available. See *Supervised work in T3* below for single-issue START,
-bounded delegation and role inspection. FINISH, epic launches and role
+bounded delegation and role inspection. Standalone FINISH, epics and role
 changes still stop before side effects. This keeps a T3 thread from
 launching a second session tree or subscribing a second PR watcher
 through Claude Code.
@@ -165,7 +165,33 @@ the thread one assignment and an explicit stopping point. For example:
 Use `/role show` to inspect the assignment. T3 roles rely on instructions.
 There is no durable pin or host enforcement. Missing trusted assignment
 facts stop the operation. The plugin cannot launch independent
-issue threads, run epics or perform FINISH on this route.
+issue threads or run epics on this route.
+
+### Review delivery and landing
+
+“Open the PR and hand it back for review” ends at delivery, even with
+an existing approval. The responsible implementer watches pending checks
+and, where needed, review events. It releases monitoring before handoff.
+
+“Stay responsible for this PR through owner review and land it after
+approval” selects [approval-driven START](../plugins/ticket-workflow/skills/ticket-workflow/phases/t3-start.md)
+only for a supervised local Codex or Claude Code implementer with the
+required permissions. It keeps one merged-mode watch through fixes and
+re-review. Ready means the owner gets a link while the thread keeps
+responsibility. Only a qualifying GitHub approval can trigger shared
+FINISH on this route. Holds, missing evidence or a changed diff prevent
+landing. On merge, closure or explicit release check the actual issue
+state and confirm monitoring stopped.
+
+The [#472 run](https://github.com/maguerrieri/claude-toolbox/pull/472)
+observed an approval wake with distinct accounts on an unstacked PR.
+It did not establish atomic registration. If the PR stays quiet after
+an approval or hold, resume the responsible thread to reconcile GitHub.
+An event between the last read and the watch baseline may have no wake.
+The offline fixtures model both outcomes on first registration, recovery
+and transfer. Live catch-up, stacked waits and recovery remain unverified.
+
+### Reporting to a planner
 
 For an independently authorized launch, the planner and issue thread can
 arrange [private milestone reports](../plugins/ticket-workflow/skills/ticket-workflow/t3-return.md)

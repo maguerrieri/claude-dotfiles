@@ -62,7 +62,12 @@ Bind **delivery** to the original authorized stopping point. Use
 additional effect. A delegated `draftPR` requires a verified assignment
 from the responsible implementer that permits a push and a new draft PR.
 Only a foreground implementer assigned through review handoff can use
-`review`. Reject unknown or conflicting assignments and any later increase
+`review`. Use `landing` only for an independent foreground implementer
+explicitly assigned by the user here to stay through approval and land
+this issue's PR, with the required FINISH effects in scope. Verify local
+Codex or Claude Code, excluding cloud, Projects and foreign runners.
+Unknown eligibility fails verification. This endpoint permits evaluating
+a grant, never supplies one. Reject unknown or conflicting assignments and any later increase
 in authority. A planner has no implementation delivery target.
 
 Use the first matching operation row. **verified** requires all checks
@@ -83,13 +88,16 @@ request check every effect separately before acting.
 | foreground | implementer | verified | review | handoff-draftPR | check handoff |
 | foreground | implementer | verified | review | inspect | context |
 | foreground | implementer | verified | review | deliver | deliver |
+| foreground | implementer | verified | landing | inspect | context |
+| foreground | implementer | verified | landing | land | land |
 | delegated | implementer | verified | * | inspect | context |
 | delegated | implementer | verified | local | local | local |
 | delegated | implementer | verified | draftPR | draftPR | draftPR |
 | * | * | * | * | * | refuse |
 
-For START use the matching result in `phases/t3-start.md`. Only **deliver**
-permits the shared review steps, owner request and temporary watch.
+For START use the matching result in `phases/t3-start.md`. Both **deliver**
+and **land** permit shared review and the owner request. Only **land**
+continues monitoring after readiness and checks for approval-driven FINISH.
 **draftPR** ends with the new draft and task completion. **local**
 ends locally. Reject a requested endpoint without an exact match.
 
@@ -133,7 +141,9 @@ Suppress standalone launch, SendMessage, runner and notifier steps. A
 planner cannot edit or change workspaces. A child cannot start another
 issue, spawn, switch worktrees or act as coordinator. Return findings and
 the head if changed through task completion. A planner cannot publish or watch.
-No role here may merge, close, deploy or pass on finish authority.
+No role may pass on finish authority or deploy here. Only the landing
+route's shared FINISH procedure can merge or close. Stop if a required
+gate needs an unavailable or unauthorized effect.
 
 ## Report capability limits
 
