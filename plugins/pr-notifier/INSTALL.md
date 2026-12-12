@@ -285,8 +285,11 @@ session woken earlier keeps the `PATH` it was resumed with until its process res
 A Claude Code spawner can launch a ticket-workflow implementer on Antigravity (`agy`)
 through this notifier's runner (the [README](README.md)'s *Antigravity*). None of this is
 needed until a repo sets `Session harness (implementer): antigravity` (ticket-workflow's
-`launch-model.md`). The steps are grouped by where each one belongs, and ordered within
-each group. #397's live run is what they rest on: its record,
+`launch-model.md`), and no repo should set it until #455 (a pinned implementer denied the
+notifier's `adopt` and `trust`) and #459 (failing closed when the Antigravity role hooks
+don't run) have landed, as well as #447 (the `gh api` guard). The steps are grouped by
+where each one belongs, and ordered within each group. They rest on three live runs,
+#397's two and #398's, the first to exercise the edge as local messages: their record,
 [`2026-11-30-antigravity-live-run.md`](../../docs/superpowers/specs/2026-11-30-antigravity-live-run.md),
 says what was tested and what wasn't.
 
