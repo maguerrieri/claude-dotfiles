@@ -8,6 +8,12 @@ argument-hint: <issue-id>
 ---
 Finish issue: **$ARGUMENTS**
 
+**Outside Claude Code**, take the arguments from the invocation when the
+placeholder above is empty or literal. Resolve this skill's directory from
+its installed path or catalog root. Read `../ticket-workflow/SKILL.md` there
+and follow only *Portable entry* with this command and its arguments. If
+unavailable, report that and stop. The rest is for Claude Code only.
+
 **Invoke the `ticket-workflow` skill now via the Skill tool** and run its **FINISH** phase — do not read its `SKILL.md` directly. Treat "$ARGUMENTS" as the issue ID.
 
 This assumes the PR is already reviewed and clean (CI green, review threads resolved, the user has reviewed). First do the skill's **Step 0** to select the tracker adapter, then run the FINISH cycle: smoke test → merge (rebase by default; a merge commit or a signed fast-forward push where the repo picks one) → clean up worktree/branch → close the issue → record what to watch for.

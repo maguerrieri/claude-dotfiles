@@ -11,6 +11,8 @@ on:
       - "plugins/ticket-workflow/tests/**"
       - "plugins/ticket-workflow/skills/**"
       - "plugins/spawn/**"
+      - "plugins/conventions/**"
+      - ".claude-plugin/marketplace.json"
       - "plugins/pr-notifier/bin/pr-notifier"
       - "plugins/pr-notifier/lib/**"
       - "plugins/pr-notifier/scripts/agy-runner.sh"
@@ -26,6 +28,8 @@ on:
       - "plugins/ticket-workflow/tests/**"
       - "plugins/ticket-workflow/skills/**"
       - "plugins/spawn/**"
+      - "plugins/conventions/**"
+      - ".claude-plugin/marketplace.json"
       - "plugins/pr-notifier/bin/pr-notifier"
       - "plugins/pr-notifier/lib/**"
       - "plugins/pr-notifier/scripts/agy-runner.sh"
@@ -37,6 +41,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Portable skill layout and entry points
+        run: python3 plugins/ticket-workflow/tests/test-portable-skills.py
       - name: Role-marker script tests
         run: bash plugins/ticket-workflow/tests/test-role-marker.sh
       - name: Role-guard hook tests

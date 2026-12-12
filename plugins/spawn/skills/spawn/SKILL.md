@@ -6,6 +6,11 @@ argument-hint: '<task description> [; <another task> ...]'
 
 # Spawn (background-session fan-out)
 
+**Outside Claude Code**, report that launching through this skill requires
+a Claude Code spawner and stop. Antigravity is a child backend. Do not use a
+host's delegation tools in place of this workflow. Resolve `backends/` from
+this installed skill's directory.
+
 Fan out one or more **independent** background sessions for arbitrary work, name them so they're recognizable, report a table, and hand back **without blocking**. The mechanic is ticket-agnostic — it knows nothing about issues, trackers, or profiles. (`/spawn-tickets` is a specialization that builds `/start-ticket` prompts and then uses this mechanic.)
 
 **How** a session is launched depends on where you're running — local `claude --bg` jobs, or cloud sessions via MCP. That's the **backend** (step 3); everything else on this page is the same either way. A unit can also run on another agent harness than Claude Code (step 1's `harness`; Antigravity so far), which locally launches through the pr-notifier's runner instead (`backends/antigravity.md`).

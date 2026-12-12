@@ -1,0 +1,98 @@
+# Workflow skills across hosts
+
+A project can supply `AGENTS.md` without installing any skills. Check the
+current session's skill list before relying on a command. A separate CLI's
+catalog says nothing about what a managed session loaded at startup.
+
+## Reproduce a clean install
+
+Run from the toolbox checkout with Python 3 and any of the named CLIs on PATH.
+Omit a CLI to skip it. With no arguments the test runs the offline layout and
+routing checks used in CI.
+
+```sh
+python3 plugins/ticket-workflow/tests/test-portable-skills.py offline claude codex agy
+```
+
+Each run stages the marketplace manifest and three plugin folders in a fresh
+temporary directory. It starts in an empty sibling directory with a fresh
+home, Claude config and Codex home and passes no login variables. It checks
+the installed skills against the source, resolves the workflow sibling,
+tracker, profile, marker helper and spawn backend, then removes the fixture.
+Claude can read a local marketplace directly from its folder, so even that
+folder is a disposable copy. Run the test only with a trusted checkout.
+Claude starts its session hooks and expands a command with tools disabled.
+The test needs no model response.
+
+For a persistent setup in a **dedicated environment**, use the corresponding
+commands below. Set `toolbox` to an absolute path to a trusted checkout.
+Keep it available for local marketplace updates. Start a new session after
+installation. The commands change that environment's user configuration.
+In particular, keep the three-plugin Antigravity setup separate from a
+reviewer's home, where extra plugins make local review unavailable.
+
+```sh
+# Claude Code
+claude plugin marketplace add "$toolbox"
+claude plugin install ticket-workflow@maguerrieri-toolbox
+claude plugin install conventions@maguerrieri-toolbox
+
+# Codex
+codex plugin marketplace add "$toolbox"
+codex plugin add ticket-workflow@maguerrieri-toolbox
+codex plugin add spawn@maguerrieri-toolbox
+codex plugin add conventions@maguerrieri-toolbox
+
+# Antigravity
+agy plugin install "$toolbox/plugins/ticket-workflow"
+agy plugin install "$toolbox/plugins/spawn"
+agy plugin install "$toolbox/plugins/conventions"
+```
+
+Claude's project settings also need each dependency enabled explicitly
+(see [Usage](../README.md#usage)). On Codex, installing `defaults` alone
+doesn't supply this set. Antigravity copies the native workflow plugin and
+converts the other two from Claude format. Keep the native role hooks by
+installing the workflow folder directly. An imported Claude copy can't
+provide the same role enforcement.
+
+## What the checks showed
+
+The nine workflow files are `make-ticket`, `start-ticket`, `finish-ticket`,
+`spawn-tickets`, `start-epic`, `spawn-epic`, `role`, `ticket-workflow` and
+`foreign-implementer`. The other four are `spawn`, `commit-conventions`,
+`pr-conventions` and `repo-instructions`.
+
+| Host | Dependencies and discovery | Arguments and execution | Sibling and resources |
+| --- | --- | --- | --- |
+| Claude Code 2.1.346 | Installing workflow pulled in spawn. Added conventions. All 13 qualified names in the init event. | Bare `/start-ticket --check 42 two words` expanded with the full argument string in the transcript. Signed out before model execution. | Files verified in cache. The Skill tool handoff wasn't run. |
+| Codex CLI 0.177.3 | Workflow alone omitted spawn. After explicit installs all 13 qualified names appeared in `codex debug prompt-input`. | Prompt listing only. No signed-in CLI turn. | Files verified in cache. |
+| T3-managed Codex | The session received repo instructions but no native toolbox entries. | Invoked the installed start skill by absolute path with `--check 42 two words` from outside the checkout. Native selection remains untested. | Followed the sibling from the CLI catalog's installed directory and read both headings successfully. |
+| Antigravity 1.5.29 | Installed all three explicitly. `agy plugin list --json` reported 13 installed files. | Print mode required sign-in. Model discovery and argument expansion unverified in this run. | Files verified in the install. No live handoff. |
+
+Inventory can include a user-only skill. Keep `foreign-implementer` excluded
+from automatic invocation even when listed. Only a Claude Code spawner's
+explicit one-issue launch uses it by path. It grants no merge authority.
+Codex has no launch backend here.
+
+## Check a live session without starting work
+
+In Claude Code type `/start-ticket --check 42 two words`. Elsewhere ask
+the session to use its installed `ticket-workflow:start-ticket` (Antigravity
+name `start-ticket`) with arguments `--check 42 two words`. If the host
+exposes no entry, supply the absolute path to the installed
+`skills/start-ticket/SKILL.md` from the plugin's install result and explicitly
+ask it to read and follow that file with those arguments. Record which route
+worked. Never treat a model repeating the prompt as proof of a file read.
+
+The response should preserve ID `42` and briefing `two words`. Verify the
+file reads in the turn. The sibling `../ticket-workflow/SKILL.md` supplies
+the check, and its `trackers/github.md` and `profiles/default.md` supply
+`Tracker adapter: GitHub Issues` and `Profile: default`. No issue lookup,
+role change, launch or merge belongs in the check.
+
+The conventions work from their skill text alone. Outside Claude Code a
+direct request to file a ticket alone can run FILE with tracker access and
+permission. That write was intentionally untested. Standalone START, FINISH,
+epics, spawn, compound filing and manual role commands require Claude Code.
+The foreign implementer's own launch instructions still govern its START.

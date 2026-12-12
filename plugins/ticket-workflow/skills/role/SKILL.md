@@ -5,6 +5,9 @@ argument-hint: <planner | epic-coordinator | implementer | none>
 ---
 Pin (or unpin) this session's role charter: **$ARGUMENTS**
 
+**Outside Claude Code**, stop here. Report that this command needs Claude
+Code's session identity and hooks. Never change a marker through this entry.
+
 In a Claude Project (any `mcp__hearthbot__` tool present), don't pin or unpin anything: the harness's coordinator/thread split is the altitude there, and the skill's Step 0 *Projects mode* never writes the marker. Say so in one line and stop.
 
 A role set here is durable: it's recorded in a per-session marker file that the

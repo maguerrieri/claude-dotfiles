@@ -5,6 +5,12 @@ argument-hint: <epic-id> [briefing] [--finish] [--coordinate | --independent]
 ---
 Run the epic: **$ARGUMENTS**
 
+**Outside Claude Code**, take the arguments from the invocation when the
+placeholder above is empty or literal. Resolve this skill's directory from
+its installed path or catalog root. Read `../ticket-workflow/SKILL.md` there
+and follow only *Portable entry* with this command and its arguments. If
+unavailable, report that and stop. The rest is for Claude Code only.
+
 **Projects mode first.** In a Claude Project (any `mcp__hearthbot__` tool present), run no EPIC step and follow the skill's Step 0 *Projects mode* routing instead of what this skill says below.
 
 **Invoke the `ticket-workflow` skill now via the Skill tool** and run its **EPIC** phase, following the skill's EPIC steps — the skill is authoritative; don't restate the steps here (that just lets the two skills drift). The skill content loads when you invoke it; don't read its `SKILL.md` file directly. Parse "$ARGUMENTS" as:
