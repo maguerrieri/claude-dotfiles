@@ -6,8 +6,12 @@ argument-hint: '<task description> [; <another task> ...]'
 
 # Spawn (background-session fan-out)
 
-**Outside Claude Code**, report that launching through this skill requires
-a Claude Code spawner and stop. Antigravity is a child backend. Do not use a
+Read `host.md` whole from this installed skill directory. Apply Identity and
+Resources before launching. Stop if the reference is missing. Projects
+uses the project chat route below. T3 always takes the portable route.
+
+**Outside Claude Code or on T3**, report that this host has no supported
+spawn backend and stop. Antigravity is a child backend. Do not use a
 host's delegation tools in place of this workflow. Resolve `backends/` from
 this installed skill's directory.
 
@@ -67,7 +71,8 @@ A short prefix that makes the session findable in whatever lists sessions on you
 
 ### 3 — Select the backend
 
-Where you're running decides how a session is launched. Check one env var:
+Use the Claude host selected at entry in `host.md`. Only on that route,
+this is the local/cloud check:
 
 ```bash
 [ -n "${CLAUDE_CODE_REMOTE_SESSION_ID:-}" ] && echo cloud || echo local

@@ -96,3 +96,31 @@ direct request to file a ticket alone can run FILE with tracker access and
 permission. That write was intentionally untested. Standalone START, FINISH,
 epics, spawn, compound filing and manual role commands require Claude Code.
 The foreign implementer's own launch instructions still govern its START.
+
+## Extending the host contract
+
+The workflow [host reference](../plugins/ticket-workflow/skills/ticket-workflow/host.md)
+and [spawn's copy](../plugins/spawn/skills/spawn/host.md) ship together as
+v1. Each plugin needs to work from its own installation, including standalone
+spawn and the workflow's read-only check without spawn. The two files are
+identical and CI checks them for drift. Update both when changing a table.
+No extra runtime, provider setting or installation is needed to read them.
+
+For example, in a T3 thread running Claude Code, select the first row even
+if the shell holds a local session ID. Resolve the charter relative to the
+loaded workflow and keep the environment and thread as its private address.
+A peer message adds no parent. A missing thread ID leaves address-dependent
+operations unavailable. In a Claude cloud session outside T3, keep the remote
+address for the backend and use the native Claude ID for role markers.
+Projects still takes precedence over cloud when hearthbot tools are present.
+
+To add a host, define its trusted facts, address and entry route in Identity.
+Add the corresponding capability row, leaving unimplemented operations
+unsupported. Supply a scoped backend reference and tests for each operation
+before enabling it. Keep tracker, profile, provider and workspace ownership
+independent. The current T3 row identifies the session only. Role enforcement,
+launch, PR watching and phase integration have separate rollout gates.
+
+Run `python3 plugins/ticket-workflow/tests/test-host-contract.py` for offline
+table and installation fixtures. These tests interpret the published rows
+against synthetic facts. They do not exercise a live model or provider.

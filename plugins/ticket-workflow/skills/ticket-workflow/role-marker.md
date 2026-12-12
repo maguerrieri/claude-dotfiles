@@ -22,7 +22,7 @@ Reference for `SKILL.md`'s **Session roles** section. That section and the steps
 
 ## The plugin root
 
-The docs run the script from `$CLAUDE_TICKET_WORKFLOW_ROOT`, which the SessionStart hook sets. Two things break that, and `SKILL.md`'s *Pinning* has the error each one gives and what a write and a read do then (the read's Glob retry is the one `/role` uses for each of its commands). The variable is unset when the plugin was installed mid-session or hooks are off. It is stale after a mid-session update: the plugin cache keeps versions side by side, so it can name an older version that doesn't have the script.
+SessionStart sets `CLAUDE_TICKET_WORKFLOW_ROOT`. Check it against the loaded installation before use (`host.md`, Resources). It can be missing after a mid-session install or with hooks off, or still name an older version after an update, even one with a working script. Follow `SKILL.md`'s *Pinning* for skipped writes and the read retry scoped to that installation. Only the manual `/role` entry retries a write there.
 
 ## Session identity
 

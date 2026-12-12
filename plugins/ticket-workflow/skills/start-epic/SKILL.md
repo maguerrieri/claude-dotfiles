@@ -5,7 +5,7 @@ argument-hint: <epic-id> [briefing] [--finish] [--coordinate | --independent]
 ---
 Run the epic: **$ARGUMENTS**
 
-**Outside Claude Code**, take the arguments from the invocation when the
+**Outside Claude Code or on T3**, take the arguments from the invocation when the
 placeholder above is empty or literal. Resolve this skill's directory from
 its installed path or catalog root. Read `../ticket-workflow/SKILL.md` there
 and follow only *Portable entry* with this command and its arguments. If

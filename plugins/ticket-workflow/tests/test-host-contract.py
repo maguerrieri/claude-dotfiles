@@ -1,0 +1,123 @@
+"""Exercise the installed decision tables with synthetic runtime facts, offline."""
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+
+PLUGINS = Path(__file__).resolve().parents[2]
+WORKFLOW = "ticket-workflow"
+
+
+def rows(document, header):
+    table = document.split("| " + header + " |", 1)[1].split("\n\n", 1)[0]
+    return [[field.strip() for field in line.strip("|").split("|")]
+            for line in table.splitlines()[2:]]
+
+
+class HostContract(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "installed plugins"
+        for name in (WORKFLOW, "spawn"):
+            shutil.copytree(PLUGINS / name, self.root / name)
+        self.plugin = self.root / WORKFLOW
+        self.skill = self.plugin / "skills" / WORKFLOW
+        self.contract = (self.skill / "host.md").read_text()
+
+    def test_entry(self):
+        spawn = self.root / "spawn/skills/spawn"
+        self.assertEqual(self.contract, (spawn / "host.md").read_text())
+        for entry in [*self.plugin.glob("skills/*/SKILL.md"), spawn / "SKILL.md"]:
+            body = entry.read_text()
+            if entry.parent in (self.skill, spawn):
+                self.assertIn("`host.md`", body)
+            elif entry.parent.name in ("role", "foreign-implementer", "spawn-epic"):
+                self.assertIn("`../ticket-workflow/host.md`", body)
+            else:
+                self.assertIn("../ticket-workflow/SKILL.md", body)
+            self.assertNotIn("cache/*/ticket-workflow", body)
+            self.assertIn("T3", body)
+
+    def test_identity(self):
+        # First matching row. Only the selected row's identity sources are read.
+        table = rows(self.contract, "Required facts")
+        facts = dict(CLAUDE_CODE_SESSION_ID="native", CLAUDE_SESSION_ID="old",
+                     CLAUDE_CODE_REMOTE_SESSION_ID="remote", ANTIGRAVITY_CONVERSATION_ID="agy",
+                     environmentId="env", threadId="thread", taskId="task", runId="run",
+                     sender="peer", sessionId="session", projectThread="project")
+
+        def select(signals, **override):
+            data = dict(facts, **override)
+            for required, host, sources, route in table:
+                if set(required.split()) <= set(signals.split()):
+                    for group in sources.split(" or "):
+                        values = tuple(data.get(key) for key in group.split("+"))
+                        if all(values):
+                            return host, values, route
+                    return host, (), route
+            self.fail(signals)
+
+        self.assertEqual(select("claude"), ("local", ("native",), "Claude"))
+        self.assertEqual(select("claude", CLAUDE_CODE_SESSION_ID=""), ("local", ("old",), "Claude"))
+        self.assertEqual(select("claude", CLAUDE_CODE_SESSION_ID="", CLAUDE_SESSION_ID="")[1], ())
+        self.assertEqual(select("claude remote"), ("cloud", ("remote",), "Claude"))
+        self.assertEqual(select("claude remote hearthbot"), ("projects", ("project",), "Projects"))
+        for signals in ("t3 codex", "t3 claude remote hearthbot", "t3 codex delegated"):
+            self.assertEqual(select(signals), ("t3", ("env", "thread"), "portable"))
+        self.assertEqual(select("t3 codex", threadId=""), ("t3", (), "portable"))
+        self.assertEqual(select("t3 codex", environmentId="")[1], ())
+        self.assertEqual(select("codex remote"), ("standalone", ("session",), "portable"))
+        self.assertEqual(select("codex runner"), ("runner", ("session",), "foreign"))
+        self.assertEqual(select("codex", sessionId=""), ("standalone", (), "portable"))
+        self.assertEqual(select("agy runner"), ("runner", ("agy",), "foreign"))
+        self.assertEqual(select("agy"), ("standalone", ("agy",), "portable"))
+        self.assertEqual(select(""), ("unknown", (), "portable"))
+
+    def test_resources(self):
+        resources = dict(rows(self.contract, "Resource"))
+        roots = dict(P=self.plugin, S=self.skill, B=self.root / "spawn/skills/spawn")
+        checks = dict(rows(self.contract, "Check"))
+
+        def resolve(resource, candidates):
+            if not candidates:
+                return checks["no trusted root"]
+            if len(candidates) != 1:
+                return checks["multiple candidate roots"]
+            anchor, = candidates
+            if anchor.resolve() not in resource.resolve().parents:
+                return checks["outside selected root"]
+            if not resource.is_file():
+                return checks["unreadable or missing"]
+            return checks["verified file"]
+
+        for operation, template in resources.items():
+            anchor = roots[template.split("/")[0].strip("{}")]
+            resource = Path(template.format(**roots, role="implementer", backend="cloud"))
+            self.assertEqual(resolve(resource, [anchor]), "success", operation)
+            self.assertEqual(resolve(resource, []), "unsupported", operation)
+            # Leave a readable file in another version, even behind a link.
+            other = self.root / "older" / anchor.relative_to(self.root)
+            stale = other / resource.relative_to(anchor)
+            stale.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(resource, stale)
+            self.assertEqual(resolve(resource, [anchor, other]), "refused")
+            resource.unlink()
+            self.assertEqual(resolve(resource, [anchor]), "unsupported", operation)
+            resource.symlink_to(stale)
+            self.assertEqual(resolve(resource, [anchor]), "refused", operation)
+        self.assertTrue({"workflow", "spawn", "marker", "charter", "messaging", "backend",
+                         "tracker", "profile"} <= resources.keys())
+
+    def test_capabilities(self):
+        routes = {host: columns for host, *columns in rows(self.contract, "Host")}
+        for host in ("t3", "standalone", "unknown"):
+            self.assertEqual(routes[host], ["context", "unsupported", "unsupported", "unsupported"])
+        self.assertEqual(routes["runner"], ["foreign charter", "unsupported", "runner", "runner waits"])
+        self.assertEqual(routes["projects"], ["none", "project chat", "thread", "harness"])
+        self.assertEqual(routes["local"][1:3], ["local", "SendMessage"])
+        self.assertEqual(routes["cloud"][1:3], ["cloud", "unsupported"])
+
+
+if __name__ == "__main__":
+    unittest.main()
