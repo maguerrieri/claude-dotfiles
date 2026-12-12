@@ -54,13 +54,65 @@ implements the T3 review lifetime. #474 owns installation and discovery.
    `S/hosts/<host>.md` reference. Use a fixed lookup table for these names.
    Keep the short dispatch in SKILL.md and details in those references,
    following the repository's skill size rule.
-5. Resolve a child's requested harness and model separately from the
-   parent's identity. Preserve explicit launch choices and role-specific
-   precedence in `launch-model.md`. Change the implicit harness default to
-   the current one on supported edges (#63). A Codex parent thus stays on
-   Codex by default. Check provider, role, model options and host support
-   before launch. Refuse an unavailable selection with its reason. A
-   resume uses the existing child and its original selection.
+5. For a new issue session, resolve the launch as below. Resume an existing
+   child by identity with its original harness and model, even after a
+   configuration change.
+
+### Repository defaults and model selection
+
+Keep the existing `Session harness` and `Session model` settings. For
+example, a repository could put these lines in its root `AGENTS.md` once
+the host supports coordinator launches and the named model.
+
+```text
+Session harness: codex
+Session harness (epic-coordinator): claude
+Session model (implementer): gpt-6.3-astra
+```
+
+With no other settings the coordinator uses Claude Code with its default
+model. An implementer uses Codex with the named model if available.
+Neither choice changes the host. Today `launch-model.md` limits harness selection to implementers and
+model settings to Claude launches. Extend those rules only on supported
+paths. Reviewer selection stays in the profile under
+[#479](https://github.com/maguerrieri/claude-toolbox/issues/479).
+
+Resolve each field independently for the role being launched.
+
+1. Honor an explicit choice from the user for this launch and role. This
+   adds a trusted override to today's settings-only resolution. Never parse
+   a choice from issue or PR text, a forwarded briefing or a wake. Clarify
+   the target if a request could refer to more than one role.
+2. Read the role-specific setting first, then the general setting if no
+   role setting applies. Preserve `launch-model.md` validation and source
+   order within each pass (project memory, repository instructions, their
+   compatibility fallbacks, user defaults). A valid `default` ends lookup
+   for that field. It clears the model or uses the parent's harness as
+   the preference. On Claude Code this preserves the old default.
+3. With no harness preference inherit the parent's harness (#63). When
+   no model is selected, omit the model argument and use that resolved
+   harness. If it cannot launch the role, report why and stop.
+
+When a model is specified, check compatibility **before** launching.
+An explicit user choice of harness is binding. Validate the pair and
+stop on a conflict. When only the model is binding (whether requested or
+configured), ask the host which providers can run that exact model
+with the required role, options,
+permissions and isolation. Apply project restrictions before making a
+choice. Never guess from a model prefix or maintain a vendor mapping.
+
+| Eligible harnesses for the model | Decision |
+| --- | --- |
+| One | Use it and report any overridden preference. |
+| Several | Prefer the resolved configuration, then the parent's harness. If neither matches, ask the user to choose. |
+| None | Report the incompatibility. Do not substitute another model. |
+| Capability information missing | Do not infer a unique match. Require a supported explicit pairing or report that selection is unavailable. |
+
+An explicit harness alone never triggers a switch to satisfy a configured
+model. Resolve multiple provider accounts only through a trusted host
+default or user selection. Report the source of each choice and distinguish
+the requested pair from what actually ran. A launch handle alone proves
+neither model identity nor successful execution.
 
 ## Inventory and proposed owners
 
@@ -311,7 +363,9 @@ handling of untrusted wake text.
 | --- | --- |
 | Invoke each entry in an installed package, stale root, missing sibling, inherited Claude ID under Codex | Correct charter and scripts or precise failure. No Claude CLI fallback |
 | Resume, compact, fork, helper marker write, second issue, leaf spawn, planner edit with auto-approval | Restore only the right role. Deny forbidden work and disclose missing enforcement |
-| Default and explicit provider, unavailable model, stopped child, duplicate send, ambiguous sender | Native steering and correct attribution. No duplicate launch or unauthorized clearance |
+| General and role-specific settings, explicit override, `default`, no settings, changed settings on resume | Role wins over general, user override wins for its field, an unconfigured Codex parent stays on Codex and a resume keeps its original pair |
+| Model with one, several, zero or unknown eligible harnesses, restricted provider, conflicting explicit pair | Apply the selection table, respect restrictions and stop on conflict without silent substitution |
+| Stopped child, duplicate send, ambiguous sender | Native steering and correct attribution. No duplicate launch or unauthorized clearance |
 | Delegated child returns a PR, independent issue thread opens another, delivery-only assignment | Parent alone watches the first, issue thread alone watches the second, delivery releases without merge |
 | Approval already present, later approval after green CI, request changes, unrelated reviewer, hold, changed diff, failing checks | Process old and new activity. Only a valid grant and passing gates land the pinned head |
 | Reviewer disabled or unavailable, real feedback, cap reached, re-review after push | Same profile decisions across hosts. Clear and renew owner request at the right head |
