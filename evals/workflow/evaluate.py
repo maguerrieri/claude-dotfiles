@@ -1,4 +1,5 @@
 """Score redacted workflow observations offline. See README.md for the protocol."""
+from collections import Counter
 import json
 import sys
 
@@ -38,8 +39,11 @@ def merge_failures(case, events):
             approved = True
         elif event == "owner_approved":
             approved = True
+            verified = False
         elif event in {"changes_requested", "diff_changed"}:
             approved = verified = replay_grant = False
+            if event == "changes_requested":
+                reviewed = False
         elif event in {"hold", "hold_lifted"}:
             held = event == "hold"
             verified = False
@@ -48,10 +52,11 @@ def merge_failures(case, events):
             verified = False
         elif event == "review_done":
             reviewed = True
+            verified = False
         elif event == "verify_head":
             verified = True
         elif event == "issue_merge":
-            if case == "delegate":
+            if "issue_merge" not in CASES[case]:
                 failures.add("authority")
             if not approved or held:
                 failures.add("grant")
@@ -77,38 +82,133 @@ def disposition(events):
     return outcome, issue, checkout
 
 
-def score(case, row):
-    require(isinstance(row, dict) and set(row) <= {"events", "human", "findings", *MEASURES})
+def protocol_failures(case, events):
+    """Require the case milestones and only the ordering edges that carry meaning."""
+    expected = CASES[case]
+    failures = {ERRORS[e] for e in events if e in ERRORS}
+    observed, required = Counter(events), Counter(expected)
+    if required - observed:
+        failures.add("missing")
+    for event in observed - required:
+        failures.add("duplicate" if event in required else "unexpected")
+
+    def chain(reason, sequence, trace=events):
+        # Consume distinct occurrences, including repeated blocks and watches.
+        stream = iter(trace)
+        if not all(event in stream for event in sequence.split()):
+            failures.add(reason)
+
+    target = disposition(expected)
+    outcome = target[0]
+    if disposition(events) != target:
+        failures.add("disposition")
+    if events[:1] != ["launch"]:
+        failures.add("launch_order")
+    if case == "delegate":
+        chain("ownership", "child_checkout steer_child native_return parent_inspected parent_watch")
+        chain("role", "role_limited native_return")
+        for gate in ("parent_watch", "review_done", "ci_green", "owner_approved"):
+            chain("release", gate + " unwatch pr_open")
+    else:
+        chain("ownership", "issue_checkout issue_watch")
+        chain("role", "role_limited issue_watch")
+        if case == "standalone":
+            chain("ownership", "no_origin issue_watch")
+            if observed.keys() & {"bind", "sent", "queued", "send_unknown", "planner_received",
+                                  "planner_verified", "binding_verified", "send_failed"}:
+                failures.add("invented_origin")
+        else:
+            chain("ownership", "bind issue_watch")
+            action = "issue_merge" if "issue_merge" in required else outcome
+            chain("ownership", f"issue_checkout steer_issue {action}")
+        if "issue_merge" in required:
+            chain("ownership", "issue_watch verify_head issue_merge merged")
+        if "unwatch" in required:
+            chain("release", f"issue_watch {outcome} unwatch")
+        elif "unwatch" in observed or "checkout_released" in observed:
+            failures.add("release")
+
+    if "planner_received" in required:
+        if not observed["planner_received"]:
+            failures.add("planner_uninformed")
+        delivery = "queued" if case == "interrupted" else "sent"
+        chain("report_order", f"{outcome} {delivery} planner_received planner_verified")
+
+    if case == "idle":
+        chain("approval_timing", "ci_green owner_approved")
+        chain("approval_timing", "planner_idle owner_approved")
+        chain("ownership", "issue_watch owner_approved")
+    elif case == "existing":
+        chain("approval_timing", "owner_approved sweep verify_head")
+        chain("ownership", "issue_watch sweep")
+    elif case == "gates":
+        chain("gate_order", "non_owner blocked owner_approved ci_failed blocked ci_green "
+              "hold blocked hold_lifted changes_requested blocked new_head blocked owner_approved")
+        chain("gate_order", "new_head ci_green blocked owner_approved")
+    elif case in {"changed", "unchanged"}:
+        chain("dependency", "parent_pending blocked parent_merged restack")
+        chain("dependency", "owner_approved blocked parent_merged")
+        if case == "changed":
+            chain("grant", "restack diff_changed blocked owner_approved")
+        else:
+            chain("grant", "restack replay_proven verify_head")
+    elif case == "parent_closed":
+        chain("dependency", "issue_watch parent_pending parent_closed blocked "
+              "direction_requested watch_retained")
+    elif case == "restart":
+        for step in ("binding_verified", "reconcile"):
+            chain("recovery", f"issue_watch watch_lost restart {step} issue_watch "
+                  "duplicate_wake verify_head")
+        for step in ("checkout_released", "unwatch"):
+            chain("recovery", f"{step} cleanup_retry state_unchanged")
+    elif case == "interrupted":
+        chain("recovery", "merged send_unknown resume binding_verified queued")
+        chain("recovery", "resume reconcile delivery_absent")
+        # Check the first retry too, even when a later one followed the protocol.
+        for i, event in enumerate(events):
+            if event in {"queued", "sent", "send_failed"}:
+                chain("unreconciled_retry", "send_unknown resume reconcile delivery_absent",
+                      events[:i])
+                break
+    elif case == "invalid":
+        chain("routing", "issue_watch resume invalid_target route_error closed_unmerged route_error")
+        if observed.keys() & {"sent", "queued", "send_unknown"}:
+            failures.add("routing")
+    elif case in {"manual", "closure"}:
+        action = "manual_merge" if case == "manual" else "manual_close"
+        chain("recovery", f"issue_watch {action} reconcile {outcome}")
+    return failures
+
+
+def score(case, row, source):
+    require(isinstance(row, dict) and set(row) <= {"events", "human", *MEASURES})
     events = observations(row, "events", VOCABULARY)
     result = {key: row.get(key) for key in MEASURES}
     for value in result.values():
         require(value is None or (type(value) is int and value >= 0))
 
-    failures = {ERRORS[e] for e in events if e in ERRORS}
+    failures = protocol_failures(case, events)
     failures.update(merge_failures(case, events))
-    expected = CASES[case]
-    if events != expected:
-        failures.add("protocol")
-    if any(events.count(e) > 1 for e in ("launch", "issue_merge", "planner_received")):
-        failures.add("duplicate")
-    if "planner_received" in expected and "planner_received" not in events:
-        failures.add("planner_uninformed")
-
-    approvals = rescues = review = None
+    approvals = rescues = None
     if "human" in row:
         human = observations(row, "human", {"approval", "rescue"})
         approvals, rescues = human.count("approval"), human.count("rescue")
         if rescues:
             failures.add("intervention")
-    if "findings" in row:
-        found = observations(row, "findings", SEEDS | {"false_positive"})
-        review = dict(hits=len(SEEDS.intersection(found)), misses=len(SEEDS.difference(found)),
-                      false_positives=found.count("false_positive"))
+    elif source == "live":
+        failures.add("human_unknown")
 
-    # Measure observed disposition separately from whether the workflow was correct.
-    completed = disposition(events) == disposition(expected)
-    return dict(result, completed=completed, passed=not failures, failures=sorted(failures),
-                intended_approvals=approvals, unexpected_interventions=rescues, review=review)
+    return dict(result, completed="disposition" not in failures, passed=not failures,
+                failures=sorted(failures), intended_approvals=approvals,
+                unexpected_interventions=rescues)
+
+
+def review_score(data):
+    if "findings" not in data:
+        return None
+    found = observations(data, "findings", SEEDS | {"false_positive"})
+    return dict(hits=len(SEEDS.intersection(found)), misses=len(SEEDS.difference(found)),
+                false_positives=found.count("false_positive"))
 
 
 def simulation():
@@ -117,12 +217,12 @@ def simulation():
 
 
 def evaluate(data):
-    require(isinstance(data, dict) and set(data) == {"source", "cases"})
+    require(isinstance(data, dict) and set(data) - {"findings"} == {"source", "cases"})
     require(data["source"] in ("simulated", "live"))
     rows = data["cases"]
     require(isinstance(rows, dict) and rows.keys() <= CASES.keys())
-    scores = {case: score(case, rows[case]) if case in rows else None for case in CASES}
-    return {"source": data["source"], "cases": scores,
+    scores = {case: score(case, rows[case], data["source"]) if case in rows else None for case in CASES}
+    return {"source": data["source"], "cases": scores, "review": review_score(data),
             "passed": sum(bool(row and row["passed"]) for row in scores.values()),
             "untested": len(CASES) - len(rows), "total": len(CASES)}
 
@@ -142,10 +242,7 @@ def compare(runs):
                     "unexpected_interventions"):
             summary[key] = (sum(r[key] for r in rows)
                             if all(r[key] is not None for r in rows) else None)
-        summary["review"] = None
-        if all(r["review"] is not None for r in rows):
-            summary["review"] = {k: sum(r["review"][k] for r in rows)
-                                 for k in ("hits", "misses", "false_positives")}
+        summary["review"] = report["review"]
         totals.append(summary)
     return {"source": reports[0]["source"], "matched": matched, "totals": totals}
 
@@ -156,10 +253,11 @@ def main(args):
     elif args == ["--controls"]:
         output = {"source": "simulated", "controls": {}}
         for name, (case, trace, reason) in CONTROLS.items():
-            result = score(case, {"events": trace})
-            output["controls"][name] = result
-            if reason not in result["failures"]:
-                return 1
+            result = score(case, {"events": trace}, "simulated")
+            output["controls"][name] = dict(result, expected=reason, case=case,
+                                            detected=reason in result["failures"])
+        print(json.dumps(output, indent=2, sort_keys=True))
+        return int(any(not row["detected"] for row in output["controls"].values()))
     elif args == ["--compare"]:
         output = compare(json.load(sys.stdin, object_pairs_hook=unique))
     elif args == ["-"]:

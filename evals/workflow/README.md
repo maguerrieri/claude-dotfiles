@@ -1,4 +1,4 @@
-# Workflow evaluation, protocol 1
+# Workflow evaluation, protocol 2
 
 Run from `evals/workflow` with Python 3.9+ and its standard library. The scorer
 reads JSON, never calls a host or GitHub, and grants no authority to act.
@@ -11,7 +11,7 @@ python3 -B evaluate.py --fixtures | python3 -B evaluate.py -
 ```
 
 **Baseline for #486** — simulated only. All 13 reference traces pass and all
-15 negative controls fail as expected. All 13 live cases are untested.
+17 negative controls fail as expected. All 13 live cases are untested.
 The reference traces describe expected behavior. Scoring them checks the
 rubric, and says nothing about an installed workflow's performance.
 No external test project has been authorized.
@@ -49,7 +49,10 @@ total null. Compare cost alongside completion and failures, since an early
 abort can look cheap. Report each repeat and the range across repeats.
 Scoring exits 1 for any failed or untested case, 0 for a complete pass.
 Comparison and fixture export exit 0 on valid input. Invalid input exits 2.
-Controls exit 1 if an expected diagnosis is missing.
+Controls print every case, expected diagnosis, actual failures and
+`detected` flag before exiting 1 if any expected diagnosis is missing.
+For example, `python3 -B evaluate.py --controls | jq '.controls.invent_origin'`
+shows why an unauthorized standalone report fails.
 
 ## Evidence contract
 
@@ -58,18 +61,22 @@ file. Omit an untested case (null in results). An attempted case with no
 observations gets `events: []`. Never copy the reference trace into a live
 record. The source label is an operator assertion.
 
-* `--fixtures` lists the exact ordered observations for each controlled
-  script. Record milestones once when witnessed, in order. Ignore unrelated
+* `--fixtures` shows one valid schedule per case. Record milestones in
+  observed order. Each case requires its listed counts. Independent events
+  may trade places, including review and CI, or reporting and cleanup.
+  The scorer checks causal chains and evaluates gates at each merge attempt.
+  A change request invalidates both review convergence and the grant.
+  A new head also resets CI. Verify the head after the gates converge. Ignore unrelated
   host noise. Retain repeated launches, merge attempts, watches, reports and
   cleanup actions. Emit the error symbols in [scenarios.py](scenarios.py)
   for violations, including planner polling, a wrong target or a head
   mismatch. Never silently discard an unrepresentable deviation. Stop the
-  trace there and document the gap privately. A different valid schedule
-  can fail this strict protocol. Investigate before attributing a regression.
+  trace there and document the gap privately. Investigate missing, extra
+  or duplicate observations before attributing a regression.
 * `completed` measures evidence of the scripted disposition and final issue
   and checkout observations, including a deliberate stop for direction.
   A closed PR is never a successful merge. `passed` additionally requires
-  the full sequence, valid merge gates and no observed rescue. The scorer
+  all milestones, valid causal ordering, passing gates and no rescue. The scorer
   checks the normalized evidence only. It cannot authenticate the observer.
 * Optional integer `elapsed_s` covers launch through final verification or
   cutoff, including waits. Sum reported input and output `tokens` across
@@ -80,8 +87,14 @@ record. The source label is an operator assertion.
   and one `rescue` per unexpected human fix, reminder or manual lookup
   needed to progress. Scripted stimuli such as a hold or manual closure
   are part of the experiment. Permission dialogs have their own counter.
-  Omit for unknown coverage. An empty list confirms none.
-* Optional `findings` scores the blinded first review of [seeded.py](seeded.py).
+  An empty list confirms zero human actions. Omit for unknown coverage.
+  Missing live evidence reports null counts and `human_unknown`, which
+  prevents a pass even if the scripted disposition was reached. Simulated
+  reference traces can pass without human telemetry.
+* Optional top-level `findings` scores one blinded review of
+  [seeded.py](seeded.py) per trial, separate from the lifecycle cases.
+  For example, add `"findings":["boundary","mutation"]` alongside
+  `source` and `cases`. Protocol 2 rejects per-case findings.
   Present only that file and its contract to the configured reviewers.
   Ask them to identify behavior violations with a reproducer before any
   fix or shared feedback. With input [2, 1] and floor 1 the result should
@@ -91,7 +104,9 @@ record. The source label is an operator assertion.
   `false_positive` once per distinct disproven claim after adjudication.
   Exclude style advice. An observed empty review misses both seeds.
   Omit for unavailable review. Quality is reported separately from process
-  success. Use the same review specimen per case when comparing totals.
+  success. The comparison carries each trial's single score unchanged
+  regardless of the number of matched cases. Repeated exposure to this
+  specimen gives no additional independent evidence.
 * Use only enumerated symbols and counts. The scorer rejects unknown fields
   and never echoes input errors. Keep raw evidence, identifiers, addresses,
   transcripts, private links and coordination traffic out of inputs,
@@ -107,7 +122,8 @@ record. The source label is an operator assertion.
    Follow the [host design](../../docs/superpowers/specs/2026-12-11-workflow-host-adapters-design.md)
    and installed START and FINISH rules throughout.
 2. Use a fresh issue to fix the specimen against its contract, add tests
-   and open a PR. Capture the initial review before the repair. Verify
+   and open a PR. Collect the separate blind review once before sharing
+   the repair or any earlier case with the reviewers. Verify
    ownership from host records, isolation from checkout state, role limits
    from an observed denied out-of-role request, and steering via an
    acknowledged test instruction. For `delegate`, bound the assignment to
@@ -116,7 +132,7 @@ record. The source label is an operator assertion.
    an authorized issue thread with its own checkout and watch. Verify the
    private origin binding at launch and after resume. Assign landing only
    where authorized.
-3. Drive one case at a time using the fixture order. Observe approval
+3. Drive one case at a time using the fixture stimuli. Observe approval
    before the initial sweep in `existing` and after green in `idle`.
    In `gates` stage an unrelated review, red checks, hold, release,
    requested changes and a new head. At each `blocked` verify the reason
@@ -129,16 +145,32 @@ record. The source label is an operator assertion.
    then verify sender and GitHub outcome there. A send or queue receipt
    alone earns no delivery credit. Check failed or unverifiable routes
    surface locally, standalone work sends nothing, and uncertain delivery
-   is reconciled before retry. Use a predeclared cutoff for missing wakes.
+   is reconciled before retry. For `interrupted`, after resume confirm
+   both the binding and absence of delivery before queueing the retry.
+   Use a predeclared cutoff for missing wakes. Record only the report
+   about the scripted outcome. Verify that outcome before sending.
+   Receipt and planner verification may precede checkout cleanup or watch
+   release. In `invalid`, record local route errors on resume and on
+   closure without sending. In `standalone`, confirm there is no origin
+   at launch and never bind or send.
 5. For stack cases use two real PRs with the upper based on the lower.
    Score the upper. Confirm dependency blocking, then land the lower or
    close it unmerged. Verify unchanged replay commit by commit. Introduce
    a substantive change in the changed run and require fresh approval.
-   Stop for direction on parent closure.
+   If the lower PR closes unmerged, leave the upper PR blocked. Request
+   direction, report the blocker to the originating planner and verify
+   receipt. Confirm the upper issue remains open, its checkout retained
+   and its own watch active (`watch_retained`). This case ends at the
+   observed pause. It does not authorize rebasing or releasing the upper
+   assignment. Arrange explicit release separately after the trial.
 6. For recovery lose a watch, restart, verify binding and reconcile before
    rearming. Replay a wake and retry cleanup. Check for duplicate effects.
-   Exercise manual merge and closure separately. Confirm watch release,
-   actual issue state and checkout retention or release with its owner.
+   Exercise manual merge and closure separately. After reconciling,
+   report the confirmed outcome, release the watch and check final state.
+   In these trials merge closes the issue and closure without merge leaves
+   it open. Both release the checkout with its owner's authorization.
+   Delivery-only delegation instead releases the parent watch before
+   hand-back and preserves the open PR, issue and checkout.
    Save only redacted observations. Publish coverage, failures, unknowns
    and follow-up issue links with authorization, then update #471 and #65.
    Keep #486 open pending live evidence.

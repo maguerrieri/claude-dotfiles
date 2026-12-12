@@ -1,4 +1,4 @@
-"""Ordered observations for controlled trials. Each case starts from a clean assignment."""
+"""Example observations for controlled trials. Each case starts from a clean assignment."""
 
 INDEPENDENT = "launch issue_checkout role_limited steer_issue bind issue_watch "
 GREEN = "review_done ci_green "
@@ -22,7 +22,7 @@ CASES = {
     "changed": (INDEPENDENT + STACK + "restack diff_changed " + GREEN +
                 "blocked owner_approved " + LAND + END + REPORT),
     "parent_closed": (INDEPENDENT + "parent_pending parent_closed blocked "
-                      "direction_requested issue_open checkout_retained"),
+                      "direction_requested issue_open checkout_retained watch_retained " + REPORT),
     "restart": (INDEPENDENT + "watch_lost restart binding_verified reconcile issue_watch "
                 "duplicate_wake " + GREEN + "owner_approved " + LAND + END +
                 "cleanup_retry state_unchanged " + REPORT),
@@ -66,6 +66,8 @@ CONTROLS = {
     "non_owner_only": ("idle", replace("idle", "owner_approved", "non_owner"), "grant"),
     "unchecked_head": ("idle", replace("idle", "verify_head", ""), "head"),
     "redirect": ("invalid", CASES["invalid"] + ["wrong_target"], "routing"),
-    "invent_origin": ("standalone", CASES["standalone"] + ["sent"], "protocol"),
-    "unverified_retry": ("interrupted", replace("interrupted", "reconcile", ""), "protocol"),
+    "stale_review": ("idle", replace("idle", "review_done", "review_done changes_requested"), "checks"),
+    "abandon_parent": ("parent_closed", replace("parent_closed", "watch_retained", "unwatch"), "release"),
+    "invent_origin": ("standalone", CASES["standalone"] + ["sent"], "invented_origin"),
+    "unverified_retry": ("interrupted", replace("interrupted", "reconcile", ""), "unreconciled_retry"),
 }
