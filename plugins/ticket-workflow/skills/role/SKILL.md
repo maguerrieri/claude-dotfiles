@@ -1,6 +1,6 @@
 ---
 name: role
-description: Pin this session to a role charter (planner / epic-coordinator / implementer) or drop it with "none" — persists across resume and compaction, reminds a planner or coordinator of its actor test on every prompt, and arms a drift guard for planner (edits and entering a worktree prompt for approval) and implementer (issue-spawning launches are denied)
+description: Inspect a supervised assignment on T3. In standalone Claude Code, pin this session to a role charter (planner / epic-coordinator / implementer) or drop it with "none" — persists across resume and compaction, reminds a planner or coordinator of its actor test on every prompt, and arms a drift guard for planner (edits and entering a worktree prompt for approval) and implementer (issue-spawning launches are denied)
 argument-hint: <planner | epic-coordinator | implementer | none>
 ---
 Pin (or unpin) this session's role charter: **$ARGUMENTS**
@@ -8,7 +8,13 @@ Pin (or unpin) this session's role charter: **$ARGUMENTS**
 Read `../ticket-workflow/host.md` from this installed directory first.
 Use its Identity and Resources tables. Stop if missing.
 
-**Outside Claude Code or on T3**, stop here. Report that this host lacks a
+**On T3**, including Claude Code inside T3, read the installed
+`../ticket-workflow/t3-assignment.md` whole using the same resource checks.
+With no argument or `show`, inspect the current assignment only. For any
+change, including `none`, refuse it and report the missing enforcement.
+Stop here even if the reference or assignment is missing.
+
+**Outside Claude Code**, stop here. Report that this host lacks a
 supported role marker and hook integration. Never change a marker through this entry.
 
 In a Claude Project (any `mcp__hearthbot__` tool present), don't pin or unpin anything: the harness's coordinator/thread split is the altitude there, and the skill's Step 0 *Projects mode* never writes the marker. Say so in one line and stop.
