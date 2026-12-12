@@ -16,6 +16,13 @@ def rows(document, header):
             for line in table.splitlines()[2:]]
 
 
+def decide(document, header, facts):
+    for required, action in rows(document, header):
+        if set(required.split()).issubset(facts):
+            return action
+    raise AssertionError((header, facts))
+
+
 class HostContract(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -111,6 +118,7 @@ class HostContract(unittest.TestCase):
 
     def test_resources(self):
         resources = dict(rows(self.contract, "Resource"))
+        self.assertEqual(len(resources), len(rows(self.contract, "Resource")))
         roots = dict(P=self.plugin, S=self.skill, B=self.root / "spawn/skills/spawn")
         checks = dict(rows(self.contract, "Check"))
 
@@ -144,9 +152,139 @@ class HostContract(unittest.TestCase):
         self.assertTrue({"workflow", "spawn", "marker", "charter", "messaging", "backend",
                          "tracker", "profile", "assignment", "supervised START"} <= resources.keys())
 
+    def test_return_binding(self):
+        doc = (self.skill / "t3-return.md").read_text()
+        for ref in ("SKILL.md", "t3-assignment.md", "phases/t3-start.md"):
+            self.assertIn("t3-return.md", (self.skill / ref).read_text())
+        binding = dict(originEnvironmentId="remote", originThreadId="planner",
+                       environmentId="local", threadId="issue", repository="repo",
+                       issue=65, launch="launch-1")
+        fields = dict(rows(doc, "Record"))["binding"].split()
+        self.assertEqual(set(fields), set(binding))
+
+        def recover(source, current):
+            facts = {source}
+            if all(current.get(k) == binding[k] for k in fields):
+                facts.add("matched")
+            return decide(doc, "Source facts", facts)
+
+        for conflict in ("standalone authorized matched", "delegated authorized matched",
+                         "standalone delegated"):
+            self.assertEqual(decide(doc, "Source facts", conflict.split()), "local")
+        resumed = dict(binding, runId="new", title="other", peer="other")
+        self.assertEqual(recover("authorized", resumed), "notify")
+        for key in binding:
+            for value in (None, "other"):
+                self.assertEqual(recover("authorized", dict(resumed, **{key: value})),
+                                 "local", key)
+        for source, action in [("delegated", "completion"), ("standalone", "none"),
+                               ("peer", "local"), ("unknown", "local")]:
+            self.assertEqual(recover(source, resumed), action)
+
+    def test_idle_planner_after_481(self):
+        doc = (self.skill / "t3-return.md").read_text()
+        # The independent implementer's separately authorized merge already
+        # happened. The planner has no watch or polling step.
+        self.assertIn('`mode: "queue"`', doc)
+        self.assertIn("`t3_thread_send`", doc)
+        self.assertIn("T3 issue report v1", (self.skill / "SKILL.md").read_text())
+        template = next(line.strip() for line in doc.splitlines()
+                        if line.startswith("    T3 issue report v1"))
+        self.assertEqual(template.split(" | "), ["T3 issue report v1", "repository #issue",
+                                                "PR URL", "event", "SHA", "next action"])
+        # A watch wake and a resume straddle the planner's processing turn.
+        inbox, dispositions = [], set()
+        for wake in ("self-merge", "duplicate", "resume"):
+            event = decide(doc, "PR facts", {"merged", "closed", "approved"})
+            key = (65, 481, event, "merge-sha")
+            previous = "delivered" if key in dispositions else "queued" if key in inbox else "new"
+            if decide(doc, "Delivery facts", {"verified", previous}) == "queue":
+                inbox.append(key)
+            if wake == "duplicate":
+                for incoming in inbox:
+                    facts = {"sender", "intent", "current", "unseen"}
+                    if decide(doc, "Receipt facts", facts) == "record":
+                        dispositions.add(incoming)
+        self.assertEqual(inbox, [(65, 481, "merged", "merge-sha")])
+        self.assertEqual(dispositions, set(inbox))
+
+    def test_report_entry_and_receipt(self):
+        doc = (self.skill / "t3-return.md").read_text()
+        prefix = "T3 issue report v1 | "
+        self.assertIn(prefix, (self.skill / "SKILL.md").read_text())
+        for role, source, payload, expected in [
+            ("planner", "peer", prefix + "repo #65", "verify"),
+            ("planner", "user", prefix + "repo #65", "skip"),
+            ("implementer", "peer", prefix + "repo #65", "skip"),
+            ("planner", "peer", "quoted " + prefix, "skip"),
+            ("planner", "peer", "T3 issue report v10 | ", "skip"),
+        ]:
+            facts = {role, source}
+            if payload.startswith(prefix):
+                facts.add("prefix")
+            self.assertEqual(decide(doc, "Entry facts", facts), expected)
+
+        # A planner may run before the sender has saved the tool result.
+        for facts, expected in [
+            ("sender racing", "pending"),
+            ("sender intent current unseen", "record"),
+            ("sender intent current duplicate", "ignore"),
+            ("sender intent stale", "ignore"),
+            ("intent stale", "flag"),
+            ("sender duplicate", "flag"),
+            ("sender intent conflicting duplicate", "flag"),
+            ("sender intent unverified duplicate", "flag"),
+            ("sender intent unseen", "flag"),
+        ]:
+            self.assertEqual(decide(doc, "Receipt facts", facts.split()), expected, facts)
+
+    def test_release_and_recovery(self):
+        doc = (self.skill / "t3-return.md").read_text()
+        # Review handoff releases coverage even if the ready report is pending.
+        for facts, expected in [
+            ("ready", "ready"), ("ready cleanupFailed", "blocked"),
+            ("released", "none"), ("resumed merged cleanupFailed", "merged"),
+            ("resumed closed", "closed"),
+        ]:
+            self.assertEqual(decide(doc, "PR facts", facts.split()), expected, facts)
+        # An ended run with no receipt must never cause another send.
+        for facts, expected in [
+            ("verified new narrower", "local"),
+            ("verified delivered narrower", "retain"),
+            ("verified queued narrower", "retain"),
+            ("stale narrower", "retain"),
+            ("verified new", "queue"),
+            ("verified queued", "retain"),
+            ("verified queued releasing", "surface"),
+            ("verified queued ended", "local"),
+            ("verified ended delivered", "retain"),
+            ("verified failed absent narrower", "local"),
+            ("verified failed absent safeRetry unknown", "local"),
+        ]:
+            self.assertEqual(decide(doc, "Delivery facts", facts.split()), expected, facts)
+
+    def test_notification_failures(self):
+        doc = (self.skill / "t3-return.md").read_text()
+        for facts, result in [("closed", "closed"), ("blocked ready", "blocked"),
+                              ("ready", "ready"), ("approved", "none"),
+                              ("pending", "none")]:
+            self.assertEqual(decide(doc, "PR facts", facts.split()), result)
+        for facts, result in [("new", "local"), ("verified unknown", "local"),
+                              ("verified failed", "local"), ("verified queued", "retain"),
+                              ("verified delivered", "retain"),
+                              ("verified failed absent", "local"),
+                              ("verified failed absent safeRetry", "queue"),
+                              ("verified unknown absent", "local"),
+                              ("verified unknown new", "local"),
+                              ("verified conflicting failed absent", "local"),
+                              ("verified unknown queued", "local"),
+                              ("verified stale new", "retain")]:
+            self.assertEqual(decide(doc, "Delivery facts", facts.split()), result, facts)
+
     def test_capabilities(self):
         routes = {host: columns for host, *columns in rows(self.contract, "Host")}
-        self.assertEqual(routes["t3"], ["context", "bounded delegation", "task completion", "foreground START"])
+        self.assertEqual(routes["t3"], ["context", "bounded delegation",
+                                       "task completion or verified reports", "foreground START"])
         self.assertIn("local, cloud, antigravity, t3", self.contract)
         backend = self.root / "spawn/skills/spawn/backends/t3.md"
         self.assertIn("delegate_task", backend.read_text())

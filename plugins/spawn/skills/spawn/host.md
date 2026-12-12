@@ -1,6 +1,6 @@
 <!-- Generated from plugins/ticket-workflow/skills/ticket-workflow/host.md by python3 .github/scripts/generate-spawn-host.py. -->
 
-# Workflow host contract v2
+# Workflow host contract v3
 
 Apply these tables at entry and on resume, before any session command.
 Keep the result private to the assignment. This is a skill reference.
@@ -64,6 +64,8 @@ missing or conflicting evidence, incompatible work and attempts to use
 generic spawn or FILE to bypass a restriction. Unassigned generic spawn
 needs no workflow install.
 
+For private independent reports only, follow ticket-workflow’s installed
+`t3-return.md`. This never enables an independent launch.
 Stop if the required installed reference or backend is missing. The foreign
 route uses only foreign-implementer's existing launch contract. Neither
 route enters Claude invocation rules, even for Claude inside T3. Never
@@ -89,6 +91,7 @@ operation that needs it.
 | supervised START | {S}/phases/t3-start.md |
 | spawn | {B}/SKILL.md |
 | charter | {S}/roles/{role}.md |
+| independent reports | {S}/t3-return.md |
 | messaging | {S}/messaging.md |
 | marker | {P}/scripts/role-marker.sh |
 | tracker | {S}/trackers/github.md |
@@ -137,7 +140,7 @@ operations by name with the missing capability before dependent effects.
 | cloud | Claude hooks | cloud | unsupported | cloud waits |
 | projects | none | project chat | thread | harness |
 | runner | foreign charter | unsupported | runner | runner waits |
-| t3 | context | bounded delegation | task completion | foreground START |
+| t3 | context | bounded delegation | task completion or verified reports | foreground START |
 | standalone | context | unsupported | unsupported | unsupported |
 | unknown | context | unsupported | unsupported | unsupported |
 

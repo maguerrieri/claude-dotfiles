@@ -40,6 +40,13 @@ operation. For `/role`, return the inspection and stop before doing work.
    there. If recovery is incomplete or conflicting, stop and report what
    is missing. A summary or missing marker never releases a restriction.
 
+A direct foreground assignment alone has no planner return route.
+An external independent launch may separately bind private reporting
+under `S/t3-return.md`. Verify it on entry and recovery. It supplies
+neither a task parent nor the user's explicit supervised request here.
+Without that request the launch cannot enter foreground START. Its
+separately authorized reporting remains outside these operation grants.
+
 Compare these required facts with the trusted assignment. Each must be
 present and unchanged. The names describe facts, not T3 API fields.
 Check current usage separately against the limit.
