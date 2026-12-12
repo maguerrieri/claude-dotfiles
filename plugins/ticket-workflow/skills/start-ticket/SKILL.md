@@ -11,7 +11,9 @@ Start work on issue: **$ARGUMENTS**
 placeholder above is empty or literal. Resolve this skill's directory from
 its installed path or catalog root. Read `../ticket-workflow/SKILL.md` there
 and follow only *Portable entry* with this command and its arguments. If
-unavailable, report that and stop. The rest is for Claude Code only.
+unavailable, report that and stop. On T3, `--check` ends after the read-only
+probe. START requires the assignment check and single-issue phase in that
+entry. Stop there even under Claude Code on T3.
 
 **In Claude Code**, if the first argument is `--check`, invoke
 `ticket-workflow` via the Skill tool with the full arguments for *Portable
