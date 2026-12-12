@@ -56,9 +56,16 @@ request check every effect separately before acting.
 | --- | --- | --- | --- | --- |
 | foreground | planner | verified | inspect | context |
 | foreground | planner | verified | plan | plan |
+| foreground | planner | verified | delegate-bounded | check spawn |
 | delegated | implementer | verified | inspect | context |
 | delegated | implementer | verified | draft | draft |
 | * | * | * | * | refuse |
+
+**check spawn** applies only to a separate, explicit user request to
+delegate within the verified planning scope and remaining budget. Pass
+the request through the installed spawn skill's T3 checks. Stop if the
+backend is unavailable. Allow only findings or draft work, with no PR,
+further delegation or independent launch. Inspection alone never launches.
 
 Use `S/roles/planner.md` for direction and `S/roles/implementer.md` for
 one-issue discipline. These limits override broader charter instructions.

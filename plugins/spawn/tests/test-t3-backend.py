@@ -19,7 +19,6 @@ lint the doc and SKILL.md for the route and the rules the tables can't carry:
 
     python3 plugins/spawn/tests/test-t3-backend.py
 """
-import json
 from pathlib import Path
 import re
 import unittest
@@ -266,9 +265,12 @@ class Entry(unittest.TestCase):
             self.assertIn(backend, ENTRY)
         self.assertIn("`host.md`", ENTRY)
 
-    def test_version(self):
-        manifest = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text())
-        self.assertEqual(manifest["version"], "0.13.0")
+    def test_assignment_precedence(self):
+        rules = section(DOC, "Who may launch")
+        self.assertIn("ticket implementer cannot delegate even with a grant", rules)
+        self.assertIn("delegate-bounded", rules)
+        self.assertIn("fresh batch ID", section(DOC, "Launch"))
+        self.assertIn("fresh delegate", section(DOC, "Inspect and steer"))
 
 
 if __name__ == "__main__":

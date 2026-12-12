@@ -146,7 +146,11 @@ class HostContract(unittest.TestCase):
 
     def test_capabilities(self):
         routes = {host: columns for host, *columns in rows(self.contract, "Host")}
-        for host in ("t3", "standalone", "unknown"):
+        self.assertEqual(routes["t3"][:2], ["context", "bounded delegation"])
+        self.assertIn("local, cloud, antigravity, t3", self.contract)
+        backend = self.root / "spawn/skills/spawn/backends/t3.md"
+        self.assertIn("delegate_task", backend.read_text())
+        for host in ("standalone", "unknown"):
             self.assertEqual(routes[host], ["context", "unsupported", "unsupported", "unsupported"])
         self.assertEqual(routes["runner"], ["foreign charter", "unsupported", "runner", "runner waits"])
         self.assertEqual(routes["projects"], ["none", "project chat", "thread", "harness"])
