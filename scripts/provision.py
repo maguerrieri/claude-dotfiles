@@ -140,7 +140,7 @@ def installed(host, config):
             folder = config / "plugins/cache" / MARKET / name / item["version"]
             if host == "claude":
                 require(item["scope"] == "user" and same_directory(item["installPath"], folder)
-                        and same_directory(item["readFromFolder"], src), f"unexpected scope/source for {key}")
+                        and item.get("readFromFolder") and same_directory(item["readFromFolder"], src), f"unexpected scope/source for {key}")
             else:
                 require(item["source"]["source"] == "local" and same_directory(item["source"]["path"], src),
                         f"unexpected source for {key}")
@@ -255,7 +255,7 @@ def identity(host, config, name, entry):
     return record
 
 
-def plan(host, config, targets, registered, entries, receipts, update):
+def plan(host, config, targets, registered, entries, receipts, update, adopt):
     conflicts(host, config, entries, registered)
     actions = []
     if not registered:
@@ -267,7 +267,7 @@ def plan(host, config, targets, registered, entries, receipts, update):
             current, folder = entry
             if current == target[0]:
                 check_copy(host, name, entry, target)
-                if receipts.get(name) != identity(host, config, name, entry):
+                if not adopt and receipts.get(name) != identity(host, config, name, entry):
                     print("    unmanaged copy, review before using --adopt")
                 continue
             require(version(current) < version(target[0]), f"refusing downgrade of {name} {current}")
@@ -323,7 +323,7 @@ def provision(host, options, targets):
     require(isinstance(receipts, dict) and set(receipts) <= set(PLUGINS), f"invalid receipt file {receipt}")
     registered = marketplace(host)
     entries = installed(host, config)
-    actions = plan(host, config, targets, registered, entries, receipts, options.update)
+    actions = plan(host, config, targets, registered, entries, receipts, options.update, options.adopt)
     if options.adopt:
         require(not actions, "adoption requires all three matching installations")
         records = {name: identity(host, config, name, entries[name]) for name in PLUGINS}

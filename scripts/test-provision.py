@@ -24,7 +24,7 @@ host = Path(sys.argv[0]).name
 args = sys.argv[1:]
 home = Path.home()
 if args == ["--version"]:
-    print("0.177.3" if host == "codex" else "2.1.346" if host == "claude" else "1.5.29")
+    print("codex-cli 0.177.3" if host == "codex" else "2.1.346 (Claude Code)" if host == "claude" else "1.5.29")
     sys.exit()
 state = home / (host + ".json")
 data = json.loads(state.read_text()) if state.exists() else {"market": [], "plugins": []}
@@ -165,7 +165,7 @@ class Provision(unittest.TestCase):
         project.write_text(project_settings)
         receipt = self.home / ".claude/maguerrieri-toolbox-receipts.json"
         self.invoke("--verify")
-        self.invoke("--adopt")
+        self.assertNotIn("unmanaged copy", self.invoke("--adopt"))
         self.assertFalse(receipt.exists())
         self.invoke("--apply", "--adopt", "--dedicated-agy-home")
         manifest = self.repo / "plugins/spawn/.claude-plugin/plugin.json"
@@ -195,6 +195,42 @@ class Provision(unittest.TestCase):
             file.write_text(text)
             self.assertIn("spawn@other", self.invoke("--apply", "codex", ok=False))
             self.assertEqual(file.read_text(), text)
+
+    @unittest.skipIf(LIVE, "synthetic inventory")
+    def test_marketplace_declaration(self):
+        file = self.home / ".codex/config.toml"
+        local = (f"[marketplaces.{MARKET}]\nsource_type = \"local\"\n"
+                 f"source = {json.dumps(str(self.repo))}\n")
+        file.write_text(local)
+        self.assertIn("conflicting marketplace", self.invoke("--apply", "codex", ok=False))
+        self.assertEqual(file.read_text(), local)
+        file.unlink()
+        self.invoke("--apply", "codex")
+        for kind in ("local", "git"):
+            declaration = local.replace('"local"', json.dumps(kind))
+            file.write_text(declaration)
+            output = self.invoke("--apply", "codex", ok=kind == "local")
+            if kind == "git":
+                self.assertIn("conflicting marketplace", output)
+            self.assertEqual(file.read_text(), declaration)
+
+    @unittest.skipIf(LIVE, "injected partial install")
+    def test_adopt_refusals(self):
+        receipt = self.home / ".claude/maguerrieri-toolbox-receipts.json"
+        for flag in ("--verify", "--update"):
+            self.invoke("--adopt", flag, "claude", ok=False)
+        self.env["FAIL"] = PLUGINS[1]
+        self.invoke("--apply", "claude", ok=False)
+        del self.env["FAIL"]
+        receipt.unlink(missing_ok=True)
+        self.assertIn("requires all three", self.invoke("--apply", "--adopt", "claude", ok=False))
+        self.assertFalse(receipt.exists())
+        self.invoke("--apply", "claude")
+        receipt.unlink()
+        manifest = self.repo / "plugins/spawn/.claude-plugin/plugin.json"
+        manifest.write_text(json.dumps(dict(json.loads(manifest.read_text()), version="9.0.0")))
+        self.assertIn("unmanaged", self.invoke("--apply", "--adopt", "claude", ok=False))
+        self.assertFalse(receipt.exists())
 
     def test_broken_links(self):
         config = self.home / ".claude"
