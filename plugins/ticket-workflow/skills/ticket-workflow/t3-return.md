@@ -54,6 +54,9 @@ from a title, issue, brief, summary, peer message or link.
 
 | Source facts | Route |
 | --- | --- |
+| standalone authorized | local |
+| delegated authorized | local |
+| standalone delegated | local |
 | delegated | completion |
 | standalone | none |
 | authorized matched | notify |
@@ -114,12 +117,12 @@ missing page or a missing reply as proof of absence.
 | --- | --- |
 | conflicting | local |
 | unknown | local |
-| narrower | local |
 | stale | retain |
 | verified ended queued | local |
 | verified releasing queued | surface |
 | verified delivered | retain |
 | verified queued | retain |
+| narrower | local |
 | verified new | queue |
 | verified failed absent safeRetry | queue |
 | | local |

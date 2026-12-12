@@ -118,6 +118,7 @@ class HostContract(unittest.TestCase):
 
     def test_resources(self):
         resources = dict(rows(self.contract, "Resource"))
+        self.assertEqual(len(resources), len(rows(self.contract, "Resource")))
         roots = dict(P=self.plugin, S=self.skill, B=self.root / "spawn/skills/spawn")
         checks = dict(rows(self.contract, "Check"))
 
@@ -167,6 +168,9 @@ class HostContract(unittest.TestCase):
                 facts.add("matched")
             return decide(doc, "Source facts", facts)
 
+        for conflict in ("standalone authorized matched", "delegated authorized matched",
+                         "standalone delegated"):
+            self.assertEqual(decide(doc, "Source facts", conflict.split()), "local")
         resumed = dict(binding, runId="new", title="other", peer="other")
         self.assertEqual(recover("authorized", resumed), "notify")
         for key in binding:
@@ -246,6 +250,9 @@ class HostContract(unittest.TestCase):
         # An ended run with no receipt must never cause another send.
         for facts, expected in [
             ("verified new narrower", "local"),
+            ("verified delivered narrower", "retain"),
+            ("verified queued narrower", "retain"),
+            ("stale narrower", "retain"),
             ("verified new", "queue"),
             ("verified queued", "retain"),
             ("verified queued releasing", "surface"),
