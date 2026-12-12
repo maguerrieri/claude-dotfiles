@@ -199,7 +199,8 @@ class Independent(unittest.TestCase):
         self.assertEqual(self.decide("Launch facts", required), "issue thread")
         for fact in required.split():
             self.assertEqual(self.decide("Launch facts", required.replace(fact, "")), "stop")
-        for conflict in ("delegated", "implementer", "epic", "unattended"):
+        for conflict in ("delegated", "implementer", "epic", "unattended", "unknown", "conflict",
+                         "missingTool", "landing", "generic free"):
             self.assertEqual(self.decide("Launch facts", required + " " + conflict), "stop")
         self.assertEqual(self.decide("Launch facts", "owner topLevel supervised generic free"),
                          "thread")
@@ -214,7 +215,8 @@ class Independent(unittest.TestCase):
             self.assertEqual(self.decide("Base facts", facts), expected)
 
     def test_reconcile(self):
-        for facts, expected in [("verified new", "submit"), ("verified failed absent", "submit"),
+        for facts, expected in [("verified new", "submit"), ("verified failed absent", "stop"),
+                                ("verified failed absent safeRetry", "submit"),
                                 ("verified queued", "retain"), ("verified delivered", "retain"),
                                 ("verified existing", "retain"), ("verified unknown new", "stop"),
                                 ("verified conflicting failed absent", "stop"),
@@ -231,7 +233,7 @@ class Independent(unittest.TestCase):
 
     def test_modes(self):
         for facts, expected in [("auto plan", "preserve plan"), ("auto permitted", "default auto"),
-                                ("auto unavailable", "stop"), ("auto plan unavailable", "stop"),
+                                ("auto", "stop"), ("auto unavailable", "stop"), ("auto plan unavailable", "stop"),
                                 ("auto plan permitted", "preserve plan")]:
             self.assertEqual(self.decide("Antigravity facts", facts), expected)
         for facts in ("approvals passed", "noApprovals denied", "noApprovals", "passed"):

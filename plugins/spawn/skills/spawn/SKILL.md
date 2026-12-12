@@ -134,4 +134,4 @@ Then point at the inspect path **for your backend** — the local CLI commands a
 - Babysit or poll the sessions — each runs on its own.
 - Block on completion — spawn, report, hand back.
 - Add any cap — bounds live in the prompt text.
-- Outside T3's supervised handoff, handle ticket routing here — that's `/spawn-tickets` (the `ticket-workflow` plugin).
+- Outside T3's supervised handoff and verified independent issue launch, handle ticket routing here — that's `/spawn-tickets` (the `ticket-workflow` plugin).

@@ -98,7 +98,6 @@ operation that needs it.
 | supervised START | {S}/phases/t3-start.md |
 | spawn | {B}/SKILL.md |
 | charter | {S}/roles/{role}.md |
-| assignment | {S}/t3-assignment.md |
 | independent reports | {S}/t3-return.md |
 | messaging | {S}/messaging.md |
 | marker | {P}/scripts/role-marker.sh |

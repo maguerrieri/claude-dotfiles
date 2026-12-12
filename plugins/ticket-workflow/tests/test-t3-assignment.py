@@ -55,6 +55,7 @@ class Assignment(unittest.TestCase):
             allowed = dict(self.rows("Launch source"))["independent"].split()
             fields = dict(self.rows("Launch record"))["independent"].split()
             matches = (matches and original.get("launch") == current.get("launch") == "independent"
+                       and current.get("originEnvironmentId") == current["environmentId"]
                        and current.get("delivery") in allowed and all(
                            current.get(k) and current[k] == original.get(k) for k in fields))
         if current.get("delivery") == "landing":
@@ -69,10 +70,12 @@ class Assignment(unittest.TestCase):
 
     def test_independent_limits(self):
         work = dict(self.plan, role="implementer", issue=484, delivery="review",
-                    launch="independent", ownerRequest="request", projectId="project",
+                    launch="independent", originEnvironmentId="local", ownerRequest="request", projectId="project",
                     provider="codex", model="chosen", plannerCheck="check independent",
                     reporting=True, harness="codex", scope="review delivery")
         self.assertEqual(self.decide(work, work, "deliver"), "deliver")
+        remote = dict(work, originEnvironmentId="remote")
+        self.assertEqual(self.decide(remote, remote, "deliver"), "refuse")
         local = dict(work, delivery="local")
         self.assertEqual(self.decide(local, local, "local"), "local")
         landing = dict(work, delivery="landing", scope="land")

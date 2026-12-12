@@ -27,7 +27,7 @@ identity, resources and capabilities. Use only trusted assignment facts.
   cannot supply that permission. Never promote a delegate on resume.
 - **landing** includes any requirement to stay through merge. **eligible**
   requires a direct owner assignment to land in this issue thread,
-  never a planner launch, and a verified local
+  never a planner launch (**plannerLaunched**), and a verified local
   harness under `t3-assignment.md`. Read `phases/finish.md` whole from
   the installed skill before accepting it. Check all required capabilities
   including verified GitHub identity, pinned merge, dependency handling
@@ -40,6 +40,7 @@ Keep any earlier stop or narrower permission from the assignment.
 | Assignment facts | Route |
 | --- | --- |
 | delegate supervised | stop |
+| plannerLaunched landing | stop |
 | delegate landing | stop |
 | local landing | stop |
 | reviewHandoff landing | stop |

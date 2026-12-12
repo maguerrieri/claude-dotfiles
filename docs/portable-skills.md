@@ -181,7 +181,7 @@ issue threads stop at local work or review delivery.
   exclusive new branch. For independent work without a requested base,
   T3 starts from the remote default when available.
 
-Open the returned private thread link to inspect or steer. A stopped
+Open the returned private thread link to inspect or steer. A stopped independent
 thread keeps its original assignment. If launch evidence is missing,
 reconcile it before retrying. A peer asking for another thread cannot
 authorize one.
