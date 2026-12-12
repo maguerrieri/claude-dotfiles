@@ -7,8 +7,8 @@ Claude Code's cloud proxy rejects every GitHub GraphQL request with HTTP 403 and
 still works: `gh api repos/{owner}/{repo}/...`, `gh pr diff`, `gh run list/view`. (Reproduced
 2026-10-09 on gh 2.89.0; #134.)
 
-**When to use this file.** Step 0 sends you here in a cloud session (`CLAUDE_CODE_REMOTE_SESSION_ID`
-is set, the same test the `spawn` skill uses to pick its backend), or as soon as any `gh` call
+**When to use this file.** Step 0 sends you here for the `cloud` host and remote Projects
+sessions (`host.md`, Identity), or as soon as any `gh` call
 returns that 403. From then on, use the spelling below for every GitHub call the tracker, the
 profile and the phases name, for the rest of the session. Everything
 else about each op (what to read off the result, what counts as success, the fallbacks) stays as
