@@ -21,6 +21,7 @@ class Assignment(unittest.TestCase):
         skill = (entry.parent / ref).resolve(strict=True)
         self.assertEqual(skill.parent, plugin / "skills/ticket-workflow")
         self.doc = skill.read_text()
+        self.entry = (skill.parent / "SKILL.md").read_text()
         self.phase = (skill.parent / "phases/t3-start.md").read_text()
         spawn = Path(tmp.name) / "separate spawn"
         shutil.copytree(Path(__file__).resolve().parents[2] / "spawn", spawn)
@@ -50,6 +51,12 @@ class Assignment(unittest.TestCase):
         matches = all(current.get(key) and current[key] == original.get(key)
                       for applies, fields in self.rows("Applies to")
                       if applies in ("both", source, current["role"]) for key in fields.split())
+        if original.get("launch") or current.get("launch"):
+            allowed = dict(self.rows("Launch source"))["independent"].split()
+            fields = dict(self.rows("Launch record"))["independent"].split()
+            matches = (matches and original.get("launch") == current.get("launch") == "independent"
+                       and current.get("delivery") in allowed and all(
+                           current.get(k) and current[k] == original.get(k) for k in fields))
         if current.get("delivery") == "landing":
             matches = matches and current["harness"] in ("claude", "codex") and current["environmentId"] == "local"
         binding = "verified" if matches and current["active"] else "lost"
@@ -59,6 +66,28 @@ class Assignment(unittest.TestCase):
             if all(c in ("*", fact) for c, fact in zip(conditions, facts)):
                 return result
         self.fail(facts)
+
+    def test_independent_limits(self):
+        work = dict(self.plan, role="implementer", issue=484, delivery="review",
+                    launch="independent", ownerRequest="request", projectId="project",
+                    provider="codex", model="chosen", plannerCheck="check independent",
+                    reporting=True, harness="codex", scope="review delivery")
+        self.assertEqual(self.decide(work, work, "deliver"), "deliver")
+        local = dict(work, delivery="local")
+        self.assertEqual(self.decide(local, local, "local"), "local")
+        landing = dict(work, delivery="landing", scope="land")
+        for original in (landing, work):
+            self.assertEqual(self.decide(original, landing, "land"), "refuse")
+        for key in ["launch"] + dict(self.rows("Launch record"))["independent"].split():
+            self.assertEqual(self.decide(work, dict(work, **{key: None}), "deliver"), "refuse")
+        for action in ("launch", "steer", "resume", "stop"):
+            op = action + "-independent"
+            self.assertIn(op, self.entry)
+            self.assertIn(op, self.backend)
+            self.assertEqual(self.decide(self.plan, self.plan, op), "check independent")
+            self.assertEqual(self.decide(self.plan, dict(self.plan, active=False), op), "refuse")
+            self.assertEqual(self.decide(work, work, op), "refuse")
+            self.assertEqual(self.decide(self.task, self.task, op), "refuse")
 
     def test_recovery(self):
         resumed = dict(self.task, runId="next", CLAUDE_CODE_SESSION_ID="inherited")

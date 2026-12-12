@@ -175,7 +175,7 @@ issue threads stop at local work or review delivery.
 - “/spawn a separate top-level thread to compare the two parsers under
   my supervision, read only” requests a new thread outside ticket work.
 - In a supervised planner thread, “/spawn a separate supervised thread
-  for example/tools#42 on Codex. Implement and test from local branch
+  for issue #42 in this project on Codex. Implement and test from local branch
   feature/parser, open a PR and stop at owner review. Report milestones
   privately to this planner.” This requires a verified local base and
   exclusive new branch. For independent work without a requested base,

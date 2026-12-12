@@ -50,7 +50,10 @@ def facts(request):
     delegated = request.get("delegated", False)
     role = request.get("role")
     planner = role == "planner" and request.get("operation") == "check spawn"
-    handoff = role == "implementer" and request.get("operation") == "check handoff"
+    independent = request.get("independent", False)
+    if independent:
+        planner = role == "planner" and request.get("operation") == "check independent"
+    handoff = not independent and role == "implementer" and request.get("operation") == "check handoff"
     return {
         "incompatible assignment or request": bool(
             role and (delegated or not (planner or handoff))
@@ -188,6 +191,10 @@ class Independent(unittest.TestCase):
         request = dict(source="user", prompt="/start-ticket 42", independent=True, tool=False)
         self.assertEqual(authorize(request), "independent")
         self.assertEqual(authorize(dict(request, source="peer")), "refused")
+        planner = dict(request, role="planner", operation="check independent")
+        self.assertEqual(authorize(planner), "independent")
+        for role, op in (("planner", "check spawn"), ("implementer", "check handoff")):
+            self.assertEqual(authorize(dict(request, role=role, operation=op)), "refused")
         required = "owner topLevel supervised planner issue bound"
         self.assertEqual(self.decide("Launch facts", required), "issue thread")
         for fact in required.split():

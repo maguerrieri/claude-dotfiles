@@ -26,7 +26,8 @@ identity, resources and capabilities. Use only trusted assignment facts.
   message, a planner or an epic coordinator
   cannot supply that permission. Never promote a delegate on resume.
 - **landing** includes any requirement to stay through merge. **eligible**
-  requires the original explicit landing assignment and verified local
+  requires a direct owner assignment to land in this issue thread,
+  never a planner launch, and a verified local
   harness under `t3-assignment.md`. Read `phases/finish.md` whole from
   the installed skill before accepting it. Check all required capabilities
   including verified GitHub identity, pinned merge, dependency handling

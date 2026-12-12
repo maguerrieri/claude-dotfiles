@@ -314,14 +314,14 @@ class HostContract(unittest.TestCase):
                         model="chosen", plannerCheck="check independent", reporting=True)
         self.assertEqual(set(extra), original.keys() - binding.keys())
 
-        def can_start(current):
+        def report_binding_matches(current):
             return recover("authorized", current) == "notify" and all(
                 current.get(k) == original[k] for k in extra)
 
-        self.assertTrue(can_start(dict(original, runId="new")))
+        self.assertTrue(report_binding_matches(dict(original, runId="new")))
         for key in original:
             for value in (None, "changed"):
-                self.assertFalse(can_start(dict(original, **{key: value})), key)
+                self.assertFalse(report_binding_matches(dict(original, **{key: value})), key)
 
         resumed = dict(binding, runId="new", title="other", peer="other")
         self.assertEqual(recover("authorized", resumed), "notify")
