@@ -256,8 +256,8 @@ local review's `agy` reviewer runs beside it as beside the role hooks:
 `local-review.sh` allows exactly its command on `PreToolUse`, and a change to
 that command, or another hook, needs the script's check widened in the same PR.
 Its tests: `bash plugins/ticket-workflow/tests/test-gh-api-guard.sh`, which also
-run the skill's `gh api` commands through it. What agy 1.5.20 does with a hook,
-tested headless on #447:
+run the skill's `gh api` commands through it. What agy 1.5.20 does with a hook
+or a rule, tested headless on #447:
 
 - A `PreToolUse` deny (`{"decision": "deny", "reason": …}`) blocks that call
   alone. The model gets the reason as the call's result and the turn goes on,
@@ -271,6 +271,12 @@ tested headless on #447:
   rule on `touch` refused the second half of `echo … && touch …`. A guard
   that judges a call from its command line must take the whole line, not its
   first command.
+- agy matches a `command(…)` rule against a command's text as written: an
+  `ask` rule on `touch` refused `touch` and met none of `$'\x74ouch'`,
+  `$'\164ouch'`, `$'touch'` or `'t'ouch`, which ran. It decodes no ANSI-C
+  escape and takes out no quote. A line that meets no rule still goes to
+  agy's reviewers, so the guard keeps denying an unreadable line whose
+  escapes could spell `gh api`.
 
 #397 ran issues end to end on Antigravity under a Claude Code spawner; its
 record, one section per run, is

@@ -34,11 +34,17 @@
 #
 # What it must judge is what agy's command(gh api) rule could grant: a
 # command, alone or as one part of a chain, whose words read as gh api once
-# quoting is taken out. Whether that rule decodes an ANSI-C quote's escapes
-# ($'\x67h') is untested, so a line this can't read that holds a numeric
-# or control one, which can spell or drop any letter, counts as one that
-# may run gh api: this doesn't decode them, since only a shell's own read
-# of the line (its quoting, comments and escapes) gets them right. gh api
+# quoting is taken out. That rule doesn't decode an ANSI-C quote's escapes:
+# agy matches a rule against a command's text as written, and an ask rule on
+# touch met none of $'\x74ouch', $'touch' or 't'ouch (#447's probe, agy
+# 1.5.20). So a line spelling gh with one ($'\x67h' api …) meets no rule of
+# the runner's and goes to agy's reviewers, which have approved calls past a
+# hook's ask (#459), and the shell would then decode it and run gh api. So a
+# line this can't read that holds a numeric or control escape, which can
+# spell or drop any letter, still counts as one that may run gh api, and is
+# denied before the reviewers are asked: this doesn't decode them, since
+# only a shell's own read of the line (its quoting, comments and escapes)
+# gets them right. No skill command uses ANSI-C quoting. gh api
 # reached only when the shell runs the line (a variable's value, eval,
 # xargs, a shell's -c or another wrapper) isn't gh api to that rule: no
 # rule of the runner's grants such a command, so it goes to agy's reviewers
