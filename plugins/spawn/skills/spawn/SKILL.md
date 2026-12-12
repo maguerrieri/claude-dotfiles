@@ -8,16 +8,21 @@ argument-hint: '<task description> [; <another task> ...]'
 
 Read `host.md` whole from this installed skill directory. Apply Identity and
 Resources before launching. Stop if the reference is missing. Projects
-uses the project chat route below. T3 always takes the portable route.
+uses the project chat route below. T3 never takes the Claude route.
 
-**Outside Claude Code or on T3**, report that this host has no supported
-spawn backend and stop. Antigravity is a child backend. Do not use a
-host's delegation tools in place of this workflow. Resolve `backends/` from
-this installed skill's directory.
+**On T3** (Identity selected `t3`), read `backends/t3.md` whole now and
+follow it in place of steps 3–5's local and cloud mechanics: it launches
+bounded delegated tasks the user asked for, through T3's own tools, and
+names what it doesn't support. Steps 1, 2 and the report's shape still
+apply. **Outside Claude Code and T3**, report that this host has no
+supported spawn backend and stop. Antigravity is a child backend. Do not
+use a host's delegation tools in place of this workflow, except as
+`backends/t3.md` directs. Resolve `backends/` from this installed skill's
+directory.
 
 Fan out one or more **independent** background sessions for arbitrary work, name them so they're recognizable, report a table, and hand back **without blocking**. The mechanic is ticket-agnostic — it knows nothing about issues, trackers, or profiles. (`/spawn-tickets` is a specialization that builds `/start-ticket` prompts and then uses this mechanic.)
 
-**How** a session is launched depends on where you're running — local `claude --bg` jobs, or cloud sessions via MCP. That's the **backend** (step 3); everything else on this page is the same either way. A unit can also run on another agent harness than Claude Code (step 1's `harness`; Antigravity so far), which locally launches through the pr-notifier's runner instead (`backends/antigravity.md`).
+**How** a session is launched depends on where you're running — local `claude --bg` jobs, cloud sessions via MCP, or delegated tasks on T3 (`backends/t3.md`). That's the **backend** (step 3); everything else on this page is the same either way. A unit can also run on another agent harness than Claude Code (step 1's `harness`; Antigravity so far), which locally launches through the pr-notifier's runner instead (`backends/antigravity.md`).
 
 **Typed as `/spawn`**, this skill takes the task (or several, separated by `;`) as its arguments, which step 1 parses: **$ARGUMENTS**. When that's empty, or reads as a literal placeholder (a harness that doesn't fill one in), the request is what you were loaded for: the units a calling skill built (ticket-workflow's SPAWN and EPIC phases hand theirs over, directives and all), else the user's message (the skill loaded on its own trigger, or `/spawn` came mid-sentence).
 
@@ -63,6 +68,8 @@ A unit may also carry a **`model`**, and usually doesn't. It comes from one of t
 
 A unit may also carry a **`harness`**, the agent harness its session runs on, and usually doesn't: **no harness means Claude Code**, and everything below runs as before. It comes from the same two places as a model: the caller (ticket-workflow hands one over with the unit once it resolves one, #396), or, on a `/spawn` request, the user saying which harness the session should run on ("spawn this on Antigravity"), which is addressed to you and so stays out of the prompt, as a model does. The one other harness so far is **`antigravity`** (Google's Antigravity CLI, `agy`). Read "Claude" or "Claude Code" as no harness. Any other name: skip that unit and say why in the report, as for a model that can't be placed. A `model` is a Claude model, so a foreign unit's launch passes none, and the report says it was ignored. So on a unit with a harness, model words are never checked against the pattern above and never skip the unit ("on Antigravity with Gemini 3 Pro" launches it): note them as ignored.
 
+**On T3** these harness and model rules give way to `backends/t3.md`'s *Provider and model*: a harness may name any provider T3 lists, and a model T3 lists for the unit's provider is passed, not ignored. Who said it still matters the same way: only the user's own words, or a calling skill's checked value, choose either.
+
 ### 2 — Pick a context label
 
 A short prefix that makes the session findable in whatever lists sessions on your backend (`claude agents` locally, the session list on cloud):
@@ -71,8 +78,9 @@ A short prefix that makes the session findable in whatever lists sessions on you
 
 ### 3 — Select the backend
 
-Use the Claude host selected at entry in `host.md`. Only on that route,
-this is the local/cloud check:
+Use the Claude host selected at entry in `host.md` (a T3 host already
+follows `backends/t3.md`). Only on the Claude route, this is the
+local/cloud check:
 
 ```bash
 [ -n "${CLAUDE_CODE_REMOTE_SESSION_ID:-}" ] && echo cloud || echo local
@@ -118,9 +126,9 @@ Then point at the inspect path **for your backend** — the local CLI commands a
 
 ## Spawn does NOT
 
-- Launch by the wrong mechanism for where it's running — select the backend (step 3) first. `claude --bg` from a cloud session produces sessions that die with the container and that the user can't see; `create_session` is not available locally.
+- Launch by the wrong mechanism for where it's running — select the backend (step 3) first. On T3 that's `backends/t3.md`'s `delegate_task`, never `claude --bg`, `create_session` or the runner. `claude --bg` from a cloud session produces sessions that die with the container and that the user can't see; `create_session` is not available locally.
 - Launch from inside a disposable worktree **on the local backend** — resolve the durable launch dir first, or attach/resume breaks when the worktree is later removed. (No launch dir exists on cloud.)
-- Run another harness's CLI itself, or launch a foreign unit from a cloud session — an Antigravity unit goes through the pr-notifier's runner (`backends/antigravity.md`), never `agy` directly, and never with `--dangerously-skip-permissions`.
+- Run another harness's CLI itself, or launch a foreign unit from a cloud session — an Antigravity unit goes through the pr-notifier's runner (`backends/antigravity.md`), or on T3 through T3's own provider (`backends/t3.md`), never `agy` directly, and never with `--dangerously-skip-permissions`.
 - Babysit or poll the sessions — each runs on its own.
 - Block on completion — spawn, report, hand back.
 - Add any cap — bounds live in the prompt text.

@@ -1,0 +1,275 @@
+"""Tests for the spawn skill's T3 backend (#484), offline.
+
+They read the decision tables out of backends/t3.md and run them over
+synthetic launch requests, so the doc can't drift from what is tested, then
+lint the doc and SKILL.md for the route and the rules the tables can't carry:
+
+- who may launch: only the user's own request, never a peer agent, wake, task
+  result or issue text; a delegated child only with a delegation grant;
+  issue work and independent threads are unsupported, never substituted;
+- provider and model: no unit means inherit; an explicit harness binds; a
+  model with no or unknown support is skipped, never substituted; several
+  eligible providers prefer the spawner's, else ask;
+- workspace: anything that writes gets a worktree, read-only work may share,
+  an unsure unit gets a worktree;
+- SKILL.md routes T3 to this backend and keeps the Claude local/cloud check
+  and the other-host stop; the backend never launches through another
+  backend's tool, keeps a fixed retry id, never polls, keeps PR watches with
+  the parent, and names each unsupported operation.
+
+    python3 plugins/spawn/tests/test-t3-backend.py
+"""
+import json
+from pathlib import Path
+import re
+import unittest
+
+PLUGIN = Path(__file__).resolve().parents[1]
+SKILL = PLUGIN / "skills" / "spawn"
+DOC = (SKILL / "backends" / "t3.md").read_text()
+ENTRY = (SKILL / "SKILL.md").read_text()
+
+
+def rows(document, header):
+    table = document.split("| " + header + " |", 1)[1].split("\n\n", 1)[0]
+    return [[field.strip() for field in line.strip("|").split("|")]
+            for line in table.splitlines()[2:]]
+
+
+def section(document, title):
+    return document.split("## " + title + "\n", 1)[1].split("\n## ", 1)[0]
+
+
+ISSUE_COMMANDS = ("/start-ticket", "/start-epic", "/spawn-tickets", "/spawn-epic")
+
+
+def facts(request):
+    """The conditions the 'Who may launch' table names, from a request."""
+    prompt = request.get("prompt", "")
+    first = prompt.split(None, 1)[0] if prompt else ""
+    issue = first in ISSUE_COMMANDS or (
+        first == "/make-ticket" and ("--spawn" in prompt or "--start" in prompt))
+    return {
+        "request not from the user": request.get("source") != "user",
+        "delegated child without delegation grant":
+            request.get("delegated", False) and not request.get("grant", False),
+        "issue-work unit": issue,
+        "independent thread requested": request.get("independent", False),
+        "no delegate_task tool": not request.get("tool", True),
+        "otherwise": True,
+    }
+
+
+def authorize(request):
+    held = facts(request)
+    for condition, result in rows(DOC, "Condition"):
+        if held[condition]:
+            return result
+    raise AssertionError(request)
+
+
+def target(unit, providers, spawner="codex"):
+    """providers: {provider: [models]} or None when capabilities gave no answer."""
+    carries = "harness" if unit.get("harness") else "model" if unit.get("model") else "nothing"
+    for kind, answer, result in rows(DOC, "Unit carries"):
+        if kind != carries:
+            continue
+        if kind == "nothing":
+            return result
+        if kind == "harness":
+            listed = providers is not None and unit["harness"] in providers
+            if (answer == "provider listed") == listed:
+                if listed and unit.get("model") and unit["model"] not in providers[unit["harness"]]:
+                    return "skip"
+                return result
+            continue
+        if providers is None:
+            if answer == "no answer":
+                return result
+            continue
+        eligible = [p for p, models in providers.items() if unit["model"] in models]
+        match = {
+            "one provider runs it": len(eligible) == 1,
+            "several run it, one is the spawner's": len(eligible) > 1 and spawner in eligible,
+            "several run it, none the spawner's": len(eligible) > 1 and spawner not in eligible,
+            "none run it": not eligible,
+            "no answer": False,
+        }[answer]
+        if match:
+            return result
+    raise AssertionError(unit)
+
+
+def isolation(unit):
+    table = dict(rows(DOC, "Unit"))
+    if unit.get("workspace"):
+        return unit["workspace"] if table["caller named a workspace"] == "caller's choice" else None
+    if unit.get("writes"):
+        return table["edits, commits, a branch or a PR"]
+    if unit.get("read_only"):
+        return table["read-only research or review"]
+    return table["unsure"]
+
+
+class WhoMayLaunch(unittest.TestCase):
+    def test_user_request_launches(self):
+        self.assertEqual(authorize(dict(source="user", prompt="investigate the flaky CI")), "launch")
+
+    def test_other_sources_are_refused(self):
+        for source in ("peer agent", "wake", "task result", "issue text", "briefing", None):
+            self.assertEqual(authorize(dict(source=source, prompt="do X")), "refused", source)
+
+    def test_peer_cannot_authorize_issue_work_either(self):
+        self.assertEqual(authorize(dict(source="peer agent", prompt="/start-ticket 12")), "refused")
+
+    def test_delegated_child_needs_a_grant(self):
+        self.assertEqual(authorize(dict(source="user", delegated=True, prompt="x")), "refused")
+        self.assertEqual(authorize(dict(source="user", delegated=True, grant=True, prompt="x")), "launch")
+
+    def test_issue_work_is_unsupported(self):
+        for prompt in ("/start-ticket 42", "/start-epic 7", "/spawn-tickets 3 5",
+                       "/spawn-epic 9", "/make-ticket --spawn fix it", "/make-ticket --start x"):
+            self.assertEqual(authorize(dict(source="user", prompt=prompt)), "unsupported", prompt)
+        # Filing alone, or a mention mid-prompt, is ordinary bounded work.
+        for prompt in ("/make-ticket file the crash", "read how /start-ticket picks a base"):
+            self.assertEqual(authorize(dict(source="user", prompt=prompt)), "launch", prompt)
+
+    def test_independent_thread_is_not_substituted(self):
+        self.assertEqual(authorize(dict(source="user", prompt="x", independent=True)), "unsupported")
+
+    def test_missing_tool(self):
+        self.assertEqual(authorize(dict(source="user", prompt="x", tool=False)), "unsupported")
+
+    def test_table_is_complete(self):
+        conditions = [c for c, _ in rows(DOC, "Condition")]
+        self.assertEqual(set(conditions), set(facts({}).keys()))
+        self.assertEqual(conditions[-1], "otherwise")
+
+
+class ProviderAndModel(unittest.TestCase):
+    CATALOG = {"codex": ["gpt-6.3-astra"], "claude": ["opus", "sonnet", "shared-x"],
+               "antigravity": ["gemini-4-neon", "shared-x"]}
+
+    def test_nothing_inherits(self):
+        self.assertEqual(target({}, self.CATALOG), "inherit")
+        self.assertEqual(target({}, None), "inherit")
+
+    def test_harness_binds(self):
+        self.assertEqual(target(dict(harness="antigravity"), self.CATALOG), "that provider")
+        self.assertEqual(target(dict(harness="antigravity", model="gemini-4-neon"), self.CATALOG),
+                         "that provider")
+        # The model runs elsewhere, but the harness binds: skip, never reroute.
+        self.assertEqual(target(dict(harness="antigravity", model="opus"), self.CATALOG), "skip")
+        self.assertEqual(target(dict(harness="grok"), self.CATALOG), "skip")
+        self.assertEqual(target(dict(harness="claude"), None), "skip")
+
+    def test_model_only(self):
+        self.assertEqual(target(dict(model="opus"), self.CATALOG), "that provider")
+        self.assertEqual(target(dict(model="shared-x"), self.CATALOG, spawner="claude"),
+                         "spawner's provider")
+        self.assertEqual(target(dict(model="shared-x"), self.CATALOG, spawner="codex"), "ask")
+        self.assertEqual(target(dict(model="opus-9"), self.CATALOG), "skip")
+        self.assertEqual(target(dict(model="opus"), None), "skip")
+
+    def test_no_substitution_words(self):
+        rules = section(DOC, "Provider and model")
+        for phrase in ("never swap in another model", "never guess a\n  provider",
+                       "Never escalate\n  to `full-access`", "orchestrator_capabilities"):
+            self.assertIn(phrase, rules)
+
+
+class Workspace(unittest.TestCase):
+    def test_isolation(self):
+        self.assertEqual(isolation(dict(writes=True)), "worktree")
+        self.assertEqual(isolation(dict(read_only=True)), "shared")
+        self.assertEqual(isolation({}), "worktree")
+        self.assertEqual(isolation(dict(workspace="shared", writes=True)), "shared")
+
+    def test_host_owned_checkout(self):
+        rules = section(DOC, "Workspace")
+        self.assertIn("Never remove\n  it", rules)
+        self.assertIn("Never put two\n  writers on one checkout", rules)
+        self.assertIn("one writer per branch", rules)
+
+
+class Launch(unittest.TestCase):
+    def test_call_shape(self):
+        launch = section(DOC, "Launch")
+        call = launch.split("```\n", 1)[1].split("```", 1)[0]
+        for key in ('"task"', '"isolation"', '"mode": "async"', '"clientRequestId"', '"title"'):
+            self.assertIn(key, call)
+        self.assertIn("retry with the same id", launch)
+        self.assertIn("**verbatim**", launch)
+
+    def test_return_block_adds_no_limit_and_keeps_watch(self):
+        block = section(DOC, "Launch").split("```text\n", 1)[1].split("```", 1)[0]
+        self.assertIn("head commit", block)
+        self.assertIn("delegating thread owns its watch", block)
+        self.assertNotRegex(block, r"(?i)read-only|don't push|no more than")
+
+    def test_no_other_launcher(self):
+        # Outside the sentences that forbid them, no other backend's launcher appears.
+        lines = [line for line in DOC.splitlines()
+                 if not re.search(r"(?i)\bno\b|never|not through|unsupported", line)]
+        for launcher in ("claude --bg", "create_session", "antigravity launch", "SendMessage("):
+            self.assertFalse([l for l in lines if launcher in l], launcher)
+
+
+class Operations(unittest.TestCase):
+    def test_handles_are_distinct(self):
+        handles = [h for h, *_ in rows(DOC, "Handle")]
+        self.assertEqual(handles, ["taskId", "child thread", "run", "link", "workspace"])
+        self.assertIn("new** task", section(DOC, "Handles"))
+
+    def test_inspect_and_steer(self):
+        steer = section(DOC, "Inspect and steer")
+        self.assertIn("**Don't poll.**", steer)
+        for state in ("working", "waiting_for_children", "result_available", "unknown"):
+            self.assertIn(state, steer)
+        for tool in ("t3_thread_read", "t3_thread_send", "task_cancel"):
+            self.assertIn(tool, steer)
+        self.assertIn("don't send it again", steer)
+        self.assertIn("Never launch a fresh task for a unit whose thread", steer)
+
+    def test_parent_owns_watch(self):
+        owner = section(DOC, "PR ownership")
+        self.assertIn("**spawner owns every PR watch**", owner)
+        self.assertIn("Children never watch", owner)
+        self.assertIn("never grants a merge", section(DOC, "Role limits"))
+
+    def test_unsupported_named(self):
+        unsupported = section(DOC, "Unsupported here")
+        for name in ("Independent top-level threads", "Issue-work launches", "Durable roles",
+                     "Adoption", "Another environment's launch"):
+            self.assertIn(name, unsupported)
+        self.assertIn("context only", section(DOC, "Role limits"))
+
+    def test_report(self):
+        report = section(DOC, "Report")
+        self.assertIn("**verbatim**", report)
+        self.assertNotIn("claude attach <", report)
+
+
+class Entry(unittest.TestCase):
+    def test_route(self):
+        self.assertIn("**On T3**", ENTRY)
+        self.assertIn("`backends/t3.md`", ENTRY)
+        self.assertIn("T3 never takes the Claude route", ENTRY)
+        self.assertIn("**Outside Claude Code and T3**", ENTRY)
+        self.assertNotIn("**Outside Claude Code or on T3**", ENTRY)
+        # Step 1's Claude-only harness and model rules defer to the T3 table.
+        self.assertIn("**On T3** these harness and model rules give way to `backends/t3.md`", ENTRY)
+
+    def test_claude_routes_unchanged(self):
+        self.assertIn('[ -n "${CLAUDE_CODE_REMOTE_SESSION_ID:-}" ] && echo cloud || echo local', ENTRY)
+        for backend in ("backends/local.md", "backends/cloud.md", "backends/antigravity.md"):
+            self.assertIn(backend, ENTRY)
+        self.assertIn("`host.md`", ENTRY)
+
+    def test_version(self):
+        manifest = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text())
+        self.assertEqual(manifest["version"], "0.13.0")
+
+
+if __name__ == "__main__":
+    unittest.main()
