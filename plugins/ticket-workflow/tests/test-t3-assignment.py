@@ -50,6 +50,8 @@ class Assignment(unittest.TestCase):
         matches = all(current.get(key) and current[key] == original.get(key)
                       for applies, fields in self.rows("Applies to")
                       if applies in ("both", source, current["role"]) for key in fields.split())
+        if current.get("delivery") == "landing":
+            matches = matches and current["harness"] in ("claude", "codex") and current["environmentId"] == "local"
         binding = "verified" if matches and current["active"] else "lost"
         facts = [source, current["role"], binding, current.get("delivery"), operation]
         for *conditions, result in self.rows("Source"):
@@ -74,6 +76,15 @@ class Assignment(unittest.TestCase):
         local = dict(owner, delivery="local", scope="stop before push")
         self.assertEqual(self.decide(local, local, "local"), "local")
         self.assertEqual(self.decide(local, local, "deliver"), "refuse")
+        landing = dict(owner, delivery="landing", scope="stay through approval and land")
+        self.assertEqual(self.decide(landing, landing, "land"), "land")
+        for bad in (dict(landing, harness="agy"), dict(landing, environmentId="remote")):
+            self.assertEqual(self.decide(bad, bad, "land"), "refuse")
+        for original, current in [(owner, owner), (owner, landing), (landing, owner),
+                                  (self.task, self.task), (landing, dict(landing, active=False))]:
+            self.assertEqual(self.decide(original, current, "land"), "refuse")
+        for op in ("merge", "close", "deliver"):
+            self.assertEqual(self.decide(landing, landing, op), "refuse")
         child = dict(self.task, delivery="draftPR", scope="implement, push and open draft")
         for assignment, op in [(owner, "deliver"), (child, "draftPR")]:
             self.assertEqual(self.decide(assignment, assignment, op), op)
