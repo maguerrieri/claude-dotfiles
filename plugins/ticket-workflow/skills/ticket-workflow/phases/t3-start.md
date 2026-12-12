@@ -259,7 +259,10 @@ verified **landing** fact, never infer it from a review or watch mode.
   For landing say when awaiting owner review, retain responsibility and
   wait with `until: merged`. If approval is impossible (shared account,
   opt-out), name the blocker and ask for direction. Never promise landing.
-- **Report** blockers with needed intervention. Retain responsibility
+- **Report** blockers with needed intervention. For review-only delivery
+  this is a final blocked hand-back. Release any owned watch and verify
+  absence before returning, even if GitHub is unavailable. A covered wait
+  above is interim. For landing retain responsibility
   and any valid watch until release. For a covered outstanding condition
   on landing use `until: merged` even while blocked. Report uncovered
   conditions explicitly. Never equate green CI with a review verdict.
@@ -282,12 +285,14 @@ after expected coverage, **absent** confirmed none. **Active** requires
 a matching live registration. Treat conflicts, an unknown prior result or
 unverifiable ownership as **uncertain**. Use this table for a required
 wait or **release**, including after transfer or an uncertain tool call.
+Release requires verified host ownership and coverage state. It does not
+depend on GitHub availability. Never resume work from release evidence.
 
 | Watch facts | Action |
 | --- | --- |
 | uncertain | gap |
-| owner swept release absent | done |
-| owner swept release lost | done |
+| owner release absent | done |
+| owner release lost | done |
 | unavailable | gap |
 | owner release active | unwatch |
 | owner swept active wrongMode | unwatch |
@@ -384,6 +389,7 @@ exact verified head on the chosen operation.
 
 | Merge facts | Action |
 | --- | --- |
+| single stacked | stop |
 | auto | stop |
 | stack | stop |
 | stacked pinned | shared |

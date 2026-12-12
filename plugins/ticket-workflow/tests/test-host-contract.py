@@ -196,6 +196,7 @@ class HostContract(unittest.TestCase):
             ("single equivalent pinned stack", "stop"),
             ("single equivalent", "stop"),
             ("stacked pinned", "shared"),
+            ("single stacked pinned equivalent", "stop"),
             ("stacked pinned stack", "stop"),
         ]:
             self.assertEqual(action("Merge facts", facts), result, facts)
@@ -222,6 +223,8 @@ class HostContract(unittest.TestCase):
             ("owner active release", "unwatch"),
             ("owner swept active wrongMode", "unwatch"),
             ("owner swept active release", "unwatch"),
+            ("owner active release", "unwatch"), ("owner absent release", "done"),
+            ("owner lost release", "done"),
             ("owner swept absent release", "done"),
             ("owner swept uncertain release", "gap"),
             ("owner swept lost release", "done"),
