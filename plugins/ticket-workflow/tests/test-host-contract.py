@@ -188,18 +188,73 @@ class HostContract(unittest.TestCase):
                         if line.startswith("    T3 issue report v1"))
         self.assertEqual(template.split(" | "), ["T3 issue report v1", "repository #issue",
                                                 "PR URL", "event", "SHA", "next action"])
-        inbox = []
-        for previous in ("new", "queued", "delivered"):
+        # A watch wake and a resume straddle the planner's processing turn.
+        inbox, dispositions = [], set()
+        for wake in ("self-merge", "duplicate", "resume"):
             event = decide(doc, "PR facts", {"merged", "closed", "approved"})
-            self.assertEqual(event, "merged")
-            action = decide(doc, "Delivery facts", {"verified", previous})
-            if action == "queue":
-                inbox.append((65, 481, event, "merge-sha"))
+            key = (65, 481, event, "merge-sha")
+            previous = "delivered" if key in dispositions else "queued" if key in inbox else "new"
+            if decide(doc, "Delivery facts", {"verified", previous}) == "queue":
+                inbox.append(key)
+            if wake == "duplicate":
+                for incoming in inbox:
+                    facts = {"sender", "intent", "current", "unseen"}
+                    if decide(doc, "Receipt facts", facts) == "record":
+                        dispositions.add(incoming)
         self.assertEqual(inbox, [(65, 481, "merged", "merge-sha")])
-        verified = {"sender", "current", "unseen"}
-        self.assertEqual(decide(doc, "Receipt facts", verified), "record")
-        for missing in verified:
-            self.assertEqual(decide(doc, "Receipt facts", verified - {missing}), "ignore")
+        self.assertEqual(dispositions, set(inbox))
+
+    def test_report_entry_and_receipt(self):
+        doc = (self.skill / "t3-return.md").read_text()
+        prefix = "T3 issue report v1 | "
+        self.assertIn(prefix, (self.skill / "SKILL.md").read_text())
+        for role, source, payload, expected in [
+            ("planner", "peer", prefix + "repo #65", "verify"),
+            ("planner", "user", prefix + "repo #65", "skip"),
+            ("implementer", "peer", prefix + "repo #65", "skip"),
+            ("planner", "peer", "quoted " + prefix, "skip"),
+            ("planner", "peer", "T3 issue report v10 | ", "skip"),
+        ]:
+            facts = {role, source}
+            if payload.startswith(prefix):
+                facts.add("prefix")
+            self.assertEqual(decide(doc, "Entry facts", facts), expected)
+
+        # A planner may run before the sender has saved the tool result.
+        for facts, expected in [
+            ("sender racing", "pending"),
+            ("sender intent current unseen", "record"),
+            ("sender intent current duplicate", "ignore"),
+            ("sender intent stale", "ignore"),
+            ("intent stale", "flag"),
+            ("sender duplicate", "flag"),
+            ("sender intent conflicting duplicate", "flag"),
+            ("sender intent unverified duplicate", "flag"),
+            ("sender intent unseen", "flag"),
+        ]:
+            self.assertEqual(decide(doc, "Receipt facts", facts.split()), expected, facts)
+
+    def test_release_and_recovery(self):
+        doc = (self.skill / "t3-return.md").read_text()
+        # Review handoff releases coverage even if the ready report is pending.
+        for facts, expected in [
+            ("ready", "ready"), ("ready cleanupFailed", "blocked"),
+            ("released", "none"), ("resumed merged cleanupFailed", "merged"),
+            ("resumed closed", "closed"),
+        ]:
+            self.assertEqual(decide(doc, "PR facts", facts.split()), expected, facts)
+        # An ended run with no receipt must never cause another send.
+        for facts, expected in [
+            ("verified new narrower", "local"),
+            ("verified new", "queue"),
+            ("verified queued", "retain"),
+            ("verified queued releasing", "surface"),
+            ("verified queued ended", "local"),
+            ("verified ended delivered", "retain"),
+            ("verified failed absent narrower", "local"),
+            ("verified failed absent safeRetry unknown", "local"),
+        ]:
+            self.assertEqual(decide(doc, "Delivery facts", facts.split()), expected, facts)
 
     def test_notification_failures(self):
         doc = (self.skill / "t3-return.md").read_text()
@@ -210,7 +265,8 @@ class HostContract(unittest.TestCase):
         for facts, result in [("new", "local"), ("verified unknown", "local"),
                               ("verified failed", "local"), ("verified queued", "retain"),
                               ("verified delivered", "retain"),
-                              ("verified failed absent", "queue"),
+                              ("verified failed absent", "local"),
+                              ("verified failed absent safeRetry", "queue"),
                               ("verified unknown absent", "local"),
                               ("verified unknown new", "local"),
                               ("verified conflicting failed absent", "local"),

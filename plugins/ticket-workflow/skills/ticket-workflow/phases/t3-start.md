@@ -56,6 +56,10 @@ and delivery checks at each actionable blocker, ready handoff and observed
 merge or closure before returning. Reconcile pending reports on resume
 and duplicate wakes without restarting released work. A reporting failure
 stays local and never changes watch ownership or delays required release.
+Review-only handoff still unwatches. There is no later merge or closure
+notification unless an authorized resume observes it and reporting
+permission still applies. Surface pending delivery and release failures
+at hand-back. Never keep or rearm a watch to complete a report.
 Delegates keep native task completion only.
 
 ## Bounded handoff within START
