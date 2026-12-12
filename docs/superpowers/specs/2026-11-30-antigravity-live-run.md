@@ -11,13 +11,14 @@ turns short (#417) and another that recorded such a turn as `result=ok` (#418). 
 fixes for both and with the global install, showed them fixed, SPAWN routing a unit from a
 harness line, and the child registering its own wait and handing back. It also found a
 spawner's turn-end wake held for two hours (#429, since fixed by PR #434). Run 3
-(2026-12-11, #398's live check), on the landed runner, showed the edge as local messages: the
+(2026-12-11, #398's live check), on PR #441's head over `main` (the landed edge plus #398's
+and #451's changes), showed the edge as local messages: the
 child's pings reached its spawner through `pr-notifier ping`, a spawner's line reached the
 child as a wake's text, and the owner's review and a reply in its thread each woke the
 handed-back child through its subscription. *What is left*, at the end, lists what no run
 exercised.
 
-**Since the runs** (2026-12-01 to 12-04): the code under these docs moved on, and dated notes below
+**Since the runs** (2026-12-01 to 12-04, between runs 2 and 3): the code under these docs moved on, and dated notes below
 mark where. In short: PR #388's local review is an additional, non-gating pass, whose
 Antigravity reviewer reports itself unavailable while any plugin is installed in `agy`'s
 config, and which a foreign child doesn't run; PR #434 fixed #429; the runner reads an
@@ -29,15 +30,15 @@ covers `status`, only `wait`, `unwait`, `subscribe`, `unsubscribe` and the child
 of 2026-12-01 (*What is left*, at the end).
 
 Two of the owner's decisions on 2026-12-04, and the planner's disposition beside them,
-changed what these runs exercised, and the record keeps what was observed:
+changed what runs 1 and 2 exercised, and the record keeps what was observed:
 
-- **The runner's allow list.** Both runs had the bare `command(gh)` rule beside
+- **The runner's allow list.** Runs 1 and 2 had the bare `command(gh)` rule beside
   `command(git)`. The runner now names the `gh` subcommands a ticket-workflow child runs
   (no merge, close, reopen or `gh pr review`), allows `gh api` only while #447's guard is
   installed and current, and has no bare `command(gh)`. So a `gh` call that matched a rule
-  in these runs may now go to `agy`'s reviewers, and until #447 lands a child can't reply
+  in runs 1 and 2 may now go to `agy`'s reviewers, and until #447 lands a child can't reply
   to or resolve a review bot's threads.
-- **The edge's messages.** In both runs the child's pings (`pushed:`, `done:`, `resumed:`,
+- **The edge's messages.** In runs 1 and 2 the child's pings (`pushed:`, `done:`, `resumed:`,
   `blocked:`) were comments on its PR, and the spawner's wakes down the edge carried no
   text. Now nothing on the edge goes to GitHub: a child pings with `pr-notifier ping`, which
   wakes the spawner and keeps the ping's text in the launch record (a relay withholds it),

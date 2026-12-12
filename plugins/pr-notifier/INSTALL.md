@@ -433,7 +433,9 @@ says what was tested and what wasn't.
    launch, the wakes, a wait, a raise on the child's PR), nor in #383's spike. (Since
    2026-12-04 a spawner's line to the child, such as a raise's `raise:` hint, goes down the
    edge as a `pr-notifier wake` with text, and a child's pings come back by `pr-notifier
-   ping`, both local: the runs didn't exercise those.) One refusal
+   ping`, both local. #397's runs predate those; in #398's run 3, on 2026-12-11, the
+   spawner's launch, its `wake` with text and its `antigravity status` reads all ran.) One
+   refusal
    comes from Claude Code itself, not from the config: a spawner in a worktree-isolated
    background session runs under its isolation guard. On Claude Code 2.1.335 that guard
    refused a launch whose name or prompt held "git" anywhere (`GitHub` and `digital`
