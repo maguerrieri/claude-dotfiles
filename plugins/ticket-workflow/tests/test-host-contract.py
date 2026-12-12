@@ -1,6 +1,8 @@
 """Exercise the installed decision tables with synthetic runtime facts, offline."""
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -18,16 +20,37 @@ class HostContract(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name) / "installed plugins"
+        self.root = Path(tmp.name) / "installed plugins" / "plugins"
         for name in (WORKFLOW, "spawn"):
             shutil.copytree(PLUGINS / name, self.root / name)
         self.plugin = self.root / WORKFLOW
         self.skill = self.plugin / "skills" / WORKFLOW
         self.contract = (self.skill / "host.md").read_text()
 
+    def test_generation(self):
+        script = Path(".github/scripts/generate-spawn-host.py")
+        generator = self.root.parent / script
+        generator.parent.mkdir(parents=True)
+        shutil.copy(PLUGINS.parent / script, generator)
+        command = [sys.executable, str(generator)]
+        output = self.root / "spawn/skills/spawn/host.md"
+        subprocess.run([*command, "--check"], check=True)
+        original = output.read_bytes()
+        self.assertTrue(original.endswith(self.contract.encode()))
+        for stale in (None, b"old copy"):
+            if stale is None:
+                output.unlink()
+            else:
+                output.write_bytes(stale)
+            check = subprocess.run([*command, "--check"], capture_output=True)
+            self.assertNotEqual(check.returncode, 0)
+            self.assertIn(str(script).encode(), check.stderr)
+            self.assertEqual(output.read_bytes() if output.exists() else None, stale)
+            subprocess.run(command, check=True)
+            self.assertEqual(output.read_bytes(), original)
+
     def test_entry(self):
         spawn = self.root / "spawn/skills/spawn"
-        self.assertEqual(self.contract, (spawn / "host.md").read_text())
         for entry in [*self.plugin.glob("skills/*/SKILL.md"), spawn / "SKILL.md"]:
             body = entry.read_text()
             if entry.parent in (self.skill, spawn):
