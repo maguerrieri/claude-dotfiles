@@ -97,6 +97,16 @@ permission. That write was intentionally untested. Standalone START, FINISH,
 epics, spawn, compound filing and manual role commands require Claude Code.
 The foreign implementer's own launch instructions still govern its START.
 
+### Claude Code inside T3
+
+This release changes which commands are available in T3. Earlier versions
+could enter the standalone Claude workflow there. Now only the read-only
+`start-ticket --check` probe and direct `make-ticket` filing are supported
+through these entries. START, FINISH, spawn, epics and manual role changes
+stop before side effects. This keeps a T3 thread from launching a second
+session tree or subscribing a second PR watcher through Claude Code.
+Standalone Claude Code, cloud and Projects retain their existing routes.
+
 ## Extending the host contract
 
 Edit only the [ticket-workflow host contract](../plugins/ticket-workflow/skills/ticket-workflow/host.md).

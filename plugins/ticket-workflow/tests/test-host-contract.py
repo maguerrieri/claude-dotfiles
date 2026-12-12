@@ -60,6 +60,9 @@ class HostContract(unittest.TestCase):
             else:
                 self.assertIn("../ticket-workflow/SKILL.md", body)
             self.assertNotIn("cache/*/ticket-workflow", body)
+            if entry.parent.name == "spawn-epic":
+                self.assertIn("P/scripts/role-marker.sh", body)
+                self.assertIn("P/scripts/launch-harness.sh", body)
             self.assertIn("T3", body)
 
     def test_identity(self):
@@ -86,7 +89,7 @@ class HostContract(unittest.TestCase):
         self.assertEqual(select("claude", CLAUDE_CODE_SESSION_ID="", CLAUDE_SESSION_ID="")[1], ())
         self.assertEqual(select("claude remote"), ("cloud", ("remote",), "Claude"))
         self.assertEqual(select("claude remote hearthbot"), ("projects", ("project",), "Projects"))
-        for signals in ("t3 codex", "t3 claude remote hearthbot", "t3 codex delegated"):
+        for signals in ("t3 codex", "t3 claude", "t3 claude remote hearthbot", "t3 codex delegated"):
             self.assertEqual(select(signals), ("t3", ("env", "thread"), "portable"))
         self.assertEqual(select("t3 codex", threadId=""), ("t3", (), "portable"))
         self.assertEqual(select("t3 codex", environmentId="")[1], ())
