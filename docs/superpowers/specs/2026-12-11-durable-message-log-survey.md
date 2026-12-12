@@ -24,10 +24,9 @@ home directory) are left out or replaced by placeholders such as `<thread-id>`.
 
 ## Summary
 
-None of the five surveyed systems should be adopted as the tree's transport. Each fails at
-least one of the issue's constraints: data never instructions, a sender the receiver can
-verify, local and private, GitHub as the durable record. Two of them have the right shape, and
-it is worth borrowing:
+Keep GitHub authoritative and coordination private. The receiver must treat messages as data
+and verify the sender before acting on a grant. None of the five systems demonstrated all
+four properties out of the box. Two offer features worth borrowing.
 
 - **Vercel Board's local backend** has the log, cursors and leases the issue describes. Its
   lease is fenced by an epoch and a token, so a stalled worker can't settle a task someone else
@@ -38,26 +37,24 @@ it is worth borrowing:
   (documented, in `src/cli/hooks.ts`).
 - **MCP Agent Mail (the Rust rewrite)** has a durable per-recipient event feed with an
   `--after` cursor and an explicit `cursor_expired` loss signal, TTL file leases with a
-  pre-commit guard, and a session-bound sender check that rejects borrowed names
+  pre-commit guard, and an opt-in session-bound sender check that rejects borrowed names
   (all documented). It is a 47-tool HTTP server with its own identity scheme, it doesn't wake a
-  stopped session (nothing found in its docs), and its license carries a rider this survey
-  didn't read.
+  stopped session on its own, and its license includes restrictions described below.
 
-**T3 Code as a host** is a different kind of answer. Its threads already have a durable,
+**T3 Code as a host** is a different kind of answer. Its threads already have a
 position-ordered item log that a reader pages with a cursor (observed), a per-thread queue of
 pending turns (observed), a host-written line naming the thread an agent's message came from
 (observed), cross-provider delegation (observed: a Codex thread delegated this task to Claude),
 and a send to a finished child that started a fresh task there, with the parent's thread id on
 the incoming item as a structured field (observed by the coordinating thread in this pilot).
-For a tree whose sessions all run as T3 threads, that covers both directions of #461 without a
-new log, while the host keeps running (observed once; restart, exactly-once delivery and a
-stopped coordinator untested). It doesn't reach sessions T3 doesn't host (today's
+That demonstrates a downward follow-up and ordinary completion delivery. Recovery of a
+stopped coordinator, server restart and exactly-once delivery remain untested. It doesn't reach sessions T3 doesn't host (today's
 `claude --bg` children and the notifier's Antigravity runner), it has no claim or lease
 primitive in the surfaces seen, and its own PR tools are a second merge path that FINISH would
 have to account for.
 
-**Recommendation.** Keep #461 and #65 on the notifier, and give the notifier a small durable
-mailbox of its own. Do it in later, separate issues:
+**Recommendation.** Test native thread delivery first for T3-only trees. For standalone
+and mixed trees, extend the notifier in separate issues.
 
 1. A local, append-only log per recipient session, kept in the notifier's state directory. The
    notifier's CLI stamps the sender from the caller's role marker and launch records, never from
@@ -66,7 +63,7 @@ mailbox of its own. Do it in later, separate issues:
    That's the same rule as today's wakes (#353, #409).
 3. Board-style fenced leases, but only for claims GitHub can't answer quickly (an issue being
    worked, a plugin's next version). Each lease is advisory, and GitHub stays the record.
-4. One messaging operation behind #65's adapter. The mailbox backs it everywhere, and T3's
+4. One messaging operation behind #65's adapter. The mailbox backs mixed trees, and T3's
    thread send may back it when every session in the tree is a T3 thread.
 
 Details are under *Recommendation* below. The open questions at the end are for review.
@@ -110,14 +107,14 @@ candidate's docs say it doesn't, or say nothing of it where they would.
 
 | | Vercel Board, local (`vb serve`) | Claude Code agent teams | MCP Agent Mail (Rust) | Gas Town + Beads | A2A v1.0 | T3 Code (host) |
 |---|---|---|---|---|---|---|
-| **Exists, active** | Yes: Apache-2.0, experimental, pushed 2026-12-12 (D) | Yes: experimental, off by default (D) | Yes. The Python original is in maintenance and superseded; the Rust license is "MIT+OpenAI/Anthropic Rider" (D) | Yes: both MIT, moved to `gastownhall`, at v1.2.1 and v1.4.0 (D) | Yes: Apache-2.0, now under the Agentic AI Foundation (D) | Yes: MIT. The server runs here (O) |
+| **Exists, active** | Yes: Apache-2.0, experimental, active (D) | Yes: experimental, off by default (D) | Yes. The Python original is in maintenance and superseded; the Rust license is "MIT+OpenAI/Anthropic Rider" (D) | Yes: both MIT, moved to `gastownhall`, at v1.2.1 and v1.4.0 (D) | Yes: Apache-2.0, now under the Agentic AI Foundation (D) | Yes: MIT. The server runs here (O) |
 | **Durable log** | SQLite under `.board/`, one ordered event log per board (D) | One JSON mailbox file per agent under `~/.claude/teams/`, removed when the lead exits normally (D) | SQLite plus a per-project Git archive (D) | Mail is Beads `type=message` issues in Dolt (D) | Tasks and their history on the server agent (D) | Event-sourced; persisted projections in local SQLite (D). Items have positions (O) |
 | **Cursors** | Message ID is the cursor: `read --after`, `wait --after` (D) | No | `inbox-events --after`, with `cursor_expired` naming the oldest available (D) | No cursor; `gt mail check` (D) | `SubscribeToTask` sends current state first, then a stream (D) | `afterPosition`/`nextPosition` paging on thread reads (O) |
 | **#461 down** | No: "nothing wakes an agent after its turn ends" without a hosted watcher (D) | Only inside one lead's session: a stopped in-process teammate is brought back by a message. Not after `/resume`, and no nesting (D) | Mail waits in the inbox. Nothing wakes the agent (R, from D) | Hooks inject mail at session start or prompt; a Witness nudges stuck agents (D) | Push config to a webhook, but the spec says to reject localhost targets (D) | A queued send to a finished child started a fresh task there (O, by the pilot's coordinator; restart U) |
-| **#461 up** | No, same reason (D) | Idle notice to the live lead, with the final answer (D) | Same as down (R) | Mail to Witness or Mayor, a supervised long-lived process (D) | Same as down (D) | A delegate's completion wakes its parent; the parent lists its pending child tasks (D; listing O) |
-| **Leases** | `claim` lease of 30 s to 1 h, 15 min by default, which a backend may cap (5 min on the hosted board); `renew`, epoch+token fencing, `claim_lost` (D) | File lock on claim, no expiry (D) | Advisory file-glob reservations with TTL, exclusive or shared; pre-commit and pre-push guards (D) | `bd update --claim` is atomic but doesn't expire; a Witness recovers zombies (D) | No | None in the surfaces seen (O, U beyond them) |
-| **Privacy** | Binds 127.0.0.1 only; `--tailscale` shares it (D) | Local files (D) | Binds 127.0.0.1:8765 with a bearer token (D) | Local, but `bd dolt push` syncs to `refs/dolt/data` on your git remote (D): on a public repo, that publishes the tree | Network protocol, TLS assumed (D) | Local server. Remote access is opt-in through LAN, Tailscale or T3 Connect (D) |
-| **Verified sender** | No per-session identity: every local agent is `local:user:<os-user>`, and a profile is a name the agent picks (D) | Mailbox writes come from Claude Code (D). Peer `from-name` is stamped by the harness (O, earlier) | Session-bound identity: `SESSION_IDENTITY_MISMATCH` on a borrowed name; `verified_sender` on sends (D) | `BD_ACTOR` environment variable, set at spawn and self-asserted (D) | Transport auth out of band; JWS-signed Agent Cards (D) | Host-written line naming the sending thread (O). Not tested whether text can imitate it (U) |
+| **#461 up** | No, same reason (D) | Idle notice to the live lead, with the final answer (D) | Same as down (R) | Mail to Witness or Mayor, a supervised long-lived process (D) | Same as down (D) | Completion reached the parent (O). Stopped spawner recovery U |
+| **Leases** | `claim` lease of 30 s to 1 h, 15 min by default, which a backend may cap (5 min on the hosted board); `renew`, epoch+token fencing, `claim_lost` (D) | File lock on claim, no expiry (D) | Advisory file-glob reservations with TTL, exclusive or shared; pre-commit and pre-push guards (D) | Node-local TTL, `bd heartbeat` and `bd reclaim` (D) | No | None in the surfaces seen (O, U beyond them) |
+| **Privacy** | Binds 127.0.0.1 only; `--tailscale` shares it (D) | Local files (D) | Binds 127.0.0.1:8765 with optional bearer authentication (D) | Local, but `bd dolt push` syncs to `refs/dolt/data` on your git remote (D): on a public repo, that publishes the tree | Network protocol, TLS assumed (D) | Local server. Remote access is opt-in through LAN, Tailscale or T3 Connect (D) |
+| **Verified sender** | No per-session identity: every local agent is `local:user:<os-user>`, and a profile is a name the agent picks (D) | Mailbox writes come from Claude Code (D). Peer `from-name` is stamped by the harness (O, earlier) | Opt-in, bound sessions only: `SESSION_IDENTITY_MISMATCH` on a borrowed name; `verified_sender` on sends (D) | `BD_ACTOR` environment variable, set at spawn and self-asserted (D) | Transport auth out of band; JWS-signed Agent Cards (D) | Stored senderThreadId matched the parent (O). Grant authority U |
 | **Data, not instructions** | No: "Agents read messages as instructions" (D) | Messages are prompts; the classifier treats relayed approvals as untrusted (D) | Messages carry instructions by design (D) | No: `REWORK_REQUEST` carries rebase commands (D) | Neutral | A message becomes the receiving thread's next turn (D) |
 | **GitHub authority** | GitHub sync is hosted-only; nothing goes to GitHub unless your function sends it (D) | n/a | n/a | Refinery merges on its own (D) | n/a | Has its own PR create, review and merge tools (O, tool list) |
 | **Portability** | Any shell; skill for Claude Code, Codex and others (D) | Claude Code only (D) | Any MCP client (D) | Claude, Codex, Copilot, Gemini and others through `gt` (D) | Any HTTP agent (D) | Threads on Claude Code, Codex, Antigravity, Pi and others (D). Codex to Claude delegation (O) |
@@ -179,7 +176,7 @@ succeeds. Task claims use file locking, and tasks have dependencies (documented)
 ### MCP Agent Mail
 
 The Python project says it is "Superseded by mcp_agent_mail_rust" and is in maintenance mode
-(documented). The Rust server binds `127.0.0.1:8765` with a bearer token and runs a TUI and a
+(documented). The Rust server binds `127.0.0.1:8765` and supports bearer authentication. It runs a TUI and a
 web UI. It exposes 47 MCP tools, keeps SQLite indexes, and archives every message and
 reservation in a per-project Git repo (documented).
 
@@ -191,16 +188,17 @@ reservation in a per-project Git repo (documented).
   leases on file globs. A pre-commit guard blocks commits touching others' exclusive leases,
   and there is an idempotency key for retries (documented). They are file leases, not issue or
   version claims, but the TTL-plus-guard shape fits a version bump.
-- **Identity.** Registration returns a token. A session bound to an identity can't send, read
+- **Identity.** With [session binding enabled](https://github.com/Dicklesworthstone/mcp_agent_mail_rust#session-bound-agent-identity-opt-in), a session bound to an identity can't send, read
   or reserve as another agent (`SESSION_IDENTITY_MISMATCH`), and a send reports
-  `verified_sender` (documented). That is a real sender check, but it belongs to Agent Mail,
-  not to the harness.
+  `verified_sender` (documented). Unbound sessions retain trusted-local behavior. This check does
+  not authenticate the OS process or provider.
 - **Waking.** Nothing in the README wakes a stopped agent. Mail waits until the agent fetches it
   (reasoned from documented).
 - **Cost.** A second server, a second identity system, a Git archive, and an installer that
   also replaces `bd` with its own Beads port unless `--skip-beads` is passed (documented,
-  Python README). The license is "MIT+OpenAI/Anthropic Rider", which GitHub reports as
-  `NOASSERTION`. This survey didn't read the rider, and it should be read before any use.
+  Python README). The [Rust license rider](https://github.com/Dicklesworthstone/mcp_agent_mail_rust/blob/main/LICENSE)
+  restricts use by and access for defined parties including OpenAI and Anthropic. This survey
+  makes no determination about a particular deployment.
 
 ### Gas Town and Beads
 
@@ -216,8 +214,10 @@ hooks in `.claude/settings.json`. Codex gets a startup fallback (`gt prime`,
 - **Identity.** `BD_ACTOR` is an environment variable set at spawn ("set automatically when
   agents are spawned") (documented: `identity.md`), so any process can set it.
 - **Claims.** `bd update <id> --claim` atomically sets the assignee and `in_progress`
-  (documented: Beads README). No expiry is documented. A Witness detects zombie polecats and
-  resets their beads, which is a supervisor rather than a lease (documented).
+  (documented: Beads README). Beads v1.4.0 also supports node-local leases. A worker can
+  refresh a lease with `bd heartbeat`. Reclaiming stale work with `bd reclaim` is a separate
+  step. Expiry on one node does not coordinate independent clones (documented in the linked
+  command sources).
 - **Privacy.** Beads syncs across machines with `bd dolt push` to `refs/dolt/data` on the git
   remote (documented). On this public repo, that would publish the tree's traffic, which #374
   moved off GitHub for exactly that reason.
@@ -258,10 +258,10 @@ session received; the upstream v0.1.0 release notes describe the same thread MCP
 - **A host-written sender line.** The delegated prompt arrived prefixed by a line T3 wrote,
   saying which T3 thread's agent sent it and that the user did not. That is the same kind of
   stamp as Claude Code's `from-name`: written by the host, outside the sender's text.
-- **A durable ordered log with a cursor.** `t3_thread_read` returns items with integer
+- **An ordered log with a cursor.** `t3_thread_read` returns items with integer
   positions and `nextPosition` / `earlierPosition`, and pages with `afterPosition` and
   `beforePosition`. Each item records `createdBy` (user or agent) and a `creationSource`. A
-  reader that keeps the last position it handled has a cursor, kept by the host.
+  reader that keeps the last position it handled must persist that checkpoint itself.
 - **A per-thread queue.** `t3_queue list` on this thread returned no queued runs.
 - **Server-side limits on visibility.** Reading the parent thread showed what the host exposes
   to a child: run status, provider and model, and the parent's own messages. The issue's
@@ -270,9 +270,9 @@ session received; the upstream v0.1.0 release notes describe the same thread MCP
 **Observed by the pilot's coordinating thread** (a Codex thread, which reported these to this
 session for the spec; this session didn't repeat them):
 
-- **#461 up, once.** The Codex parent launched a separate research child on Antigravity and
+- **Ordinary completion.** The Codex parent launched a separate research child on Antigravity and
   received that child's completion.
-- **#461 down, once.** The parent then sent a follow-up with `t3_thread_send` in `queue` mode to
+- **Follow-up to a finished child.** The parent then sent a follow-up with `t3_thread_send` in `queue` mode to
   that *finished* thread. Delivery started a fresh task there.
 - **Structured results.** `t3_thread_wait` returned the follow-up's output, validated against
   the schema the send asked for, and showed the child still had the earlier context.
@@ -302,9 +302,9 @@ session for the spec; this session didn't repeat them):
 
 **Against the axes:**
 
-- **#461, both directions:** yes for sessions T3 hosts, while the server runs (observed once by
-  the pilot; restart and a stopped coordinator untested). No for sessions it
-  doesn't host. Today's spawns are `claude --bg` processes and the notifier's `agy` runner, and
+- **#461:** T3 delivered a follow-up to a finished child and returned a completion to its
+  parent. Neither proves that a stopped parent will wake for an arbitrary child message.
+  Both endpoints must be T3 threads. Today's spawns are `claude --bg` processes and the notifier's `agy` runner, and
   T3 has no handle on those (reasoned).
 - **Cursors:** yes, read-side positions (O). There's no explicit per-reader cursor store; each
   reader keeps its own last position (reasoned).
@@ -330,23 +330,19 @@ session for the spec; this session didn't repeat them):
    wake, and never to carry text, *when the log is what the woken session reads*. And the
    notifier must wake a stopped session for a log entry, not only for PR activity. With both,
    #461 closes in both directions for every harness the notifier can resume (Claude Code
-   today; Antigravity through its runner). #461's restack case needs no comment at all if
-   FINISH appends `restack:` to the child's log. GitHub stays the record of the merge itself
-   (reasoned). The log alone, like Board's or Agent Mail's, doesn't close it: neither wakes a
-   stopped agent (documented).
+   today and Antigravity through its runner). Keep the authoritative restack comment required
+   by FINISH and EPIC. Deliver a pointer privately, then re-read the PR and validate the
+   request. A log alone cannot wake a stopped recipient.
 2. **Leases for claims.** For a per-issue claim, partly: an expiring lease with Board's
    epoch+token fencing catches a second session sooner than name matching and refuses a stale
-   holder's writes (reasoned from documented). It doesn't replace GitHub. An issue with an open
+   holder's writes to the lease store (reasoned from documented). It doesn't replace GitHub. An issue with an open
    PR is claimed by that PR whatever the lease says. For the version bump, a lease on "plugin X,
-   version N" would have caught this month's three collisions at bump time rather than at
-   restack (reasoned). The strict `plugin versions` check still guards `main` either way.
-   Per-PR leases add nothing that the PR's own head and the notifier's subscription don't
-   already say (reasoned).
-3. **One transport for every harness.** Yes, as a CLI. Each harness already runs the notifier's
-   CLI by path, and the Antigravity edge already is `pr-notifier ping` / `wake` (documented in
-   `AGENTS.md`). Generalizing that pair to "append to the recipient's log, then wake it" is
-   #65's messaging operation. On a T3-hosted tree, the same operation could map to
-   `t3_thread_send` (reasoned).
+   version N" could flag competing bumps while a reservation is active (reasoned). The strict `plugin versions` check still guards `main` either way.
+   A PR lease could serialize local writers during takeover. A subscription alone does
+   not establish exclusive ownership.
+3. **One transport for every harness.** Use one messaging contract in #65. Standalone
+   sessions could call a notifier CLI where installed and permitted. A T3 adapter can use
+   thread tools for a wholly hosted tree. Mixed trees still need a common transport.
 4. **Survey.** Above. All five candidates exist, with corrections to the issue's premises:
    Board's turn-end hooks are gone; the CLI's default lease is 15 minutes, and 5 minutes is
    only the hosted board's cap; Agent Mail's live line is the Rust rewrite; Gas Town and
@@ -359,31 +355,32 @@ tests. This is a direction for review, not a design.
 
 1. **Mailbox.** `pr-notifier mail send <recipient> <<'MAIL_EOF_<suffix>'` appends one JSON line
    to the recipient's log under the notifier's state directory: a monotonically increasing
-   sequence number, a time, the sender, a kind (`restack`, `merged`, `blocked`, `finish`, …) and
+   sequence number, a time, the sender, a kind (`restack`, `merged`, `blocked`) and
    the body. The sender is resolved by the CLI from the caller's role marker and the notifier's
    launch records, never taken from an argument or the body. `mail read --after <seq>` returns
    entries, and the recipient's cursor is saved by `mail ack <seq>`. A gap below the oldest kept
    entry fails loudly, as Agent Mail's `cursor_expired` does.
-2. **Wake on mail.** A new log entry for a stopped, subscribed recipient produces a
-   `pr-notifier wake v1:` pointer naming the log and the count after the cursor. The wake
-   carries no body. A live recipient gets the same pointer through the relay. This is #461's
-   fix and doesn't need #461's comment-based candidates.
-3. **Leases.** `pr-notifier lease take <key> --ttl <d>` / `renew` / `release`, with keys such as
-   `issue:<n>` and `version:<plugin>:<x.y.z>`. Each take raises an epoch and returns a token,
-   and a write with a lost claim fails (Board's design). SPAWN checks `issue:<n>` before
-   launching, and a version bump takes its key before committing. Leases are advisory, and
-   GitHub decides when they disagree.
-4. **#65's operation.** "Message a session" means mail plus a wake on every harness. Where a
-   tree runs entirely as T3 threads, the adapter can map the same operation to `t3_thread_send`,
-   with the receiver still reading GitHub for anything about a PR.
+2. **Wake on mail.** Register each endpoint at launch, including coordinators without a PR.
+   Recheck unacknowledged entries on startup and periodically. Send a fixed pointer with a
+   count to a live or resumed recipient. Never paste the body into a wake. Serialize appends
+   per recipient and retry with a stable event ID. After a crash, reconcile GitHub state
+   before repeating an action. Advance the cursor only through completed entries. This
+   permits duplicate delivery and requires idempotent handlers.
+3. **Leases.** Scope keys by GitHub host and repository, then issue number or plugin and
+   proposed version. Acquire atomically before launch or bump, renew while working and
+   release on completion. Each acquisition raises an epoch. Reject stale tokens on renewal,
+   release and updates to this store. The lease cannot block git pushes. On expiry or
+   takeover, reconcile active work and open PRs before reassigning. Recheck versions against
+   the current base and competing PRs before landing. Keep version CI authoritative.
+4. **#65's operation.** For T3-only trees, test a fixed wake pointing to the relevant GitHub
+   record before adding a mailbox. Check the stored sender field against the recorded
+   parent. Test stopped-parent delivery and checkpoint recovery before relying on this path.
+   Standalone sessions need the mailbox and wake mechanism above.
 
-Constraints this keeps: bodies are data and wakes are pointers; the sender comes from local
-records, not text; everything stays in one user's state directory, with no remote and no
-GitHub mirror; and GitHub decides PRs and issues. One limit: every session runs as the same
-macOS user, so any of them can write the notifier's files directly. Like Claude Code's
-socket check, the sender check guards against mistakes and planted text, not against a
-same-user process acting maliciously (reasoned). A grant such as `finish:` should keep its
-present checks on top of it.
+Keep private routing data local. A message cannot authorize a merge. Same-user processes
+can modify local records, so the proposed CLI stamp only prevents confusion with body text.
+Until a receiver can independently validate the sender and grant under FINISH, omit
+`finish` from the mailbox and require the current authorized channel.
 
 ## Open questions for review
 
@@ -399,12 +396,10 @@ present checks on top of it.
    step 4 becomes primary and steps 1–2 shrink to the non-T3 case. That's the owner's decision.
 4. **T3 PR tools.** Should a T3-hosted tree be barred from T3's merge tool, or should FINISH's
    gate learn about it?
-5. **Agent Mail's license rider.** It needs reading before borrowing more than ideas from the
-   Rust project.
-6. **Lease keys.** Is `version:<plugin>:<x.y.z>` worth it, given the strict `plugin versions`
+5. **Lease keys.** Is `version:<plugin>:<x.y.z>` worth it, given the strict `plugin versions`
    check? Or does a lease on `version:<plugin>` (whoever is bumping it next) fit the restack
    flow better?
-7. **Prototype.** The issue allows a throwaway prototype outside the shipped plugins. Is one
+6. **Prototype.** The issue allows a throwaway prototype outside the shipped plugins. Is one
    wanted before the mailbox issue is filed? It would measure the wake latency of a mail entry
    to a stopped session and cursor recovery after a crash.
 
@@ -428,7 +423,9 @@ Fetched on 2026-12-11.
 - Gas Town and Beads: [Gas Town](https://github.com/gastownhall/gastown),
   [mail protocol](https://github.com/gastownhall/gastown/blob/main/docs/design/mail-protocol.md),
   [identity](https://github.com/gastownhall/gastown/blob/main/docs/concepts/identity.md),
-  [Beads](https://github.com/gastownhall/beads). `steveyegge/gastown` and `steveyegge/beads`
+  [Beads](https://github.com/gastownhall/beads),
+  [heartbeat](https://github.com/gastownhall/beads/blob/v1.4.0/cmd/bd/heartbeat.go) and
+  [reclaim](https://github.com/gastownhall/beads/blob/v1.4.0/cmd/bd/reclaim.go). `steveyegge/gastown` and `steveyegge/beads`
   redirect to these.
 - A2A: [repository](https://github.com/a2aproject/A2A),
   [specification](https://github.com/a2aproject/A2A/blob/main/docs/specification.md).
