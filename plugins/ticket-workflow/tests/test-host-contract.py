@@ -159,8 +159,8 @@ class HostContract(unittest.TestCase):
             ("verified supervised landing", "stop"),
             ("verified delegate eligible landing", "stop"),
             ("verified supervised eligible landing reviewHandoff", "stop"),
-            ("verified supervised eligible landing localOnly", "stop"),
-            ("verified supervised eligible landing publishDraft", "stop"),
+            ("verified supervised eligible landing local", "stop"),
+            ("verified supervised eligible landing draftPR", "stop"),
         ]:
             self.assertEqual(decide(doc, "Assignment facts", facts.split()), expected, facts)
         for facts, expected in [
@@ -168,11 +168,18 @@ class HostContract(unittest.TestCase):
             ("ready candidate", "handoff"),
             ("landing checks", "until: merged"),
             ("landing review", "until: merged"),
+            ("landing ready reported", "until: merged"),
+            ("landing ready held candidate", "until: merged"),
+            ("landing ready reported candidate", "verify"),
             ("landing ready", "await owner"),
             ("landing ready candidate", "verify"),
             ("landing pending ready candidate", "until: merged"),
             ("landing terminal ready candidate", "release"),
             ("landing blocked ready candidate", "report"),
+            ("landing lost ready candidate", "verify"),
+            ("landing blocked waiting checks", "until: merged"),
+            ("blocked waiting checks", "until: checks"),
+            ("landing lost blocked checks", "report"),
             ("landing ready candidate review", "until: merged"),
         ]:
             self.assertEqual(decide(doc, "PR facts", facts.split()), expected, facts)
@@ -183,6 +190,15 @@ class HostContract(unittest.TestCase):
         def action(table, facts):
             return decide(doc, table, facts.split())
 
+        for facts, result in [
+            ("single equivalent pinned", "native"),
+            ("single equivalent pinned auto", "stop"),
+            ("single equivalent pinned stack", "stop"),
+            ("single equivalent", "stop"),
+            ("stacked pinned", "shared"),
+            ("stacked pinned stack", "stop"),
+        ]:
+            self.assertEqual(action("Merge facts", facts), result, facts)
         verified = "landing owner current clean ready gate pinned"
         self.assertEqual(action("Final facts", verified), "finish")
         for missing in verified.split():
@@ -203,6 +219,8 @@ class HostContract(unittest.TestCase):
         for facts, expected in [
             ("owner active", "reconcile"), ("swept absent", "reconcile"),
             ("owner swept unavailable", "gap"), ("owner swept uncertain", "gap"),
+            ("owner active release", "unwatch"),
+            ("owner swept active wrongMode", "unwatch"),
             ("owner swept active release", "unwatch"),
             ("owner swept absent release", "done"),
             ("owner swept uncertain release", "gap"),
@@ -234,9 +252,11 @@ class HostContract(unittest.TestCase):
         # A host may baseline existing events with no wake. Model both cases.
         turns = (["wake"] if catch_up else []) + ["resume", "duplicate"]
         for turn in turns:
-            pr = "landing ready"
+            pr = "landing ready reported"
             if "merged" in github:
                 pr += " terminal"
+            elif "answered" in github:
+                pr += " held"
             elif "approval" in github and "answered" not in github:
                 pr += " candidate"
             step = action("PR facts", pr)
@@ -250,7 +270,7 @@ class HostContract(unittest.TestCase):
             elif step == "release":
                 self.assertIn("merged", github)
             else:
-                self.assertEqual(step, "await owner")
+                self.assertEqual(step, "until: merged")
             if "merged" in github:
                 terminal = "landing merged"
                 if "cleaned" not in github:
@@ -258,6 +278,8 @@ class HostContract(unittest.TestCase):
                 if action("Terminal facts", terminal) == "complete":
                     effects.append((turn, "cleanup"))
                     github.append("cleaned")
+                    self.assertEqual(action("Watch facts", "owner active release"), "unwatch")
+                    self.assertEqual(action("Watch facts", "owner swept absent release"), "done")
             else:
                 self.assertEqual(action("Watch facts", "active owner swept"), "reuse")
         first = "wake" if catch_up else "resume"
@@ -396,7 +418,7 @@ class HostContract(unittest.TestCase):
     def test_capabilities(self):
         routes = {host: columns for host, *columns in rows(self.contract, "Host")}
         self.assertEqual(routes["t3"], ["context", "bounded delegation",
-                                       "task completion or verified reports", "foreground START"])
+                                       "task completion or verified reports", "foreground START and authorized landing"])
         self.assertIn("local, cloud, antigravity, t3", self.contract)
         backend = self.root / "spawn/skills/spawn/backends/t3.md"
         self.assertIn("delegate_task", backend.read_text())

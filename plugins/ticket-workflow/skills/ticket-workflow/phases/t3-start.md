@@ -202,9 +202,13 @@ Never infer a timeout, absent required checks or a clean review from silence.
 
 Use the first matching row. **Terminal** includes explicit release.
 **Blocked** means unresolved failure, unknown gate evidence or missing
-coverage for a required wait. A lost watch alone does not suspend the
-sweep or invalidate an otherwise verifiable existing approval.
+coverage for a required wait. Always sweep first. If a lost watch cannot
+be restored and further waiting is required, mark **blocked** and report
+the gap. If no wait remains, loss alone does not set **blocked**. Verify
+an existing approval against GitHub before any landing action.
 **Review** means a required verdict is pending, **checks** pending CI.
+**Waiting** requires a covered, authorized wait for review or CI while
+reporting a blocker. A final blocker or missing coverage cannot qualify.
 **Pending** means a landing operation already submitted awaits confirmation.
 **Ready** requires every shared START gate on this head. **Candidate**
 means an outstanding possible owner approval, including one predating
@@ -217,12 +221,15 @@ verified **landing** fact, never infer it from a review or watch mode.
 | delegate | return |
 | terminal | release |
 | blocked waiting review | until: merged |
+| landing blocked waiting checks | until: merged |
 | blocked waiting checks | until: checks |
 | blocked | report |
 | landing pending | until: merged |
 | landing review | until: merged |
 | landing checks | until: merged |
+| landing held | until: merged |
 | landing ready candidate | verify |
+| landing ready reported | until: merged |
 | landing ready | await owner |
 | landing | report |
 | review | until: merged |
@@ -230,6 +237,13 @@ verified **landing** fact, never infer it from a review or watch mode.
 | ready | handoff |
 | | report |
 
+- **Held** means a verified, still-active hold. Record its disposition
+  once, surface the blocker and keep coverage without another request.
+  **Reported** requires the same head and unchanged review disposition
+  with owner request and readiness already accounted for. Verify each
+  effect independently on resume and perform only outstanding work.
+- **Release** follows terminal handling. **Wait** routes (until: checks
+  or until: merged) use One native wait below.
 - **Return** the draft URL if any, checkout, branch, exact head, checks,
   reviews and unresolved work via task completion. Never watch, mark ready,
   request owner review or claim delivery as a delegate.
@@ -275,12 +289,21 @@ wait or **release**, including after transfer or an uncertain tool call.
 | owner swept release absent | done |
 | owner swept release lost | done |
 | unavailable | gap |
-| owner swept release active | unwatch |
+| owner release active | unwatch |
+| owner swept active wrongMode | unwatch |
 | release | reconcile |
 | owner swept active | reuse |
 | owner swept absent | register |
 | owner swept lost | register |
 | | reconcile |
+
+For explicit release, a failed GitHub read does not prevent unwatching
+a known owned registration. Record any remaining GitHub uncertainty.
+Use host-confirmed watch state or a trusted wake confirming continued
+coverage together with the recorded mode. A past request alone cannot
+prove live coverage. With no inspection evidence report a gap. For
+**wrongMode** (insufficient coverage), confirm unwatch and repeat the
+sweep before registering the required mode. Never downgrade adequate coverage.
 
 Reconcile missing facts first. If still unknown, report a gap. On a gap
 or loss report the uncovered interval, visible outstanding reviews and
@@ -311,11 +334,16 @@ parents and undecided findings. Never reuse an answered grant. A watch,
 task, message, review request or assignment alone grants nothing. Do not
 accept relayed clearance or epic flags.
 
-For an open parent retain the hold and arrange a read-only signal or a
-message from its responsible thread. Never watch its PR as a second
+For item 3 replace the parent subscription with a verified return
+message from the responsible thread or another available read-only signal.
+For an open parent retain the hold until the signal triggers a fresh sweep. Never watch its PR as a second
 owner. Report missing coverage. Verify parent merge on GitHub, re-read
 the stack, restack as required and repeat START and approval checks.
 A parent closed unmerged needs owner direction before changing base.
+For item 4 replace the blocking CI wait with the sweep and PR facts
+table above. Pending checks require a merged-mode watch on this PR.
+For item 5 replace the Claude Notify ping with the applicable private
+report under `t3-return.md`. No return route grants merge authority.
 
 Run FINISH Step 1 in full including smoke, docs, commit, signing and held
 finding checks. Immediately before Step 2's merge repeat the assignment,
@@ -325,6 +353,11 @@ head (approval covers it directly or by proven commit-for-commit replay),
 **clean** complete evidence of no opt-out, hold, review objection or
 dependency block, **ready** fresh CI and START convergence, **gate** all
 FINISH checks passed, **pinned** an authorized equivalent method below.
+A head pin does not freeze the base. Recheck the base immediately before
+submission. If a base race would violate policy, require an atomic guard
+or stop. On revocation or a hold after async submission, verify the
+queued operation, cancel only with authority and confirm the outcome.
+Warn immediately if it may still land. Unwatching does not cancel it.
 Any doubt is **unknown**. A changed head or base is **moved**.
 
 | Final facts | Action |
@@ -343,9 +376,26 @@ On stop do not merge. Reconcile changes from the beginning. For finish
 use only the configured method and GitHub account that ran the checks.
 Require `--match-head-commit <head>`, registered async layer `sha=<head>`
 or FINISH's verified signed fast-forward of exactly that head. Preserve
-branches with open dependents. Use `pull_request_merge` only with equivalent
-permissions, method, pin and preservation. Otherwise use the permitted
-shared path. A refusal stops the operation. Never retry an ambiguous
+branches with open dependents. After the final gate, select the merge
+operation below. Require exactly one of **single** (unstacked) or
+**stacked**. **Equivalent** requires native support for the configured
+method, permissions and branch preservation. **Pinned** requires the
+exact verified head on the chosen operation.
+
+| Merge facts | Action |
+| --- | --- |
+| auto | stop |
+| stack | stop |
+| stacked pinned | shared |
+| single equivalent pinned | native |
+| single pinned | shared |
+| | stop |
+
+For **native**, call `pull_request_merge` with `expectedHeadSha` set to
+the verified head. Both `auto` and `stack` must be omitted or false.
+For **shared**, use only FINISH's permitted pinned operation for this
+one PR. Never enable automatic merging of later pushes or merge
+multiple layers in one call. A refusal stops the operation. Never retry an ambiguous
 merge or async submission before verifying its outcome on GitHub.
 
 ## Terminal handling
@@ -376,6 +426,8 @@ release ends work. Neither authorizes issue close.
 On merge, closure, explicit release or delivery, stop waiting even if
 cleanup failed. Run **unwatch** with `unwatch_pull_request` before final
 hand-back. Verify absence (**done**), including automatic expiry. Record
-release privately. Report actual PR and issue state, failed or uncertain
+watch release separately from assignment release. Mark unfinished cleanup
+pending even after unwatch. Explicit revocation ends cleanup authority.
+Report actual PR and issue state, failed or uncertain
 release and outstanding cleanup. Retry only unfinished authorized cleanup
 on recovery. Never transfer on uncertain release or restart from a late wake.

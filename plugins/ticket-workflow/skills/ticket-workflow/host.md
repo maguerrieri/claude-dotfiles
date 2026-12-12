@@ -1,4 +1,4 @@
-# Workflow host contract v3
+# Workflow host contract v4
 
 Apply these tables at entry and on resume, before any session command.
 Keep the result private to the assignment. This is a skill reference.
@@ -142,7 +142,7 @@ operations by name with the missing capability before dependent effects.
 | cloud | Claude hooks | cloud | unsupported | cloud waits |
 | projects | none | project chat | thread | harness |
 | runner | foreign charter | unsupported | runner | runner waits |
-| t3 | context | bounded delegation | task completion or verified reports | foreground START |
+| t3 | context | bounded delegation | task completion or verified reports | foreground START and authorized landing |
 | standalone | context | unsupported | unsupported | unsupported |
 | unknown | context | unsupported | unsupported | unsupported |
 

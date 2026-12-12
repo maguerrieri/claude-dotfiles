@@ -196,8 +196,10 @@ and transfer. Live catch-up, stacked waits and recovery remain unverified.
 For an independently authorized launch, the planner and issue thread can
 arrange [private milestone reports](../plugins/ticket-workflow/skills/ticket-workflow/t3-return.md)
 at launch. Both must recover the original host records before use. The
-issue thread keeps its watch and reports blockers, review readiness and
-observed merge or closure. Missing evidence leaves the report local.
+issue thread reports blockers and review readiness. Only a landing
+assignment keeps its watch through approval. After review-only handoff
+a later merge or closure needs a separate resume for the issue thread
+to observe and report it. Missing evidence leaves the report local.
 Delegated work continues to use native completion. Live delivery remains
 to be verified.
 

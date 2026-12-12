@@ -66,7 +66,8 @@ Only a foreground implementer assigned through review handoff can use
 explicitly assigned by the user here to stay through approval and land
 this issue's PR, with the required FINISH effects in scope. Verify local
 Codex or Claude Code, excluding cloud, Projects and foreign runners.
-Unknown eligibility fails verification. This endpoint permits evaluating
+For landing, verified requires local execution in this environment.
+A linked remote environment or unknown eligibility fails verification. This endpoint permits evaluating
 a grant, never supplies one. Reject unknown or conflicting assignments and any later increase
 in authority. A planner has no implementation delivery target.
 
