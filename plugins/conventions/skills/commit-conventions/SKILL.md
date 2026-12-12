@@ -43,6 +43,9 @@ Include when applicable, in this order, comma-or-semicolon separated:
      `Claude Code + Fable 5`, `Claude Code + Opus 4.8`
    - Copilot is vendor-agnostic, so the vendor is needed:
      `Copilot + Claude Fable 5`, `Copilot + GPT-5.6 Sol`
+   - Antigravity can drive models from multiple vendors, so include the model
+     family and omit reasoning effort:
+     `Antigravity + Gemini 4 Neon`, `Antigravity + Claude Fable 5`
    - Codex under the `gpt-5.6-sol` model uses `Codex + GPT-5.6 Sol`.
 
    **This holds in every harness.** Some (Claude Code on the web, Claude
@@ -65,6 +68,7 @@ Optional for tiny commits where the description carries it.
 [PROJ-123] (CRC; Claude Code + Fable 5) Fix null check per review
 [#42] (Copilot + Claude Fable 5) clubs: Cache member stats
 [#70] (Codex + GPT-5.6 Sol) conventions: Preserve exact model attribution
+[#450] (Antigravity + Gemini 4 Neon) conventions: Add Antigravity flag
 [PROJ-123] Fix typo in config
 ```
 
