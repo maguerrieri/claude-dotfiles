@@ -17,6 +17,7 @@ on:
       - "plugins/pr-notifier/lib/**"
       - "plugins/pr-notifier/scripts/agy-runner.sh"
       - "plugins/pr-notifier/README.md"
+      - ".github/scripts/generate-spawn-host.py"
       - ".github/workflows/ticket-workflow-ci.yml"
   pull_request:
     paths:
@@ -34,6 +35,7 @@ on:
       - "plugins/pr-notifier/lib/**"
       - "plugins/pr-notifier/scripts/agy-runner.sh"
       - "plugins/pr-notifier/README.md"
+      - ".github/scripts/generate-spawn-host.py"
       - ".github/workflows/ticket-workflow-ci.yml"
 
 jobs:

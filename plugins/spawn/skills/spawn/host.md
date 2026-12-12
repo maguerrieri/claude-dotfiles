@@ -1,3 +1,5 @@
+<!-- Generated from plugins/ticket-workflow/skills/ticket-workflow/host.md by python3 .github/scripts/generate-spawn-host.py. -->
+
 # Workflow host contract v1
 
 Apply these tables at entry and on resume, before any session command.

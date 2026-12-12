@@ -99,12 +99,19 @@ The foreign implementer's own launch instructions still govern its START.
 
 ## Extending the host contract
 
-The workflow [host reference](../plugins/ticket-workflow/skills/ticket-workflow/host.md)
-and [spawn's copy](../plugins/spawn/skills/spawn/host.md) ship together as
-v1. Each plugin needs to work from its own installation, including standalone
-spawn and the workflow's read-only check without spawn. The two files are
-identical and CI checks them for drift. Update both when changing a table.
-No extra runtime, provider setting or installation is needed to read them.
+Edit only the [ticket-workflow host contract](../plugins/ticket-workflow/skills/ticket-workflow/host.md).
+Regenerate [spawn's packaged copy](../plugins/spawn/skills/spawn/host.md)
+from the repository root and commit both files together.
+
+```sh
+python3 .github/scripts/generate-spawn-host.py
+```
+
+The generator adds a source notice and copies the contract verbatim.
+Use `--check` to verify it without writing. CI runs this check in the
+installation fixtures. Each plugin still works from its own installation,
+including standalone spawn and the workflow's read-only check without spawn.
+Generation requires no changes to live installations.
 
 For example, in a T3 thread running Claude Code, select the first row even
 if the shell holds a local session ID. Resolve the charter relative to the
