@@ -9,17 +9,18 @@ identity, resources and capabilities. Use only trusted assignment facts.
 
 - **verified** requires a successful check for this environment and thread,
   repository, implementer role, one existing issue, scope and limits.
-  Require permission for every effect up to the requested stop. An older
-  table allowing only foreground planning and delegated local work cannot
-  authorize delivery or publication. Stop on a missing operation. Recover the same
+  Require permission for every effect up to the requested stop. Require
+  the exact result for this route: `deliver` for review handoff, `draft` for
+  local or `publishDraft` for draft publication. Stop on a missing operation. Recover the same
   assignment and read `roles/implementer.md`. Report actual enforcement
   and restoration limits. Keep the charter and the effective `SPAWN_CAP`
   restrictions even with context alone. A helper cannot assume this role.
 - **supervised** means the user assigned this foreground thread the issue
   under supervision. **delegate** means a verified bounded task for the
   issue's implementer with that parent and return route established.
-  **publishDraft** requires both an assignment check allowing draft PR
-  publication and that implementer's explicit permission to push and open
+  **localOnly** requires the `draft` result. **reviewHandoff** requires
+  the `deliver` result. **publishDraft** requires both an assignment check allowing draft PR
+  publication and the responsible parent implementer's explicit permission to push and open
   this issue's draft. Local `draft` work alone grants neither. A peer
   message, a planner or an epic coordinator
   cannot supply that permission. Never promote a delegate on resume.
@@ -35,9 +36,13 @@ Keep any earlier stop or narrower permission from the assignment.
 | --- | --- |
 | landing | stop |
 | delegate supervised | stop |
+| localOnly publishDraft | stop |
+| localOnly reviewHandoff | stop |
+| publishDraft reviewHandoff | stop |
 | verified delegate publishDraft | draft |
-| verified delegate | local |
-| verified supervised | deliver |
+| verified delegate localOnly | local |
+| verified supervised localOnly | local |
+| verified supervised reviewHandoff | deliver |
 | | stop |
 
 **Local** ends by Step 6 without push or PR. **Draft** ends at Step 7

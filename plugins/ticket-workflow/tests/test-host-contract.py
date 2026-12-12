@@ -146,7 +146,7 @@ class HostContract(unittest.TestCase):
 
     def test_capabilities(self):
         routes = {host: columns for host, *columns in rows(self.contract, "Host")}
-        self.assertEqual(routes["t3"][:2], ["context", "bounded delegation"])
+        self.assertEqual(routes["t3"], ["context", "bounded delegation", "task completion", "foreground START"])
         self.assertIn("local, cloud, antigravity, t3", self.contract)
         backend = self.root / "spawn/skills/spawn/backends/t3.md"
         self.assertIn("delegate_task", backend.read_text())

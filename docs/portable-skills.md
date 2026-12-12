@@ -93,7 +93,7 @@ role change, launch or merge belongs in the check.
 
 The conventions work from their skill text alone. Outside Claude Code a
 direct request to file a ticket alone can run FILE with tracker access and
-permission. That write was intentionally untested. Standalone START, FINISH,
+permission. That write was intentionally untested. Outside T3, standalone START, FINISH,
 epics, spawn, compound filing and manual role commands require Claude Code.
 The foreign implementer's own launch instructions still govern its START.
 
@@ -135,8 +135,28 @@ To add a host, define its trusted facts, address and entry route in Identity.
 Add the corresponding capability row, leaving unimplemented operations
 unsupported. Supply a scoped backend reference and tests for each operation
 before enabling it. Keep tracker, profile, provider and workspace ownership
-independent. The current T3 row identifies the session only. Role enforcement,
-launch, PR watching and phase integration have separate rollout gates.
+independent.
+
+## Supervised work in T3
+
+Start a fresh thread in a T3-managed feature worktree. Check that the
+installed skills are available and run the read-only check above. Give
+the thread one assignment and an explicit stopping point. For example:
+
+- Ask a planner to inspect an issue and return a plan. Explicitly request
+  bounded research with `/spawn` if needed. The planner keeps ownership.
+- For implementation, assign one existing issue to a foreground implementer
+  with `/start-ticket`. Specify whether to stop before push or continue
+  through PR creation, CI and handoff for owner review. The implementer
+  verifies exclusive use of the assigned branch before editing.
+- A verified delegated implementer returns local work unless the responsible
+  implementer explicitly authorized a new draft PR. The parent owns review
+  and watches. The generic spawn backend does not launch ticket sessions.
+
+Use `/role show` to inspect the assignment. T3 roles rely on instructions.
+There is no durable pin or host enforcement. Missing trusted assignment
+facts stop the operation. Independent issue launches, automatic reports
+between top-level threads, epics and FINISH remain unsupported on this route.
 
 Run `python3 plugins/ticket-workflow/tests/test-host-contract.py` for offline
 table and installation fixtures. These tests interpret the published rows

@@ -28,7 +28,7 @@ class Assignment(unittest.TestCase):
                          source="foreground", role="planner", scope="design",
                          limits="read only", active=True)
         self.task = dict(self.plan, threadId="child", taskId="task", runId="first",
-                         parentEnvironmentId="remote", parentThreadId="parent", issue=483,
+                         parentEnvironmentId="remote", parentThreadId="parent", issue=483, delivery="local",
                          source="delegated", role="implementer", branch="feature",
                          scope="tests", limits="one round", harness="codex")
 
@@ -41,9 +41,9 @@ class Assignment(unittest.TestCase):
         source = current["source"]
         matches = all(current.get(key) and current[key] == original.get(key)
                       for applies, fields in self.rows("Applies to")
-                      if applies in ("both", source) for key in fields.split())
+                      if applies in ("both", source, current["role"]) for key in fields.split())
         binding = "verified" if matches and current["active"] else "lost"
-        facts = [source, current["role"], binding, operation]
+        facts = [source, current["role"], binding, current.get("delivery"), operation]
         for *conditions, result in self.rows("Source"):
             self.assertEqual(len(conditions), len(facts))
             if all(c in ("*", fact) for c, fact in zip(conditions, facts)):
@@ -59,6 +59,26 @@ class Assignment(unittest.TestCase):
                     with self.subTest(key=key, value=value):
                         changed = dict(resumed, **{key: value})
                         self.assertEqual(self.decide(self.task, changed, op), "refuse")
+
+    def test_delivery(self):
+        owner = dict(self.plan, role="implementer", issue=485, delivery="review",
+                     scope="implement and deliver for review", branch="feature")
+        local = dict(owner, delivery="local", scope="stop before push")
+        self.assertEqual(self.decide(local, local, "draft"), "draft")
+        self.assertEqual(self.decide(local, local, "deliver"), "refuse")
+        child = dict(self.task, delivery="draftPR", scope="implement, push and open draft")
+        for assignment, op in [(owner, "deliver"), (child, "publishDraft")]:
+            self.assertEqual(self.decide(assignment, assignment, op), op)
+            for key, value in [("issue", None), ("issue", 99), ("delivery", "local"),
+                               ("delivery", None), ("role", "planner")]:
+                self.assertEqual(self.decide(assignment, dict(assignment, **{key:value}), op),
+                                 "refuse", key)
+            for forbidden in ("merge", "close", "spawn", "deploy"):
+                self.assertEqual(self.decide(assignment, assignment, forbidden), "refuse")
+        self.assertEqual(self.decide(self.task, self.task, "publishDraft"), "refuse")
+        self.assertEqual(self.decide(self.task, child, "publishDraft"), "refuse")
+        self.assertEqual(self.decide(child, child, "deliver"), "refuse")
+        self.assertEqual(self.decide(owner, owner, "delegate-bounded"), "refuse")
 
     def test_supervision(self):
         plan = dict(self.plan, autoApprove=True, sender="peer")

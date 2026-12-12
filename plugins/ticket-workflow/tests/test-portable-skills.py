@@ -39,11 +39,17 @@ def check_t3_start(skill, portable):
 
     for facts, expected in [
         ("supervised", "stop"), ("verified", "stop"), ("", "stop"),
-        ("verified supervised", "deliver"), ("verified delegate", "local"),
-        ("verified delegate draft", "local"), ("delegate publishDraft", "stop"),
+        ("verified supervised localOnly", "local"),
+        ("verified supervised", "stop"), ("verified delegate", "stop"),
+        ("verified supervised reviewHandoff", "deliver"),
+        ("verified delegate localOnly", "local"),
+        ("verified delegate localOnly publishDraft", "stop"),
+        ("verified supervised localOnly reviewHandoff", "stop"),
+        ("verified delegate reviewHandoff", "stop"),
+        ("verified delegate draft", "stop"), ("delegate publishDraft", "stop"),
         ("verified delegate publishDraft", "draft"),
         ("verified delegate supervised publishDraft", "stop"),
-        ("verified supervised landing", "stop"), ("verified delegate landing publishDraft", "stop"),
+        ("verified supervised reviewHandoff landing", "stop"), ("verified delegate landing publishDraft", "stop"),
     ]:
         assert select("Assignment facts", facts) == expected, facts
     for facts, expected in [
