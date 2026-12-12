@@ -99,12 +99,13 @@ The foreign implementer's own launch instructions still govern its START.
 
 ### Claude Code inside T3
 
-This release changes which commands are available in T3. Earlier versions
-could enter the standalone Claude workflow there. Now only the read-only
-`start-ticket --check` probe and direct `make-ticket` filing are supported
-through these entries. START, FINISH, spawn, epics and manual role changes
-stop before side effects. This keeps a T3 thread from launching a second
-session tree or subscribing a second PR watcher through Claude Code.
+Claude Code in a T3 thread follows the T3 route. The read-only
+`start-ticket --check` probe and direct `make-ticket` filing remain
+available. See *Supervised work in T3* below for single-issue START,
+bounded delegation and role inspection. FINISH, epic launches and role
+changes still stop before side effects. This keeps a T3 thread from
+launching a second session tree or subscribing a second PR watcher
+through Claude Code.
 Standalone Claude Code, cloud and Projects retain their existing routes.
 
 ## Extending the host contract
