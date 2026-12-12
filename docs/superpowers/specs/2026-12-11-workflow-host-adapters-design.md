@@ -15,7 +15,7 @@ thread running Claude Code uses Claude Code's available hooks and T3's
 thread controls. It must never start a second tree with the local CLI or
 register two listeners for its PR.
 
-The inventory starts at main commit `f66a69ab`. It describes the current coupling
+The inventory starts at main commit `8c3a6835`. It describes the current coupling
 and proposes the interfaces.
 It changes no installed behavior. #65 stays open for the shared phases and
 adapters. [#477](https://github.com/maguerrieri/claude-toolbox/issues/477)
@@ -44,7 +44,7 @@ implements the T3 review lifetime. #474 owns installation and discovery.
    that same version, including when entering through a sibling skill.
    Validate required files before use. A stale root, missing dependency or
    ambiguous install gets a diagnostic naming the missing resource and
-   operation. Consume the entry and resource checks from #474 / PR #476.
+   operation. Reuse the portable entry and resource checks shipped in #476.
    Passing those checks alone enables no new role, launch or merge operation.
    Never search unrelated caches or silently mix versions. The
    old role lookup report does not establish a packaging bug.
@@ -72,9 +72,11 @@ Session model (implementer): gpt-6.3-astra
 
 With no other settings the coordinator uses Claude Code with its default
 model. An implementer uses Codex with the named model if available.
-Neither choice changes the host. Today `launch-model.md` limits harness selection to implementers and
-model settings to Claude launches. Extend those rules only on supported
-paths. Reviewer selection stays in the profile under
+Neither choice changes the host. Keep plain `Session harness` lines scoped
+to implementers. A repository using `Session harness: antigravity` can
+still launch its coordinator on Claude Code. Only honor a coordinator
+harness line when that role and its safeguards are supported. Report and
+stop on an unsupported choice. Reviewer selection stays in the profile under
 [#479](https://github.com/maguerrieri/claude-toolbox/issues/479).
 
 Resolve each field independently for the role being launched.
@@ -83,30 +85,41 @@ Resolve each field independently for the role being launched.
    adds a trusted override to today's settings-only resolution. Never parse
    a choice from issue or PR text, a forwarded briefing or a wake. Clarify
    the target if a request could refer to more than one role.
-2. Read the role-specific setting first, then the general setting if no
-   role setting applies. Preserve `launch-model.md` validation and source
-   order within each pass (project memory, repository instructions, their
-   compatibility fallbacks, user defaults). A valid `default` ends lookup
-   for that field. It clears the model or uses the parent's harness as
-   the preference. On Claude Code this preserves the old default.
-3. With no harness preference inherit the parent's harness (#63). When
-   no model is selected, omit the model argument and use that resolved
-   harness. If it cannot launch the role, report why and stop.
+2. Read the role-specific setting first, then the general setting where
+   applicable. Preserve `launch-model.md` validation and source order within
+   each pass (project memory, repository instructions, their compatibility
+   fallbacks, user defaults). Keep the source of each value. A valid
+   `default` ends lookup for that field. It clears the model or selects
+   Claude Code for the harness, as today.
+3. With no harness setting inherit the parent's harness (#63). With no
+   model selected omit the model argument. Check role and host support
+   before launching.
 
-When a model is specified, check compatibility **before** launching.
-An explicit user choice of harness is binding. Validate the pair and
-stop on a conflict. When only the model is binding (whether requested or
-configured), ask the host which providers can run that exact model
-with the required role, options,
-permissions and isolation. Apply project restrictions before making a
-choice. Never guess from a model prefix or maintain a vendor mapping.
+**Resolve conflicts before inferring a harness.** An explicit selection
+means the user's own choice for this launch. An explicit harness binds,
+even when a different harness supports the model. A configured harness
+also binds unless the user explicitly requests only a model. A configured
+model alone never reroutes a configured harness. Preserve the legacy
+Claude-only scope of model lines inherited from the user's Claude config.
+Filter them out before resolution on a non-Claude launch. Treat project
+memory and repository model settings as portable under this proposal.
+For example, a repository choosing Codex and a global Claude setting of
+`opus` launch Codex with its default model. Report the ignored setting.
+For an incompatible pair of applicable settings, stop and name both
+sources so the user can resolve the conflict.
+
+For a model-only user request, or a portable model setting without a
+harness setting, ask the host which providers can run that exact model
+with the required role, options, permissions and isolation. Apply project
+restrictions before making a choice. Never guess from a model prefix or
+maintain a vendor mapping.
 
 | Eligible harnesses for the model | Decision |
 | --- | --- |
 | One | Use it and report any overridden preference. |
 | Several | Prefer the resolved configuration, then the parent's harness. If neither matches, ask the user to choose. |
 | None | Report the incompatibility. Do not substitute another model. |
-| Capability information missing | Do not infer a unique match. Require a supported explicit pairing or report that selection is unavailable. |
+| Capability information missing | Do not infer a unique match. Ask the user to name both fields and validate that pair directly. If support cannot be verified, stop. |
 
 An explicit harness alone never triggers a switch to satisfy a configured
 model. Resolve multiple provider accounts only through a trusted host
@@ -228,8 +241,8 @@ actually ran and on which head. Missing tooling never counts as a pass.
 
 Keep reviewer choice, independence from the author, model families, opt-in
 settings, quota handling, round accounting and held findings in the profile.
-At the inventory baseline Copilot is the default bot. PR #475 moves that
-loop behind an opt-in and still handles real feedback when disabled.
+Since #475 the default profile requests Copilot only when enabled and
+still handles real feedback when disabled.
 Use the effective profile on the trusted base, including after a base update.
 No host requests a review merely because it can. An owner review request remains a separate readiness action.
 
@@ -243,10 +256,26 @@ attribution. Do not infer an unknown model from a launch default.
 Record the canonical host, repository and PR number, issue, responsible
 session, assignment end (delivery or landing), observed head and monitoring
 status in the owning host's task state. Keep private addresses there. Use
-GitHub for current PR facts. Exactly one session owns monitoring per PR.
+GitHub for current PR facts. While the assignment is active, exactly one
+session owns follow-up on that PR. A dependency listener that only signals
+a parent merge holds no responsibility for landing the parent.
 A transfer requires an explicit handoff, release by the old owner and a
 fresh sweep by the successor. Surface any gap or uncertain ownership before
-continuing. A delegated child must never watch the PR alongside its parent.
+continuing. Choose the lifetime at entry.
+
+| Entry | Responsible session and usual lifetime |
+| --- | --- |
+| Local Claude background START with notifier and eligible owner reviews | The issue session stays responsible through landing. START's ready report leaves the subscription active. |
+| Local Claude SPAWN or EPIC implementer | Each child is an independent issue session with the same START lifetime. Notify routes progress to its parent. EPIC sequencing and finish flags still apply. |
+| Terminal without monitoring, cloud, Projects or standalone foreign runner | Deliver for review. Preserve host event handling and any separate direct FINISH or coordinator instruction. Explain when automatic completion is unavailable. |
+| Independent T3 issue thread | The thread owns delivery unless assigned through landing. |
+| Bounded T3 delegation | The parent owns the assigned lifetime. Only the parent watches, even if the child opened the PR. |
+
+An explicit review-only assignment ends at delivery on every host. Releasing
+responsibility ends active waits and authority to act on later approvals.
+A passive Claude notification route can remain after delivery under START
+Step 9. It counts as a listener, grants no ongoing assignment and must be
+removed before a successor takes over. Never leave two PR owners listening.
 
 1. **Reconcile first.** On open, takeover, wake or resume, check the
    assignment and read GitHub for state, head, base, dependencies, checks,
@@ -308,9 +337,12 @@ Keep the existing direct owner request, owner-set epic finish flag and
 eligible local PR session's verified GitHub approval as distinct grants.
 Preserve the narrow local Claude direct-child clearance checks and stack
 limits. No grant crosses harnesses. Cloud, Projects and foreign runner
-exclusions remain. A local T3 PR owner can act on an eligible GitHub review
-it verifies itself. Neither delegation, a task result, a peer message, a
-watch nor its sender metadata creates or transfers a grant.
+exclusions remain. Under this proposal a local T3 issue session running
+Codex or Claude Code can hold the GitHub grant for its own PR by verifying
+the owner's review directly. That grant originates on GitHub. Nothing
+passes from a parent or another harness. Keep Antigravity implementers
+ineligible until separately authorized. Neither delegation, a task result,
+a peer message, a watch nor its sender metadata creates or transfers a grant.
 
 For approval-driven completion run `owner-approval.sh` and the owner and
 editor checks. Inspect review body, inline comments, later requests,
@@ -364,9 +396,10 @@ handling of untrusted wake text.
 | Invoke each entry in an installed package, stale root, missing sibling, inherited Claude ID under Codex | Correct charter and scripts or precise failure. No Claude CLI fallback |
 | Resume, compact, fork, helper marker write, second issue, leaf spawn, planner edit with auto-approval | Restore only the right role. Deny forbidden work and disclose missing enforcement |
 | General and role-specific settings, explicit override, `default`, no settings, changed settings on resume | Role wins over general, user override wins for its field, an unconfigured Codex parent stays on Codex and a resume keeps its original pair |
+| Repository Codex setting with global Claude model, plain Antigravity setting with Claude coordinator, explicit harness default under Codex | Keep Codex, keep the coordinator on Claude Code and resolve the explicit default to Claude Code respectively |
 | Model with one, several, zero or unknown eligible harnesses, restricted provider, conflicting explicit pair | Apply the selection table, respect restrictions and stop on conflict without silent substitution |
 | Stopped child, duplicate send, ambiguous sender | Native steering and correct attribution. No duplicate launch or unauthorized clearance |
-| Delegated child returns a PR, independent issue thread opens another, delivery-only assignment | Parent alone watches the first, issue thread alone watches the second, delivery releases without merge |
+| Bounded T3 child returns a PR, independent issue thread opens another, delivery-only assignment | Parent alone watches the first, issue thread alone watches the second, delivery releases without merge |
 | Approval already present, later approval after green CI, request changes, unrelated reviewer, hold, changed diff, failing checks | Process old and new activity. Only a valid grant and passing gates land the pinned head |
 | Reviewer disabled or unavailable, real feedback, cap reached, re-review after push | Same profile decisions across hosts. Clear and renew owner request at the right head |
 | Parent blocked, unchanged replay, changed replay, parent closed, stacked cascade | Preserve stack order, revalidate replay and require fresh approval for changed work |
