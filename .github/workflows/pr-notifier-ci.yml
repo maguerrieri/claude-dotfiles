@@ -4,12 +4,16 @@ on:
   push:
     paths:
       - "plugins/pr-notifier/**"
-      - "plugins/ticket-workflow/scripts/owner-check.sh"
+      - "plugins/ticket-workflow/scripts/**"
+      - "plugins/ticket-workflow/hooks/**"
+      - "plugins/ticket-workflow/hooks.json"
       - ".github/workflows/pr-notifier-ci.yml"
   pull_request:
     paths:
       - "plugins/pr-notifier/**"
-      - "plugins/ticket-workflow/scripts/owner-check.sh"
+      - "plugins/ticket-workflow/scripts/**"
+      - "plugins/ticket-workflow/hooks/**"
+      - "plugins/ticket-workflow/hooks.json"
       - ".github/workflows/pr-notifier-ci.yml"
 
 jobs:

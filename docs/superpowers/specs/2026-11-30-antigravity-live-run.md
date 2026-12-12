@@ -12,10 +12,11 @@ harness line, and the child registering its own wait and handing back. It also f
 spawner's turn-end wake held for two hours (#429, since fixed by PR #434). *What is left*,
 at the end, lists what neither run exercised.
 
-**Since the runs** (2026-12-01 to 12-04): the code under these docs moved on, and dated notes below
+**Since the runs** (2026-12-01 to 12-12): the code under these docs moved on, and dated notes below
 mark where. In short: PR #388's local review is an additional, non-gating pass, whose
-Antigravity reviewer reports itself unavailable while any plugin is installed in `agy`'s
-config, and which a foreign child doesn't run; PR #434 fixed #429; the runner reads an
+Antigravity reviewer reports itself unavailable while `agy`'s config holds any plugin but
+this one as a commit on `main` holds it (#400, and #447 for its `gh api` guard), and which
+a foreign child doesn't run; PR #434 fixed #429; the runner reads an
 installed plugin at any other version as `mismatch`, and one at the same version whose
 scripts differ from the spawner's copy as `modified`, launches with a warning on either,
 and leaves that install's scripts to `agy`'s reviewers; a turn's notifier rule no longer
@@ -30,8 +31,8 @@ changed what these runs exercised, and the record keeps what was observed:
   `command(git)`. The runner now names the `gh` subcommands a ticket-workflow child runs
   (no merge, close, reopen or `gh pr review`), allows `gh api` only while #447's guard is
   installed and current, and has no bare `command(gh)`. So a `gh` call that matched a rule
-  in these runs may now go to `agy`'s reviewers, and until #447 lands a child can't reply
-  to or resolve a review bot's threads.
+  in these runs may now go to `agy`'s reviewers, and until #447's guard is installed and
+  current a child can't reply to or resolve a review bot's threads.
 - **The edge's messages.** In both runs the child's pings (`pushed:`, `done:`, `resumed:`,
   `blocked:`) were comments on its PR, and the spawner's wakes down the edge carried no
   text. Now nothing on the edge goes to GitHub: a child pings with `pr-notifier ping`, which

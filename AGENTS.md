@@ -226,7 +226,8 @@ Claude Code's marketplace clone (shallow, so it holds `main`'s tip only), and
 takes any version there, the one the install came from, so a release doesn't
 stale the install while this repository is the one under review. Reviewing
 another repository, the install has to match the tip Claude Code last
-fetched. An import from Claude Code is never a match, since agy converts it.
+fetched. An import from Claude Code that agy converted, as it did 0.53.0, is
+never a match.
 Hooks, rules or skills of agy's own in `~/.gemini/config`, or a `GEMINI.md`
 or `AGENTS.md` in `~/.gemini` (each loads into every run, tested on 1.5.20),
 make the reviewer unavailable too; other places agy may read are #443, and
@@ -242,6 +243,44 @@ hand is both loaded and listed. An uninstall leaves
 `~/.gemini/config/import_manifest.json` behind, and that manifest is shared
 with every other import, so leave it in place (all tested on agy 1.5.20, #393
 and #395).
+
+The root `hooks.json` has a second group, `gh-api-guard` (#447): a
+`PreToolUse` hook on `run_command`, `hooks/gh-api-guard.sh` with its
+classifier in `hooks/gh-api-guard.jq`, which acts only in a pr-notifier runner
+turn (`PR_NOTIFIER_AGY_TURN`) and denies every `gh api` call but the review
+loop's own (the foreign-implementer skill's *`gh api` in a runner turn* lists
+them). It is what the runner's `gh_guard` looks for before it grants a turn
+`command(gh api)`, so keep the group's name, and keep every file it reads under
+`hooks/` or `scripts/`, which the runner compares with the installed copy.
+Outside a runner turn it reads its input with `cat` and answers nothing, so the
+local review's `agy` reviewer runs beside it as beside the role hooks:
+`local-review.sh` allows exactly its command on `PreToolUse`, and a change to
+that command, or another hook, needs the script's check widened in the same PR.
+Its tests: `bash plugins/ticket-workflow/tests/test-gh-api-guard.sh`, which also
+run the skill's `gh api` commands through it. What agy 1.5.20 does with a hook
+or a rule, tested headless on #447:
+
+- A `PreToolUse` deny (`{"decision": "deny", "reason": …}`) blocks that call
+  alone. The model gets the reason as the call's result and the turn goes on,
+  even when an allow rule matched the call.
+- A hook that exits non-zero, prints something other than JSON, or prints
+  `{}` blocks its call too. Print nothing for no opinion.
+- A `hooks.json` that doesn't parse loads no hooks at all, so the call runs:
+  that case fails open, and only the runner's check holds it closed.
+- A group with `"enabled": false` doesn't run.
+- agy matched each command of a chain against its `ask` rules on its own:
+  an `ask` rule on `touch` refused the second half of `echo … && touch …`
+  (no compound command has met an allow rule, below). A guard that judges a
+  call from its command line must take the whole line, not its first
+  command.
+- agy's `command(…)` rules read less than the shell: an `ask` rule on
+  `touch` refused `touch` and met none of `$'\x74ouch'`, `$'\164ouch'`,
+  `$'touch'` or `'t'ouch`, which ran. It decodes no ANSI-C quote and doesn't
+  join a word quoted in parts, though a path quoted whole met an unquoted
+  deny rule (#392). A line that meets no rule still goes to agy's
+  reviewers, so the guard reads plain quotes and backslashes as the shell
+  does and judges the call, and denies a line it can't read (an ANSI-C quote
+  among them) that may run `gh api`.
 
 #397 ran issues end to end on Antigravity under a Claude Code spawner; its
 record, one section per run, is
@@ -262,8 +301,9 @@ lessons from the runs bear on every foreign child:
   ticket-workflow child runs, with no bare `command(gh)` (the owner's decision
   on #408: no merge, close, reopen or `gh pr review`; both runs still had the
   bare rule); `command(gh api)` only while #447's guard is installed and
-  current (`.plugin.gh_guard`), so until #447 lands a foreign child can't
-  reply to or resolve a review bot's threads; each script by path in
+  current (`.plugin.gh_guard`), so until the global install carries a
+  current one a foreign child can't reply to or resolve a review bot's
+  threads; each script by path in
   the global install (only while the runner's plugin check reads `match`) and
   in the spawner's own copy (unless that copy sits under the launch
   directory); and the notifier's `wait`, `unwait`, `subscribe`,

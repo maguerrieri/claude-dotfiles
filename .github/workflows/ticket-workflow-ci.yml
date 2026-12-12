@@ -45,6 +45,8 @@ jobs:
         run: bash plugins/ticket-workflow/tests/test-session-identity.sh
       - name: Antigravity hook adapter and plugin-form tests
         run: bash plugins/ticket-workflow/tests/test-antigravity-hooks.sh
+      - name: gh api guard tests (a runner turn's gh api, held to the review loop)
+        run: bash plugins/ticket-workflow/tests/test-gh-api-guard.sh
       - name: REST list-helper tests
         run: bash plugins/ticket-workflow/tests/test-gh-rest-list.sh
       - name: GitHub-verified check tests

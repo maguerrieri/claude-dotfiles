@@ -911,6 +911,17 @@ echo 'an extra' >"$inst/scripts/extra.txt"
 guard_turn "stale|no" "the install with a scripts/ file the current copy lacks: no gh api"
 rm -f "$inst/scripts/extra.txt"
 guard_turn "current|yes" 'current again once they match'
+# The pairing #447 asked for, on this repo's own ticket-workflow, copied as
+# agy plugin install copies it: its guard reads current, so a turn gets gh
+# api with the guard loaded. agy loads an install whose hooks.json doesn't
+# parse with no hooks at all (it fails open), so the same install with its
+# hooks.json cut short reads unparsed, and its turns get no gh api.
+rm -rf "$inst" "$tw"
+cp -R "$plugin/../ticket-workflow" "$tw"
+cp -R "$tw" "$inst"
+guard_turn "current|yes" "this repo's ticket-workflow, installed as is: its guard is current, gh api granted"
+head -c 40 "$tw/hooks.json" >"$inst/hooks.json"
+guard_turn "unparsed|no" "the same install with its hooks.json cut short, which agy loads with no guard: no gh api"
 rm -rf "$inst" "$tw"
 
 # --- the workspace's hooks (the planner's disposition on #408) --------------------------

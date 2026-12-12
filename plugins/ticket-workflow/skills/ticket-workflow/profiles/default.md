@@ -951,10 +951,12 @@ is the default bot; CodeRabbit or a CI review action are handled the same way (r
     environment's and the repository's trust (authenticating commits is #370), and no shipped
     version can be revoked yet (#442). The version must
     also bring agy nothing beyond its manifests, its
-    skills and the role hooks, which, in a reviewer's run (no role marker, and no Claude Code
-    session id in agy's cleaned environment, the one thing that arms their deny of a
-    `role-marker.sh` write in Claude Code's form), inject nothing, touch no file and answer
-    nothing: no MCP config, rules, subagents or tools, and no other hook command. agy's
+    skills, the role hooks and #447's `gh api` guard, which, in a reviewer's run (no role
+    marker, and in agy's cleaned environment no Claude Code session id, the one thing that
+    arms the role hooks' deny of a `role-marker.sh` write in Claude Code's form, and no
+    `PR_NOTIFIER_AGY_TURN`, the one thing that arms the guard), inject nothing, touch no
+    file and answer nothing: no MCP config, rules, subagents or tools, and no other hook
+    command. agy's
     global config (`~/.gemini/config`, and a `GEMINI.md` or `AGENTS.md` in `~/.gemini`, each
     of which a live test showed loading; other places are #443) must hold no hooks, rules or
     skills of its own either:

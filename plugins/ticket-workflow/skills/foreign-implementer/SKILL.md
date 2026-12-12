@@ -75,8 +75,9 @@ run the rest:
   git …`, `… | jq …`): split each into one call per command, and read a
   command's exit status from what your harness reports. Where one command
   needs a value from another (a head sha, a PR number), run the first, read
-  its output, and write the value into the second yourself. Two compound forms
-  are allowed, both below, and both go to the reviewers.
+  its output, and write the value into the second yourself. One compound form
+  is allowed, below, and it goes to the reviewers. A `gh api` call is never
+  compound (*`gh api` in a runner turn*).
 - **Each command names its target**, since your working directory may not be
   the PR's repo:
   - `git -C <worktree> <args>` for everything in your worktree (`git -C
@@ -122,13 +123,10 @@ run the rest:
   in) runs with your worktree as its working directory: by your harness's own
   working-directory option for the call, where it has one, or because you
   were launched or resumed in the worktree. Otherwise run it as `cd
-  <worktree> && <command>`, the first compound form allowed. Never run one
+  <worktree> && <command>`, the one compound form allowed. Never run one
   from another directory, where it tests someone else's checkout.
-- **`REVIEW_BOT`'s read-only queries** (the round count, the gates' reads),
-  which pipe a paginated `gh api … --slurp` into `jq` and hold JSON in quoted
-  shell variables, run as the files write them, with the owner and repo
-  written in: the second compound form allowed. They post nothing, and the
-  values they pass along go through quoted variables, never text you paste.
+- **`REVIEW_BOT`'s `gh api` calls** run as *`gh api` in a runner turn*
+  (below) says, one plain command each.
 - **Input on stdin**: `trusted-author.sh`, `branch-name.sh`, `commit-id.sh`
   and `text-value.sh` take their value through the quoted heredoc START Step 2
   shows, which keeps it off the command line, and a ping takes its text by a
@@ -137,6 +135,79 @@ run the rest:
   a call to the reviewers.
 
 The commands in this skill are already written that way.
+
+## `gh api` in a runner turn
+
+A turn the pr-notifier's runner starts has `gh api` on its allow list only
+while this plugin's install carries its guard, current (the runner's README,
+*The installed plugin*). The guard is a hook (`hooks/gh-api-guard.sh`, #447)
+that reads each `gh api` call before it runs and denies every one but the
+review loop's own, since a merge has many API spellings. It passes only one
+plain command, its values in single quotes, in one of these forms:
+
+- a REST GET, of any endpoint;
+- a POST to `repos/<owner>/<repo>/issues/<n>/labels`, `/assignees` or
+  `/comments` (a PR is an issue there), a list as one field per item
+  (`-f 'labels[]=bug' -f 'labels[]=in progress'`);
+- a GraphQL query with no mutation in it, its text given inline as `-f
+  query='…'`;
+- the review loop's two mutations, a reply on a review thread and its
+  resolve, as written below.
+
+It denies everything else: every other method or endpoint (the merge's `PUT
+…/pulls/<n>/merge` among them), every other mutation (`mergePullRequest`,
+`enablePullRequestAutoMerge`, `updateRef`), a query or any field but a
+comment's or a reply's `body` read from a file, `--input`, a header, a host,
+an option it doesn't know, and any command that runs `gh api` and isn't one
+plain command: a pipe, a chain (`cd <worktree> && …` included), a redirect,
+a heredoc, a variable, a `$(…)`, or `gh` run by its path, after a variable
+(`GH_HOST=… gh api …`), through another command or inside one's argument
+(`bash -c '…'`). It reads the command line only, so a `gh api` that only the
+shell's run of a line would reveal (a variable's value, `eval`, `xargs`)
+isn't one your allow list grants either: your harness's reviewers see it
+like any other command the list doesn't cover. A deny stops only that call, and your turn goes on: your
+harness hands you the guard's reason as the call's result (tested on agy
+1.5.20, #447). When the denied call was one of the forms above written
+another way (in a chain or a pipe, say), run it again as one plain command
+in that form, as the guard's reason says where it says how (the command
+itself, alone, or with its query as `-f query='…'`). Don't retry any other
+denied call in another form: what it was for is the owner's,
+or a Claude Code session's, to do, so say so in your hand-back. While the install carries no current guard, a `gh api` call goes
+to your harness's reviewers like any other command your allow list doesn't
+cover, and one they refuse ends your turn.
+
+`REVIEW_BOT`'s reads of the review threads run as the profile writes them,
+with the owner and repo written in. Its other reads, which pipe a paginated
+`gh api … --paginate --slurp` into `jq` or keep a value in a shell variable,
+take the profile's no-`jq` form: drop `--paginate --slurp` and the pipe, add
+`?per_page=100` if the endpoint lacks it, give the filter to `gh`'s own
+`--jq` with `.[]` in place of `.[][]`, since one page is a flat array, and
+write each value the files pass by `--arg`, `--argjson` or a `$(…)` into the
+filter's text yourself, from the earlier call's output (`gh api user -q
+.login` first, then that login in the filter). That is exact until the PR
+passes 100 reviews, comments or timeline events. Past that, read `&page=2`
+and on, one call each, until a page comes back short. The newest Copilot
+review, say:
+
+```
+gh api 'repos/<owner>/<repo>/pulls/<pr>/reviews?per_page=100' --jq '[.[] | select(.user.login=="copilot-pull-request-reviewer[bot]")] | sort_by(.submitted_at) | last // empty | {id, submitted_at, commit_id, body: ((.body // "") | gsub("<picture>(?:.|\n)*?alt=\"(?<a>[^\"]*)\"(?:.|\n)*?</picture>"; "[\(.a)]"))}'
+```
+
+Write a thread's reply to a file first (*Every body goes in a file*) and
+pass it as `-F body=@<path>`, in place of the profile's heredoc. Then
+resolve the thread, in a call of its own:
+
+```
+gh api graphql -f threadId='<thread_id>' -F body=@<path> -f query='mutation($threadId:ID!,$body:String!){ addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$threadId, body:$body}){ comment{ id } } }'
+```
+
+```
+gh api graphql -f threadId='<thread_id>' -f query='mutation($threadId:ID!){ resolveReviewThread(input:{threadId:$threadId}){ thread{ isResolved } } }'
+```
+
+The guard matches each mutation's text with its spacing and line breaks
+ignored, so the profile's layout of it passes too, and it takes no field
+beyond these.
 
 ## Your launch prompt
 
@@ -253,7 +324,8 @@ Follow START in `SKILL.md`, with these differences:
   installed. Once the PR is open, ping `pushed` (*Pings*).
 - **Step 8:** wait as *Waits* says. Run `REVIEW_BOT` as written: threads, body
   entries, the round count, the cap, the spiral check and *Owner requests*,
-  with your inputs read as *Your inputs* says. A restack is START Step 8's
+  with your inputs read as *Your inputs* says and its `gh api` calls written
+  as *`gh api` in a runner turn* says. A restack is START Step 8's
   *Restack on request*, as written: `git push --force-with-lease` to your own
   branch is the one force push you make. The final self-review is the manual
   read.

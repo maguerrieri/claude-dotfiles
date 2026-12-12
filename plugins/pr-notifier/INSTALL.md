@@ -333,14 +333,18 @@ says what was tested and what wasn't.
    unconverted, which did nothing even for a pinned conversation. What an import of a
    version with the native form does wasn't checked (the repo's `AGENTS.md`, on the
    plugin's native form).
-5. **Install after #400 lands, where you can.** PR #388's local review is an additional
-   pass, not a gate. While `agy plugin list` shows any plugin installed in bot's `agy`
-   config, its Antigravity reviewer doesn't run: `local-review.sh` reports itself
-   unavailable (exit 6), so that pass is skipped and the PR's self-review record and
-   hand-back say so (Codex's reviewer still runs). A copy that listing leaves out, such as
-   one registered through a `plugins.json` (step 4), doesn't stop it: #443 tracks that. #400 lets it run with exactly the form this repo ships installed. Any other
-   plugin installed there, imports included, has the same effect. A foreign child runs no
-   local reviewer itself, and its hand-back says so.
+5. **What the install does to the local review.** PR #388's local review is an additional
+   pass, not a gate. Since #400 its Antigravity reviewer runs only while bot's `agy` config
+   holds no plugin, or this one alone, installed as step 6 installs it and byte for byte as
+   a commit on `main` holds it: its role hooks and, from #447 on, its `gh api` guard. It
+   reads what `agy plugin list` names, the folders in the plugins directory and a
+   `~/.gemini/config/plugins.json` (`local-review.sh`'s `agy_plugin_check` has the whole
+   check), so a copy that a `plugins.json` inside the plugins directory registers (step 4),
+   which it doesn't read, can escape it. Anything else those show, another plugin, an
+   import `agy` converted or an install from a branch not on `main` among them, makes
+   `local-review.sh` report itself unavailable (exit 6), so that pass is skipped and the
+   PR's self-review record and hand-back say so (Codex's reviewer still runs). A foreign
+   child runs no local reviewer itself, and its hand-back says so.
 6. Install it from a checkout of `main` that has #395, which made the plugin folder a native
    Antigravity plugin, only when step 4 found no `ticket-workflow`:
 
@@ -357,16 +361,18 @@ says what was tested and what wasn't.
    SPAWN's foreign launch prompt names the installed copy's
    `~/.gemini/config/plugins/ticket-workflow/skills/foreign-implementer/SKILL.md`, so a
    launch without the install points the child at a file that isn't there. In a
-   conversation with no role marker the hooks inject nothing, and the one command they
-   still deny is a `role-marker.sh` write without `--antigravity`, and only where `agy`
-   inherited a Claude Code session id, as one started from a Claude Code session does (the
-   repo's `AGENTS.md`). So other `agy` runs as bot mostly can't tell they are installed.
-   The local review's `agy` reviewer can (step 5).
+   conversation with no role marker the role hooks inject nothing, and the one command
+   they still deny is a `role-marker.sh` write without `--antigravity`, and only where
+   `agy` inherited a Claude Code session id, as one started from a Claude Code session does
+   (the repo's `AGENTS.md`). #447's `gh api` guard acts only in a pr-notifier runner turn.
+   So other `agy` runs as bot mostly can't tell they are installed. The local review checks
+   the install before its `agy` reviewer runs (step 5).
 
    `agy plugin list --json` (agy 1.5.20) then prints an array with one object per plugin:
    `name`, `enabled`, `version` (from its `.claude-plugin/plugin.json`), `source`
    (`"antigravity"` for this install, `"claude-code"` for an import), `path` (the install
-   directory above), `skills` (the nine skill names) and `hooks` (`["ticket-workflow"]`).
+   directory above), `skills` (the nine skill names) and `hooks` (the groups of its root
+   `hooks.json`: `ticket-workflow`, and `gh-api-guard` from #447 on).
    With nothing installed it prints `[]`, and `agy plugin list` prints `No plugins
    installed.` (#397's run 2).
 7. **Again after every ticket-workflow update on `main`**, for an install step 6 made: the
@@ -386,13 +392,13 @@ says what was tested and what wasn't.
    `match`: only the scripts are compared. The same check decides `gh api`: a turn gets
    `command(gh api)` only while the install reads `match` and carries #447's guard,
    byte-identical to the spawner's copy's (`.plugin.gh_guard` in `antigravity status`
-   reads `current`, else the first condition that failed). No install carries one before
-   #447 lands, so until then a foreign child can't reply to or resolve a review bot's
-   threads. After it, an install not redone after an update, which carries an older
-   version, reads `mismatch` and so `not-match`, as does one at the current version with a
-   script that differs (`modified`). One that still reads `match` but whose root
-   `hooks.json`, `hooks/` or `scripts/` differ from the spawner's copy's in another way
-   (a file it lacks, say) reads `stale`. Each loses the grant.
+   reads `current`, else the first condition that failed). An install from before #447
+   carries none, so a foreign child launched against it can't reply to or resolve a review
+   bot's threads until the plugin is installed again. An install not redone after an
+   update, which carries an older version, reads `mismatch` and so `not-match`, as does one
+   at the current version with a script that differs (`modified`). One that still reads
+   `match` but whose root `hooks.json`, `hooks/` or `scripts/` differ from the spawner's
+   copy's in another way (a file it lacks, say) reads `stale`. Each loses the grant.
 8. **The alternative, for a test only:** a copy of `plugins/ticket-workflow/` in the launch
    directory's `.agents/plugins/ticket-workflow/`, which #397's run 1 used. `agy` loads a
    workspace's plugins (skills and hooks) with no install, and `agy plugin list` there still

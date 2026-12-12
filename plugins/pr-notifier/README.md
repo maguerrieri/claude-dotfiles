@@ -932,10 +932,36 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   Not `gh pr merge`, `close` or `reopen`, `gh issue close`, `gh pr review`, or a bare
   `command(gh)`: those go to `agy`'s confirmation, which print mode soft-denies, ending
   the turn (`cutoff`), so a child's merge stops there. `gh api` is a turn's only while
-  #447's guard is installed and current (*The installed plugin*, below): the guard denies
-  every `gh api` call but the review loop's own, which a prefix rule can't tell apart (a
-  GraphQL query from a mutation, say). **Until #447 lands, no install carries the guard**,
-  so a foreign child's `gh api` calls go to the confirmation. A REST read may pass after
+  ticket-workflow's guard (`hooks/gh-api-guard.sh`, #447) is installed and current (*The
+  installed plugin*, below). The guard is a `PreToolUse` hook in that plugin's root
+  `hooks.json`, acting only in a runner turn (`PR_NOTIFIER_AGY_TURN`), that denies every
+  `gh api` call but the review loop's own, which a prefix rule can't tell apart (a GraphQL
+  query from a mutation, say). It passes a REST GET, a POST to an issue's labels,
+  assignees or comments, a GraphQL query with no mutation, and the thread reply and
+  resolve by template, each only as one plain command, and denies everything else. That
+  includes any compound command that runs `gh api`: `agy` matched each command of a chain
+  against its `ask` rules on its own (#447's probe: an `ask` rule on `touch` refused the
+  second half of `echo … && touch …`), and while no compound command has met an allow rule
+  (*What a rule matches* below), the guard doesn't count on that: a chain of `gh api` calls
+  either goes to `agy`'s reviewers or might pass `command(gh api)` part by part. It reads
+  plain quotes and backslashes as the shell does and judges the call, and denies a line it
+  can't read (an ANSI-C quote, a pipe, a variable) that may run `gh api`, any ANSI-C numeric
+  or control escape (`$'\x67h'`) included, since one can spell or drop any letter. `agy`'s
+  rules read less than the shell (#447's probe: an `ask` rule on `touch` met none of
+  `$'\x74ouch'`, `$'touch'` or `'t'ouch`, though a path quoted whole matches, *What a rule
+  matches* below), so a `gh api` with a word quoted in parts or an ANSI-C quote meets no
+  rule and goes to `agy`'s reviewers, and the shell would run it. The guard has judged it
+  by then, so a call it doesn't pass is denied before they're asked. A `gh api` that only running the line reveals (a variable's value,
+  `eval`, `xargs`) is no call the rule grants, so it goes to `agy`'s reviewers like any
+  command the allow list doesn't cover. A deny blocks that call alone: the turn goes on, with
+  the guard's reason as the call's result, and ends `ok` (tested on agy 1.5.20, #447). A
+  hook that exits non-zero or prints something other than its JSON blocks its call too,
+  but `agy` loads an install whose `hooks.json` doesn't parse with no hooks at all, so
+  the runner's check (`unparsed`, below), not the hook, holds that case closed. The
+  foreign-implementer skill gives a child the forms that pass. **Until `agy`'s install is
+  replaced with one that carries the guard** (`agy plugin install`, in a window the owner
+  picks), a turn reads `no-guard` or earlier, and a foreign child's `gh api` calls go to
+  the confirmation. A REST read may pass after
   `agy`'s reviewers (#408's live probes: a GET did), but a GraphQL call, which is how the
   review loop reads, replies to and resolves a bot's threads (the default profile's
   `REVIEW_BOT`), and any write are soft-denied and end the turn. So in that gap **a
@@ -966,9 +992,12 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   line) is kept as the record's `error`, for people to read.
 - **What a rule matches.** `agy` matches a `command(…)` rule against a call's leading
   tokens, parsed as a shell would (a quoted path matches an unquoted rule: tested with a
-  deny rule). A compound command (`cd <dir> && …`, `…; echo $?`, a pipe) never matches
-  one: `agy`'s own safety check flags the shell operators first, and the call goes to its
-  reviewers, whose refusal cuts the turn off (#417). So a foreign child issues one plain
+  deny rule), up to a point: it decodes no ANSI-C quote and doesn't join a word quoted in
+  parts (#447's probe: `$'\x74ouch'`, `$'touch'` and `'t'ouch` met no `ask` rule on
+  `touch`). A compound command (`cd <dir> && …`, `…; echo $?`, a pipe) has never met an
+  allow rule: `agy`'s own safety check flags the shell operators first, and the call goes
+  to its reviewers, whose refusal cuts the turn off (#417). An `ask` rule still met one
+  part of a chain (#447's probe, `echo … && touch …`). So a foreign child issues one plain
   command per call: `git -C <worktree> …` and `gh … -R <owner>/<repo>` rather than `cd …
   &&`, and no `; echo $?`.
 - **One turn per conversation.** A turn holds the conversation's lock (`lock/`, with the
@@ -1067,8 +1096,10 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   sources with `|| exit 0`, say) isn't current. The record's
   `.plugin.gh_guard` says which: `current`, or the first condition that failed, in that
   order: `no-install`, `not-match`, `no-current`, `untrusted-root`, `unparsed` (the
-  root `hooks.json` missing or not an object), `no-guard`, `stale`. That is the contract #447's guard meets; `main` has no root
-  `hooks.json` yet, so today every turn reads `no-guard` or earlier.
+  root `hooks.json` missing or not an object), `no-guard`, `stale`. That is the contract
+  #447's guard meets: ticket-workflow's root `hooks.json` carries its `gh-api-guard`
+  group, so a turn reads `current` once `agy`'s install is a copy of a version that has
+  it, and `no-guard` or earlier until then.
 - **Global rule files** steer a child too: `agy` loads `~/.gemini/GEMINI.md`,
   `~/.gemini/AGENTS.md`, and `GEMINI.md`, `AGENTS.md` and `rules/AGENTS.md` under its config
   directory into every turn, whoever wrote them (tested on 1.5.20; another name under
@@ -1155,7 +1186,7 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   such a copy, before the script rules existed, and run 2 the global install. `agy`'s own
   log has a `loaded <n> named hooks from <n> hooks.json file(s)` line whose count includes
   the plugin when it found its hooks (`1` in #397's runs, where it was the only plugin with
-  hooks). The same install is where #447's `gh api` guard will go: until a current one is
+  hooks). The same install is where #447's `gh api` guard goes: until a current one is
   there (the launch record's `.plugin.gh_guard` reads `current`), a child's `gh api` calls
   get no rule, so it can't reply to or resolve a review bot's threads (*What the rules
   approve*, above).

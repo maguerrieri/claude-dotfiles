@@ -442,7 +442,10 @@ record no "form: no MCP config" "$([ -e "$plugin/mcp_config.json" ] && echo yes 
 
 agy_hooks="$plugin/hooks.json"
 record ok "form: the root hooks.json is JSON" "$(jq -e . "$agy_hooks" >/dev/null 2>&1 && echo ok)"
-record '["ticket-workflow"]' "form: one named hook, the plugin's" "$(jq -c 'keys' "$agy_hooks")"
+# Two named hooks: the role hooks' adapter, and #447's gh api guard, which
+# test-gh-api-guard.sh checks (its group is the one pr-notifier's runner looks
+# for before it grants a turn gh api).
+record '["gh-api-guard","ticket-workflow"]' "form: two named hooks, the role hooks and the gh api guard" "$(jq -c 'keys' "$agy_hooks")"
 record '["PreInvocation","PreToolUse"]' "form: the events it registers" "$(jq -c '.["ticket-workflow"] | keys' "$agy_hooks")"
 # Every command runs the adapter, by a path relative to the plugin folder, for
 # the event it is registered under.

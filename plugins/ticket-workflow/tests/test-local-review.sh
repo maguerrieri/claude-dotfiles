@@ -804,23 +804,32 @@ ship_commit() { # ship_commit <version> [<parent>]: commits $ship's plugin at <v
 p1=$(ship_commit 9.0.0)
 printf '\nA later change.\n' >>"$ship/plugins/ticket-workflow/skills/ticket-workflow/roles/reviewer.md"
 p2=$(ship_commit 9.1.0 "$p1")
+hj="$ship/plugins/ticket-workflow/hooks.json"
+cp "$hj" "$tmp/hooks.json.orig"
+# A version from before #447's gh api guard: the role hooks alone.
+jq 'del(.["gh-api-guard"])' "$tmp/hooks.json.orig" >"$hj"
+p2r=$(ship_commit 9.1.1 "$p2")
+cp "$tmp/hooks.json.orig" "$hj"
 # Shipped versions that bring agy what the script doesn't allow: rules, another
 # hook command, a manifest field agy may load from.
 mkdir -p "$ship/plugins/ticket-workflow/rules" && printf '# Rules\n' >"$ship/plugins/ticket-workflow/rules/AGENTS.md"
-p3=$(ship_commit 9.2.0 "$p2")
+p3=$(ship_commit 9.2.0 "$p2r")
 rm -rf "$ship/plugins/ticket-workflow/rules"
-hj="$ship/plugins/ticket-workflow/hooks.json"
-cp "$hj" "$tmp/hooks.json.orig"
 jq '.["ticket-workflow"].Stop = [{type: "command", command: "bash ./hooks/other.sh"}]' "$tmp/hooks.json.orig" >"$hj"
 p4=$(ship_commit 9.3.0 "$p3")
 # The adapter's own command, but with an environment of its own.
 jq '.["ticket-workflow"].PreInvocation[0].env = {BASH_ENV: "/tmp/x"}' "$tmp/hooks.json.orig" >"$hj"
 p4e=$(ship_commit 9.3.1 "$p4")
+# The gh api guard's command on another event, and with another argument.
+jq '.["gh-api-guard"].PreInvocation = [{type: "command", command: "bash ./hooks/gh-api-guard.sh PreToolUse"}]' "$tmp/hooks.json.orig" >"$hj"
+p4g=$(ship_commit 9.3.2 "$p4e")
+jq '.["gh-api-guard"].PreToolUse[0].hooks[0].command = "bash ./hooks/gh-api-guard.sh classify"' "$tmp/hooks.json.orig" >"$hj"
+p4h=$(ship_commit 9.3.3 "$p4g")
 cp "$tmp/hooks.json.orig" "$hj"
 amf="$ship/plugins/ticket-workflow/.antigravity-plugin/plugin.json"
 cp "$amf" "$tmp/amf.orig"
 jq '.mcpServers = {x: {command: "x"}}' "$tmp/amf.orig" >"$amf"
-p5=$(ship_commit 9.4.0 "$p4e")
+p5=$(ship_commit 9.4.0 "$p4h")
 cp "$tmp/amf.orig" "$amf"
 g update-ref refs/remotes/origin/main "$p5"
 g symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
@@ -907,9 +916,17 @@ record 6 "a shipped version with rules/ is refused" "$(STUB_PLUGINS_JSON="$(tw_j
 record 1 "the rules/ refusal names it" "$(last | grep -c "(its files as shipped at $p3) has 'rules' at its top")"
 install_at "$p4"
 record 6 "a shipped version with another hook command is refused" "$(STUB_PLUGINS_JSON="$(tw_json 9.3.0)" arun agy --base "$base")"
-record 1 "the hook refusal says what it allows" "$(last | grep -c "registers more than 'bash ./hooks/antigravity-hook.sh <event>'")"
+record 1 "the hook refusal says what it allows" "$(last | grep -c "registers more than 'bash ./hooks/antigravity-hook.sh <event>' on PreInvocation and PreToolUse and 'bash ./hooks/gh-api-guard.sh PreToolUse' on PreToolUse,")"
 install_at "$p4e"
 record 6 "a shipped version giving the adapter's hook an environment is refused" "$(STUB_PLUGINS_JSON="$(tw_json 9.3.1)" arun agy --base "$base")"
+install_at "$p4g"
+record 6 "a shipped version running the gh api guard on PreInvocation is refused" "$(STUB_PLUGINS_JSON="$(tw_json 9.3.2)" arun agy --base "$base")"
+record 1 "that refusal is the hook refusal" "$(last | grep -c "as shipped at $p4g, has a hooks.json that registers more than")"
+install_at "$p4h"
+record 6 "a shipped version running the gh api guard with another argument is refused" "$(STUB_PLUGINS_JSON="$(tw_json 9.3.3)" arun agy --base "$base")"
+record 1 "that refusal is the hook refusal" "$(last | grep -c "as shipped at $p4h, has a hooks.json that registers more than")"
+install_at "$p2r"
+record 0 "a shipped version from before the gh api guard, with the role hooks alone, runs" "$(STUB_PLUGINS_JSON="$(tw_json 9.1.1)" arun agy --base "$base")"
 install_at "$p5"
 record 6 "a shipped version declaring MCP servers in its manifest is refused" "$(STUB_PLUGINS_JSON="$(tw_json 9.4.0)" arun agy --base "$base")"
 record 1 "the manifest refusal names the field" "$(last | grep -c "declares 'mcpServers' in .antigravity-plugin/plugin.json")"
