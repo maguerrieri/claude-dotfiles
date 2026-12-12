@@ -338,12 +338,13 @@ says what was tested and what wasn't.
    holds no plugin, or this one alone, installed as step 6 installs it and byte for byte as
    a commit on `main` holds it: its role hooks and, from #447 on, its `gh api` guard. It
    reads what `agy plugin list` names, the folders in the plugins directory and a
-   `~/.gemini/config/plugins.json` (the repo's `AGENTS.md` has the whole check), so a copy
-   registered where none of those shows (step 4) can escape it. Anything else, another
-   plugin, an import `agy` converted or an install from a branch not on `main` among
-   them, makes `local-review.sh` report itself unavailable (exit 6), so that pass is
-   skipped and the PR's self-review record and hand-back say so (Codex's reviewer still
-   runs). A foreign child runs no local reviewer itself, and its hand-back says so.
+   `~/.gemini/config/plugins.json` (`local-review.sh`'s `agy_plugin_check` has the whole
+   check), so a copy that a `plugins.json` inside the plugins directory registers (step 4),
+   which it doesn't read, can escape it. Anything else those show, another plugin, an
+   import `agy` converted or an install from a branch not on `main` among them, makes
+   `local-review.sh` report itself unavailable (exit 6), so that pass is skipped and the
+   PR's self-review record and hand-back say so (Codex's reviewer still runs). A foreign
+   child runs no local reviewer itself, and its hand-back says so.
 6. Install it from a checkout of `main` that has #395, which made the plugin folder a native
    Antigravity plugin, only when step 4 found no `ticket-workflow`:
 

@@ -45,8 +45,8 @@
 # backslashes as the shell does and judges the call, denying before the
 # reviewers are asked anything it doesn't pass, however it is quoted. A line
 # it can't read (an ANSI-C quote among them) it denies when it may run gh
-# api, and one holding a numeric or control escape, which can spell or drop
-# any letter, counts as one that may. It doesn't decode escapes, since only a
+# api, and one holding an ANSI-C quote with a numeric or control escape,
+# which can spell or drop any letter, counts as one that may. It doesn't decode escapes, since only a
 # shell's own read of the line (its quoting, comments and escapes) gets them
 # right, and no skill command uses ANSI-C quoting. gh api reached only when
 # the shell runs the line (a variable's value, eval, xargs, a shell's -c or
