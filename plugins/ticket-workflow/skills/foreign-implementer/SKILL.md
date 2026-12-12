@@ -24,6 +24,10 @@ place of the tools your harness lacks.
 **In Claude Code, stop here**, even when someone typed `/foreign-implementer`:
 it isn't for you. Follow the ticket-workflow skill's START instead.
 
+**On any other harness**, discovery alone is insufficient. Unless this
+conversation has the explicit one-issue launch from a Claude Code spawner
+described above, stop. Never infer a launch from a skill invocation.
+
 ## Where the files are
 
 `<root>` is this plugin's root: two levels above the directory holding this

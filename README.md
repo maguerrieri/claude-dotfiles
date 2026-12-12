@@ -6,6 +6,9 @@ One repo, declared per-project: interactive local sessions install it on the
 trust prompt, and a committed SessionStart hook installs it in cloud sessions
 (see [Usage](#usage)).
 
+For Claude Code, Codex and Antigravity, see [workflow skill setup and isolated
+checks](docs/portable-skills.md). The available operations depend on the host.
+
 ## Plugins
 
 - **defaults** — meta-plugin with no content of its own; its `dependencies`

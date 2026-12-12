@@ -3,9 +3,19 @@ name: start-ticket
 description: >-
   Use when asked to start, pick up, or begin work on a single issue/ticket ("pick up #42",
   "start on ABC-12"), or when /start-ticket appears anywhere in the message
-argument-hint: <issue-id> [briefing | "setup only" | "stop before push"]
+argument-hint: '[--check] <issue-id> [briefing | "setup only" | "stop before push"]'
 ---
 Start work on issue: **$ARGUMENTS**
+
+**Outside Claude Code**, take the arguments from the invocation when the
+placeholder above is empty or literal. Resolve this skill's directory from
+its installed path or catalog root. Read `../ticket-workflow/SKILL.md` there
+and follow only *Portable entry* with this command and its arguments. If
+unavailable, report that and stop. The rest is for Claude Code only.
+
+**In Claude Code**, if the first argument is `--check`, invoke
+`ticket-workflow` via the Skill tool with the full arguments for *Portable
+entry*'s read-only check and stop. Never start work on a check.
 
 **Invoke the `ticket-workflow` skill now via the Skill tool** and run its **START** phase — do not read its `SKILL.md` directly. Treat the first token of "$ARGUMENTS" as the issue ID and the rest as briefing and/or opt-out signals ("setup only", "stop before push").
 
