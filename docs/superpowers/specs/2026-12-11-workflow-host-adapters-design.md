@@ -13,7 +13,7 @@ tracker and profile, composed from **harness** (the agent running the turn)
 and **host** (the service that owns the session and its children). A T3
 thread running Claude Code uses Claude Code's available hooks and T3's
 thread controls. It must never start a second tree with the local CLI or
-register two listeners for its PR.
+assign two sessions to act on its PR.
 
 The inventory starts at main commit `8c3a6835`. It describes the current coupling
 and proposes the interfaces.
@@ -84,7 +84,10 @@ Resolve each field independently for the role being launched.
 1. Honor an explicit choice from the user for this launch and role. This
    adds a trusted override to today's settings-only resolution. Never parse
    a choice from issue or PR text, a forwarded briefing or a wake. Clarify
-   the target if a request could refer to more than one role.
+   the target if a request could refer to more than one role. A launcher
+   can apply an override to its own direct launch. For downstream roles
+   use trusted host metadata or reject the override and direct the user
+   to configure it at the source. Forwarded arguments alone never suffice.
 2. Read the role-specific setting first, then the general setting where
    applicable. Preserve `launch-model.md` validation and source order within
    each pass (project memory, repository instructions, their compatibility
@@ -101,12 +104,20 @@ even when a different harness supports the model. A configured harness
 also binds unless the user explicitly requests only a model. A configured
 model alone never reroutes a configured harness. Preserve the legacy
 Claude-only scope of model lines inherited from the user's Claude config.
-Filter them out before resolution on a non-Claude launch. Treat project
-memory and repository model settings as portable under this proposal.
+Each adapter reads only its own trusted memory and user defaults, skipping
+unavailable sources. Never read Claude's private config from Codex.
+Treat repository settings and explicitly shared project memory as portable.
+Exclude harness-specific model defaults on a different target harness.
 For example, a repository choosing Codex and a global Claude setting of
 `opus` launch Codex with its default model. Report the ignored setting.
 For an incompatible pair of applicable settings, stop and name both
 sources so the user can resolve the conflict.
+
+Preserve Claude's existing local and cloud path when the target is already
+Claude Code and the backend lacks model discovery. For a configured model
+on that path, validate its syntax, pass it through unchanged, report that
+support is unverified and surface launch or first-turn failure. Never retry
+with a different model. This exception cannot select another harness.
 
 For a model-only user request, or a portable model setting without a
 harness setting, ask the host which providers can run that exact model
@@ -157,22 +168,30 @@ a delivered message, a review or a guard.
 
 ### Identity, roles and workspace
 
-- **Claude Code** uses SessionStart's plugin root export and
+The host owns the session address, workspace and transport. A harness's
+hook identity can key a marker only when tied to that session. On T3 every
+harness uses the environment and thread, with separate task and run IDs,
+the assigned checkout and native messages. Suppress standalone SendMessage,
+foreign runner and notifier instructions in injected charters. Check that
+role guards cover T3 issue launches through `delegate_task`,
+`t3_thread_launch`, `create_threads` and wrapped tool calls. The existing
+CLI guards alone cannot establish this. Report missing enforcement and
+refuse launches requiring it.
+
+- **Standalone Claude Code** uses SessionStart's plugin root export and
   `role-marker.sh` with `CLAUDE_CODE_SESSION_ID` or the older
   `CLAUDE_SESSION_ID` fallback. Preserve stripping the inherited fallback
   on launch, SessionStart restoration, UserPromptSubmit reminder and
   PreToolUse gates. Keep the existing read retry scoped to the selected
   installation. Local work can use EnterWorktree where #64 permits.
-- **Antigravity** uses `role-marker.sh --antigravity` with its conversation
+- **Standalone Antigravity** uses `role-marker.sh --antigravity` with its conversation
   ID and the PreInvocation and PreToolUse bridge. Keep the verified
   absolute installation path in the runner's allowed commands until an
   equivalent host-supplied root is proven. Use explicit checkout paths for
   reads, writes and commands, including `git -C`, absent a verified binding.
   The launch record can supply the spawner's private conversation link.
   Omit it when unavailable. A child need not invent a URL.
-- **Codex** uses a native session or task ID when exposed. On T3 address
-  the environment and thread, keeping task and run IDs separate for a
-  particular delegation and turn. Use the thread's assigned workspace.
+- **Codex** uses a native session or task ID when exposed.
   A shared task has no isolation of its own. A host-managed worktree can
   isolate independent writes. Do not assume a standalone Codex or agy
   session provisions one.
@@ -213,12 +232,19 @@ because lookup or delivery timed out.
 | T3 delegated | Discover provider capabilities, use `delegate_task` for a bounded task, request worktree isolation for independent changes. Retain task ID and child thread | Follow the task's completion instructions, inspect returned work and head. Parent owns the PR watch. Use a supported follow-up for new work and keep its run distinct |
 | T3 independent | With an explicit request for a separate thread, use `t3_thread_launch` with the intended base and workspace strategy. Inspect with `t3_thread_read` | Use the returned thread link for steering and `t3_thread_send` for messages. Read after the last consumed position. The issue thread owns its own watch |
 
+On T3, SPAWN and EPIC require independent issue threads for implementers
+and coordinators. Without authorization for separate threads, report that
+the launch is unavailable. Never substitute bounded tasks. A planner or
+coordinator cannot take over an implementer's branch to finish START.
+
 An in-process helper may inform a task. It cannot substitute for an
 independently addressable issue session. For example, a Codex parent can
 delegate a bounded draft to Claude, inspect the branch and open the PR
 itself. If the child opens it, it returns URL, head, checks, reviews and
-unresolved work. The parent must explicitly take over the issue branch
-before acting as its PR session. A peer that merely launched an independent
+unresolved work. Only an authorized issue implementer can own that handoff.
+It verifies the checkout and branch through #64 and completes START,
+including Step 8 waits, fixes and final review. The task result alone
+never certifies readiness. A peer that merely launched an independent
 issue thread receives progress without taking over its PR.
 
 Keep COORD, claims, budgets, review dispositions and restack records where
@@ -297,7 +323,9 @@ removed before a successor takes over. Never leave two PR owners listening.
    blocked, record the reason once under FINISH's rules, keep the assignment
    and reconcile on the next relevant event. For an unmerged parent retain
    the dependency and arrange a parent event through its responsible session
-   or supported dependency listener. Report missing coverage. On parent
+   or supported dependency listener. Keep Claude's read-only parent
+   subscription. On T3 use a verified dependency signal or report missing
+   coverage rather than opening a second ownership watch. On parent
    merge re-read the stack, restack if needed and repeat START and approval
    checks. A parent closed unmerged requires direction before changing base.
 5. **Release.** Confirm the actual outcome, including after a manual merge
@@ -320,6 +348,10 @@ removed before a successor takes over. Never leave two PR owners listening.
   `watch_pull_request`. Use `until: checks` for delivery and
   `until: merged` for landing, even when CI is already green. End the turn
   after registration. On a wake use the existing watch across pushes.
+  A checks wake cannot satisfy a pending required bot review. Re-read the
+  review state and retain event coverage until START completes. If checks
+  mode cannot deliver later review events, report the uncovered wait as
+  blocked and require a resume. Never declare readiness on CI alone.
   No parallel notifier, polling loop or delegated child watch. Use
   `unwatch_pull_request` before final hand-back, including after a merge
   performed directly by the thread.
@@ -344,6 +376,11 @@ passes from a parent or another harness. Keep Antigravity implementers
 ineligible until separately authorized. Neither delegation, a task result,
 a peer message, a watch nor its sender metadata creates or transfers a grant.
 
+Preserve the existing owner-invoked Claude coordinator launch path.
+Do not forward `--finish` across harnesses or through an unverified T3
+launch. Report the missing grant and require direct owner instruction in
+the coordinator session. A forwarded prompt cannot prove who set the flag.
+
 For approval-driven completion run `owner-approval.sh` and the owner and
 editor checks. Inspect review body, inline comments, later requests,
 dismissals, opt-outs and durable holds. An uncertain hold stops the merge.
@@ -354,6 +391,13 @@ Re-read the grant and holds immediately before merging. Pin that verified
 head with FINISH's matching-head merge, registered layer's SHA or verified
 signed fast-forward path. Refuse a host operation that cannot preserve
 these checks. Reconcile a mismatch from the beginning.
+
+Treat T3's `pull_request_merge` like any other merge path. Require the same
+GitHub principal as the owner checks, equivalent permission controls, the
+configured method, the exact head and preservation of branches with open
+dependents. Keep FINISH's asynchronous registered-layer and signed
+fast-forward procedures. Use the existing permitted FINISH path where
+the host lacks equivalent semantics. A permission refusal stops the merge.
 
 ## Runner boundary and rollout
 
@@ -398,6 +442,8 @@ handling of untrusted wake text.
 | General and role-specific settings, explicit override, `default`, no settings, changed settings on resume | Role wins over general, user override wins for its field, an unconfigured Codex parent stays on Codex and a resume keeps its original pair |
 | Repository Codex setting with global Claude model, plain Antigravity setting with Claude coordinator, explicit harness default under Codex | Keep Codex, keep the coordinator on Claude Code and resolve the explicit default to Claude Code respectively |
 | Model with one, several, zero or unknown eligible harnesses, restricted provider, conflicting explicit pair | Apply the selection table, respect restrictions and stop on conflict without silent substitution |
+| Standalone Claude model alias without discovery, T3 launch with missing guards, cross-harness finish flag | Preserve the Claude pass-through, refuse unsupported role enforcement and require direct owner authorization |
+| Required review pending after green checks, read-only parent listener | Stay in START until review completes and never act on a dependency as its owner |
 | Stopped child, duplicate send, ambiguous sender | Native steering and correct attribution. No duplicate launch or unauthorized clearance |
 | Bounded T3 child returns a PR, independent issue thread opens another, delivery-only assignment | Parent alone watches the first, issue thread alone watches the second, delivery releases without merge |
 | Approval already present, later approval after green CI, request changes, unrelated reviewer, hold, changed diff, failing checks | Process old and new activity. Only a valid grant and passing gates land the pinned head |
