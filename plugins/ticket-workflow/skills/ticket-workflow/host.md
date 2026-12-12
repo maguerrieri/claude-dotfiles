@@ -1,4 +1,4 @@
-# Workflow host contract v1
+# Workflow host contract v2
 
 Apply these tables at entry and on resume, before any session command.
 Keep the result private to the assignment. This is a skill reference.
@@ -46,9 +46,22 @@ links and IDs. Keep links and addresses out of GitHub and COORD.
 Claude routes retain the existing Skill tool and backend steps. Projects
 takes precedence over those steps. The portable route allows the read-only
 check and direct standalone FILE where the entry offers them. On T3
-it also allows supervised role inspection and user-requested bounded
-delegation through the installed spawn backend. For one existing issue
-use only the supervised START route in ticket-workflow's portable entry.
+it also allows supervised role inspection and bounded delegation through
+the installed spawn backend. Only an independent user request or a generic
+helper's verified original parent task grant can authorize delegation.
+For one existing issue use only supervised START, including its explicit
+same-issue writer handoff. Only the foreground implementer owns review.
+
+On T3 entry and recovery (resume, compaction, wake or follow-up), before
+any effect, check trusted thread and task history for applicable assignments.
+For ticket roles and implementation handoffs read the installed workflow's
+`t3-assignment.md` and applicable charter again and require a matching
+operation. Planner helpers verify the original task and the installed
+planner limits without assuming the parent's role. Refuse
+missing or conflicting evidence, incompatible work and attempts to use
+generic spawn or FILE to bypass a restriction. Unassigned generic spawn
+needs no workflow install.
+
 Stop if the required installed reference or backend is missing. The foreign
 route uses only foreign-implementer's existing launch contract. Neither
 route enters Claude invocation rules, even for Claude inside T3. Never
@@ -70,6 +83,8 @@ operation that needs it.
 | Resource | Required path |
 | --- | --- |
 | workflow | {S}/SKILL.md |
+| assignment | {S}/t3-assignment.md |
+| supervised START | {S}/phases/t3-start.md |
 | spawn | {B}/SKILL.md |
 | charter | {S}/roles/{role}.md |
 | messaging | {S}/messaging.md |

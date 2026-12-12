@@ -12,9 +12,11 @@ uses the project chat route below. T3 never takes the Claude route.
 
 **On T3** (Identity selected `t3`), read `backends/t3.md` whole now and
 follow it in place of steps 3–5's local and cloud mechanics: it launches
-bounded delegated tasks the user asked for, through T3's own tools, and
-names what it doesn't support. Steps 1, 2 and the report's shape still
-apply. **Outside Claude Code and T3**, report that this host has no
+bounded tasks through T3's own tools. Apply its authorization and payload
+rules before steps 1 and 2, including any installed assignment checks.
+They override generic fan-out and no-cap guidance. Use the report's shape.
+
+**Outside Claude Code and T3**, report that this host has no
 supported spawn backend and stop. Antigravity is a child backend. Do not
 use a host's delegation tools in place of this workflow, except as
 `backends/t3.md` directs. Resolve `backends/` from this installed skill's
@@ -132,4 +134,4 @@ Then point at the inspect path **for your backend** — the local CLI commands a
 - Babysit or poll the sessions — each runs on its own.
 - Block on completion — spawn, report, hand back.
 - Add any cap — bounds live in the prompt text.
-- Know about issues / tickets / trackers / profiles — that's `/spawn-tickets` (the `ticket-workflow` plugin).
+- Outside T3's supervised handoff, handle ticket routing here — that's `/spawn-tickets` (the `ticket-workflow` plugin).

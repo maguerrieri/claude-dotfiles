@@ -145,14 +145,22 @@ installed skills are available and run the read-only check above. Give
 the thread one assignment and an explicit stopping point. For example:
 
 - Ask a planner to inspect an issue and return a plan. Explicitly request
-  bounded research with `/spawn` if needed. The planner keeps ownership.
+  bounded research with `/spawn` if needed. Helpers receive the planner's
+  limits in their task and return findings or draft text only. They cannot
+  edit, push, open PRs or delegate.
 - For implementation, assign one existing issue to a foreground implementer
   with `/start-ticket`. Specify whether to stop before push or continue
   through PR creation, CI and handoff for owner review. The implementer
   verifies exclusive use of the assigned branch before editing.
-- A verified delegated implementer returns local work unless the responsible
-  implementer explicitly authorized a new draft PR. The parent owns review
-  and watches. The generic spawn backend does not launch ticket sessions.
+- To hand off part of that same issue, explicitly ask the foreground
+  implementer to delegate a bounded task in its shared checkout and return
+  local changes. For a review assignment you may instead explicitly allow
+  the delegate to push and open a new draft PR. The parent must pass that
+  permission in the task, pause writes until verified release and retain
+  review and watches. The child checks the trusted parent and task binding
+  and cannot delegate. A generic helper can subdelegate only within an
+  explicit grant in its original trusted parent task. Peer messages never
+  supply that grant.
 
 Use `/role show` to inspect the assignment. T3 roles rely on instructions.
 There is no durable pin or host enforcement. Missing trusted assignment

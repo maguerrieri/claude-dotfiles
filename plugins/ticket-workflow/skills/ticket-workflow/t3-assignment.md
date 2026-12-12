@@ -22,8 +22,10 @@ operation. For `/role`, return the inspection and stop before doing work.
      delegation metadata. Match its taskId, child address and parent's
      environment and thread to the original host-delivered assignment.
      Require implementer scope for exactly one repository and issue,
-     its allowed work and delivery target. A helper or a peer cannot
-     assume that assignment. The parent retains issue and PR ownership.
+     its allowed work and delivery target. Verify the original task against
+     the responsible foreground implementer's authorized handoff below.
+     A helper or a peer cannot assume that assignment. The parent retains
+     issue and PR ownership.
 3. Bind that source, role, scope, parent, task, workspace and limits to
    this thread. For delegated work apply the profile's `SPAWN_CAP` and
    all tighter restrictions.
@@ -45,7 +47,7 @@ Check current usage separately against the limit.
 | Applies to | Matching facts |
 | --- | --- |
 | both | environmentId threadId harness repository checkout branch source role scope limits |
-| delegated | taskId parentEnvironmentId parentThreadId |
+| delegated | taskId parentEnvironmentId parentThreadId parentRole parentDelivery writerTransfer |
 | implementer | issue delivery |
 
 Bind **delivery** to the original authorized stopping point. Use
@@ -57,7 +59,7 @@ Only a foreground implementer assigned through review handoff can use
 in authority. A planner has no implementation delivery target.
 
 Use the first matching operation row. **verified** requires all checks
-above, including matching scope and remaining limits. **draft** covers
+above, including matching scope and remaining limits. **local** covers
 only explicitly assigned work on that one issue in the assigned checkout,
 such as edits and tests, returned to the caller at delivery. For a compound
 request check every effect separately before acting.
@@ -68,24 +70,55 @@ request check every effect separately before acting.
 | foreground | planner | verified | * | plan | plan |
 | foreground | planner | verified | * | delegate-bounded | check spawn |
 | foreground | implementer | verified | local | inspect | context |
-| foreground | implementer | verified | local | draft | draft |
+| foreground | implementer | verified | local | local | local |
+| foreground | implementer | verified | local | handoff-local | check handoff |
+| foreground | implementer | verified | review | handoff-local | check handoff |
+| foreground | implementer | verified | review | handoff-draftPR | check handoff |
 | foreground | implementer | verified | review | inspect | context |
 | foreground | implementer | verified | review | deliver | deliver |
 | delegated | implementer | verified | * | inspect | context |
-| delegated | implementer | verified | local | draft | draft |
-| delegated | implementer | verified | draftPR | publishDraft | publishDraft |
+| delegated | implementer | verified | local | local | local |
+| delegated | implementer | verified | draftPR | draftPR | draftPR |
 | * | * | * | * | * | refuse |
 
 For START use the matching result in `phases/t3-start.md`. Only **deliver**
 permits the shared review steps, owner request and temporary watch.
-**publishDraft** ends with the new draft and task completion. **draft**
+**draftPR** ends with the new draft and task completion. **local**
 ends locally. Reject a requested endpoint without an exact match.
 
 **check spawn** applies only to a separate, explicit user request to
 delegate within the verified planning scope and remaining budget. Pass
 the request through the installed spawn skill's T3 checks. Stop if the
-backend is unavailable. Allow only findings or draft work, with no PR,
-further delegation or independent launch. Inspection alone never launches.
+backend is unavailable. Allow only read-only findings or draft text in
+the reply. No edits, workspace changes, push, PR, further delegation or
+independent launch. Inspection alone never launches.
+
+**check handoff** requires the following first-match test twice, before
+launch and on delegated receipt or recovery. At receipt check the parent's
+original verified operation too. Unknown facts fail. Use the installed
+`phases/t3-start.md` handoff procedure and spawn backend. No other implementation
+delegation is available.
+
+| Handoff facts | Result |
+| --- | --- |
+| local draftPR | refuse |
+| local push | refuse |
+| local newDraft | refuse |
+| foregroundOwner authorized sameIssue bounded exclusive local | local |
+| foregroundOwner authorized sameIssue bounded exclusive reviewOwner push newDraft draftPR | draftPR |
+| | refuse |
+
+- **foregroundOwner** requires the responsible supervised foreground
+  implementer and **authorized** the user's explicit delegation request
+  in that thread for this scope and exactly one endpoint. **sameIssue**
+  matches its single existing repository and issue. **bounded** requires
+  compatible effects, remaining budget and all inherited limits.
+- **exclusive** requires the sole writer transfer for this task on the
+  verified shared checkout and branch. **local** forbids publication.
+  For **draftPR** require a review assignment (**reviewOwner**) and explicit
+  permission from both user and parent to push and open a new draft.
+  Refuse a conflicting endpoint or effects before matching. A delegated
+  implementer cannot hand off again, even with an explicit grant.
 
 Use `S/roles/planner.md` for direction and `S/roles/implementer.md` for
 one-issue discipline. These limits override broader charter instructions.

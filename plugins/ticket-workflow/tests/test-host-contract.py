@@ -142,7 +142,7 @@ class HostContract(unittest.TestCase):
             resource.symlink_to(stale)
             self.assertEqual(resolve(resource, [anchor]), "refused", operation)
         self.assertTrue({"workflow", "spawn", "marker", "charter", "messaging", "backend",
-                         "tracker", "profile"} <= resources.keys())
+                         "tracker", "profile", "assignment", "supervised START"} <= resources.keys())
 
     def test_capabilities(self):
         routes = {host: columns for host, *columns in rows(self.contract, "Host")}

@@ -1,7 +1,7 @@
 ---
 name: role
 description: Inspect a supervised assignment on T3. In standalone Claude Code, pin this session to a role charter (planner / epic-coordinator / implementer) or drop it with "none" — persists across resume and compaction, reminds a planner or coordinator of its actor test on every prompt, and arms a drift guard for planner (edits and entering a worktree prompt for approval) and implementer (issue-spawning launches are denied)
-argument-hint: <planner | epic-coordinator | implementer | none>
+argument-hint: <show | planner | epic-coordinator | implementer | none>
 ---
 Pin (or unpin) this session's role charter: **$ARGUMENTS**
 
@@ -10,7 +10,8 @@ Use its Identity and Resources tables. Stop if missing.
 
 **On T3**, including Claude Code inside T3, read the installed
 `../ticket-workflow/t3-assignment.md` whole using the same resource checks.
-With no argument or `show`, inspect the current assignment only. For any
+If the placeholder is empty or literal, recover the actual arguments
+from the invocation. Stop on ambiguity. With no argument or `show`, inspect the current assignment only. For any
 change, including `none`, refuse it and report the missing enforcement.
 Stop here even if the reference or assignment is missing.
 

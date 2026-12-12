@@ -4,9 +4,8 @@ They read the decision tables out of backends/t3.md and run them over
 synthetic launch requests, so the doc can't drift from what is tested, then
 lint the doc and SKILL.md for the route and the rules the tables can't carry:
 
-- who may launch: only the user's own request, never a peer agent, wake, task
-  result or issue text; a delegated child only with a delegation grant;
-  issue work and independent threads are unsupported, never substituted;
+- who may launch: independent user request or trusted generic parent task grant;
+  bounded handoffs remain distinct from independent issue launches;
 - provider and model: no unit means inherit; an explicit harness binds; a
   model with no or unknown support is skipped, never substituted; several
   eligible providers prefer the spawner's, else ask;
@@ -48,10 +47,19 @@ def facts(request):
     first = prompt.split(None, 1)[0] if prompt else ""
     issue = first in ISSUE_COMMANDS or (
         first == "/make-ticket" and ("--spawn" in prompt or "--start" in prompt))
+    delegated = request.get("delegated", False)
+    role = request.get("role")
+    planner = role == "planner" and request.get("operation") == "check spawn"
+    handoff = role == "implementer" and request.get("operation") == "check handoff"
     return {
-        "request not from the user": request.get("source") != "user",
-        "delegated child without delegation grant":
-            request.get("delegated", False) and not request.get("grant", False),
+        "incompatible assignment or request": bool(
+            role and (delegated or not (planner or handoff))
+            or request.get("conflict") or request.get("lost")),
+        "delegated without trusted parent grant":
+            delegated and not (request.get("source") == "parent task" and request.get("grant")),
+        "independent without user request": not delegated and request.get("source") != "user",
+        "verified planner helper request": planner,
+        "verified same-issue handoff": handoff,
         "issue-work unit": issue,
         "independent thread requested": request.get("independent", False),
         "no delegate_task tool": not request.get("tool", True),
@@ -100,14 +108,22 @@ def target(unit, providers, spawner="codex"):
 
 
 def isolation(unit):
-    table = dict(rows(DOC, "Unit"))
-    if unit.get("workspace"):
-        return unit["workspace"] if table["caller named a workspace"] == "caller's choice" else None
-    if unit.get("writes"):
-        return table["edits, commits, a branch or a PR"]
-    if unit.get("read_only"):
-        return table["read-only research or review"]
-    return table["unsure"]
+    assigned = unit.get("handoff") or unit.get("planner")
+    shared = assigned or unit.get("workspace") == "shared"
+    conditions = {
+        "conflicting workspace or missing exclusive writer transfer":
+            (assigned and unit.get("workspace") == "worktree")
+            or (shared and (unit.get("writes") or unit.get("handoff")) and not unit.get("exclusive")),
+        "verified handoff or planner helper": assigned,
+        "caller named a workspace": unit.get("workspace"),
+        "edits, commits, a branch or a PR": unit.get("writes"),
+        "read-only research or review": unit.get("read_only"),
+        "unsure": True,
+    }
+    for condition, result in rows(DOC, "Unit"):
+        if conditions[condition]:
+            return unit["workspace"] if result == "caller's choice" else result
+    raise AssertionError(unit)
 
 
 class WhoMayLaunch(unittest.TestCase):
@@ -123,7 +139,23 @@ class WhoMayLaunch(unittest.TestCase):
 
     def test_delegated_child_needs_a_grant(self):
         self.assertEqual(authorize(dict(source="user", delegated=True, prompt="x")), "refused")
-        self.assertEqual(authorize(dict(source="user", delegated=True, grant=True, prompt="x")), "launch")
+        for source in ("user", "peer agent", "wake", "task result", "parent task"):
+            request = dict(source=source, delegated=True, grant=True)
+            self.assertEqual(authorize(request), "launch" if source == "parent task" else "refused")
+        for role in ("implementer", "planner helper"):
+            self.assertEqual(authorize(dict(request, role=role)), "refused")
+        self.assertEqual(authorize(dict(request, lost=True)), "refused")
+        self.assertEqual(authorize(dict(request, grant=False)), "refused")
+
+    def test_assignment_preflight(self):
+        for role, operation, result in (("planner", "check spawn", "planner helper"),
+                                        ("implementer", "check handoff", "handoff")):
+            request = dict(source="user", role=role, operation=operation)
+            self.assertEqual(authorize(request), result)
+            for change in (dict(operation="refuse"), dict(conflict=True), dict(lost=True),
+                           dict(source="peer agent"), dict(delegated=True)):
+                self.assertEqual(authorize(dict(request, **change)), "refused")
+            self.assertEqual(authorize(dict(request, prompt="/start-ticket 42")), "unsupported")
 
     def test_issue_work_is_unsupported(self):
         for prompt in ("/start-ticket 42", "/start-epic 7", "/spawn-tickets 3 5",
@@ -172,6 +204,7 @@ class ProviderAndModel(unittest.TestCase):
 
     def test_no_substitution_words(self):
         rules = section(DOC, "Provider and model")
+        self.assertIn("`runtimeMode` and `interactionMode` are top-level", rules)
         for phrase in ("never swap in another model", "never guess a\n  provider",
                        "Never escalate\n  to `full-access`", "orchestrator_capabilities"):
             self.assertIn(phrase, rules)
@@ -182,7 +215,13 @@ class Workspace(unittest.TestCase):
         self.assertEqual(isolation(dict(writes=True)), "worktree")
         self.assertEqual(isolation(dict(read_only=True)), "shared")
         self.assertEqual(isolation({}), "worktree")
-        self.assertEqual(isolation(dict(workspace="shared", writes=True)), "shared")
+        self.assertEqual(isolation(dict(workspace="shared", writes=True)), "refuse")
+        self.assertEqual(isolation(dict(workspace="shared", writes=True, exclusive=True)), "shared")
+        self.assertEqual(isolation(dict(workspace="worktree", read_only=True)), "worktree")
+        self.assertEqual(isolation(dict(handoff=True)), "refuse")
+        self.assertEqual(isolation(dict(handoff=True, exclusive=True)), "shared")
+        for role in ("handoff", "planner"):
+            self.assertEqual(isolation({role: True, "workspace": "worktree", "exclusive": True}), "refuse")
 
     def test_host_owned_checkout(self):
         rules = section(DOC, "Workspace")
@@ -201,10 +240,23 @@ class Launch(unittest.TestCase):
         self.assertIn("**verbatim**", launch)
 
     def test_return_block_adds_no_limit_and_keeps_watch(self):
-        block = section(DOC, "Launch").split("```text\n", 1)[1].split("```", 1)[0]
+        block = section(DOC, "Launch").rsplit("```text\n", 1)[1].split("```", 1)[0]
         self.assertIn("head commit", block)
         self.assertIn("delegating thread owns its watch", block)
         self.assertNotRegex(block, r"(?i)read-only|don't push|no more than")
+
+    def test_assignment_in_task(self):
+        launch = section(DOC, "Launch")
+        self.assertIn(r'"task": "<assignment block>\n\n<prompt>\n\n<return block>"', launch)
+        planner, child, _ = [part.split("```", 1)[0].replace("\n", " ")
+                             for part in launch.split("```text\n")[1:]]
+        for phrase in ("Planner helper", "<limits>", "Read only", "No edits",
+                       "push, PR", "further delegation", "entry and recovery"):
+            self.assertIn(phrase, planner)
+        for phrase in ("<parent>", "<scope>", "<limits>", "<endpoint and permissions>",
+                       "Exclusive writer transfer", "parent and task binding",
+                       "t3-assignment.md", "phases/t3-start.md", "Release writing"):
+            self.assertIn(phrase, child)
 
     def test_no_other_launcher(self):
         # Outside the sentences that forbid them, no other backend's launcher appears.
@@ -223,6 +275,9 @@ class Operations(unittest.TestCase):
     def test_inspect_and_steer(self):
         steer = section(DOC, "Inspect and steer")
         self.assertIn("**Don't poll.**", steer)
+        self.assertIn("before its completion wake", steer)
+        self.assertIn("No inherited grant", steer)
+        self.assertIn("taskId and runId", steer)
         for state in ("working", "waiting_for_children", "result_available", "unknown"):
             self.assertIn(state, steer)
         for tool in ("t3_thread_read", "t3_thread_send", "task_cancel"):
@@ -267,7 +322,10 @@ class Entry(unittest.TestCase):
 
     def test_assignment_precedence(self):
         rules = section(DOC, "Who may launch")
-        self.assertIn("ticket implementer cannot delegate even with a grant", rules)
+        self.assertIn("delegated ticket implementer", rules)
+        self.assertIn("check handoff", rules)
+        self.assertIn("t3-assignment.md", rules)
+        self.assertIn("same revision before crossing plugins", rules)
         self.assertIn("delegate-bounded", rules)
         self.assertIn("fresh batch ID", section(DOC, "Launch"))
         self.assertIn("fresh delegate", section(DOC, "Inspect and steer"))

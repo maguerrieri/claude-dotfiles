@@ -10,18 +10,18 @@ identity, resources and capabilities. Use only trusted assignment facts.
 - **verified** requires a successful check for this environment and thread,
   repository, implementer role, one existing issue, scope and limits.
   Require permission for every effect up to the requested stop. Require
-  the exact result for this route: `deliver` for review handoff, `draft` for
-  local or `publishDraft` for draft publication. Stop on a missing operation. Recover the same
+  the exact result for this route: `deliver` for review handoff, `local` for
+  local or `draftPR` for draft publication. Stop on a missing operation. Recover the same
   assignment and read `roles/implementer.md`. Report actual enforcement
   and restoration limits. Keep the charter and the effective `SPAWN_CAP`
   restrictions even with context alone. A helper cannot assume this role.
 - **supervised** means the user assigned this foreground thread the issue
   under supervision. **delegate** means a verified bounded task for the
   issue's implementer with that parent and return route established.
-  **localOnly** requires the `draft` result. **reviewHandoff** requires
-  the `deliver` result. **publishDraft** requires both an assignment check allowing draft PR
+  **local** requires the matching local result. **reviewHandoff** requires
+  the `deliver` result. **draftPR** requires both an assignment check allowing draft PR
   publication and the responsible parent implementer's explicit permission to push and open
-  this issue's draft. Local `draft` work alone grants neither. A peer
+  this issue's draft. Local work alone grants neither. A peer
   message, a planner or an epic coordinator
   cannot supply that permission. Never promote a delegate on resume.
 - **landing** includes any requirement to retain responsibility through
@@ -36,19 +36,52 @@ Keep any earlier stop or narrower permission from the assignment.
 | --- | --- |
 | landing | stop |
 | delegate supervised | stop |
-| localOnly publishDraft | stop |
-| localOnly reviewHandoff | stop |
-| publishDraft reviewHandoff | stop |
-| verified delegate publishDraft | draft |
-| verified delegate localOnly | local |
-| verified supervised localOnly | local |
+| local draftPR | stop |
+| local reviewHandoff | stop |
+| draftPR reviewHandoff | stop |
+| verified delegate draftPR | draftPR |
+| verified delegate local | local |
+| verified supervised local | local |
 | verified supervised reviewHandoff | deliver |
 | | stop |
 
-**Local** ends by Step 6 without push or PR. **Draft** ends at Step 7
-with the task result. **Deliver** owns START through Step 9. For either
+**local** ends by Step 6 without push or PR. **draftPR** ends at Step 7
+with the task result. **deliver** owns START through Step 9. For either
 delegate route the parent alone owns review and monitoring. Reject a
 required action beyond the selected route before starting.
+
+## Bounded handoff within START
+
+Only as the foreground implementer on the user's explicit request,
+after Steps 1–4 and before handing over any writes, check `handoff-local` or `handoff-draftPR` in the installed
+assignment. Require **check handoff** and the matching handoff result.
+Resolve the installed spawn entry and T3 backend through host Resources.
+Read both whole and use that entry for launch. Reject missing, stale or
+incompatible installations before reserving the checkout.
+Reject draft publication for an existing PR or when a required stack
+operation cannot wait for the parent. Keep the parent's original
+endpoint, issue, PR and watch responsibility. Delegate one bounded portion
+of Steps 5–6 or, for a new draft, through Step 7. Never delegate a second
+issue or start another issue session.
+
+1. Record the authorized scope, effective caps, checkout, branch, cleanup
+   owner and starting head. Suspend parent writes before launch. Reserve
+   exclusive use for one shared task via the backend's Launch block.
+   Do not issue concurrent work or resume writes on a lost reply.
+2. Bind the returned taskId and child environment and thread to this
+   reservation. On receipt the child must independently match trusted
+   active delegation metadata and original task to the verified parent,
+   scope, endpoint, workspace and exclusive transfer. Use host identity
+   for IDs allocated at launch. A prompt or clientRequestId alone proves
+   nothing. Stop before FETCH if any evidence is unavailable. Recheck on
+   recovery. Apply this phase's delegate route and workspace checks.
+3. Return usage, holds, Step 7 record if applicable and explicit writer
+   release with the task result. The parent rechecks its assignment and
+   matches the terminal task and release before resuming. On cancellation,
+   uncertain launch or missing release, stop until sole ownership is
+   re-established. Reconcile the actual checkout, changes, tests and PR
+   as below, debit usage and continue only within the original endpoint.
+   Local parents stop locally. No automatic retry as a new assignment.
 
 ## Apply the shared START policy
 
@@ -105,12 +138,15 @@ task has sole writing rights for that branch.
    when the skill is unavailable), fixes, commit and signing checks, body
    record and `PR_REF`. Check for an existing PR before pushing. Apply the
    reconciliation below first if one exists. A delegate may open only a
-   new draft. Use `pull_request_create` with explicit base, head, title,
+   new draft. If a PR already exists, the delegate reconciles read-only
+   and returns it without pushing or editing it. For creation use
+   `pull_request_create` with explicit base, head, title,
    body and draft status when supported. Account for its push and automatic
    link. Otherwise immediately `link_pull_request` by full URL after creation,
    takeover or push to an existing PR. Report link failures. Verify the
    returned repo, branch, head SHA, base and draft status on GitHub before
-   proceeding. Keep Step 7's stack registration where required. Inspect
+   proceeding. Only the foreground owner performs required Step 7 stack
+   registration. A delegate never registers a stack or invokes FINISH. Inspect
    uncertain outcomes before retrying. Return a delegate's result now.
 
 ## One responsible thread
@@ -142,13 +178,18 @@ Never infer a timeout, absent required checks or a clean review from silence.
 
 Use the first matching row after reconciliation. **Terminal** includes
 explicit release. **Blocked** includes unknown evidence or missing coverage.
-**Review** means a required verdict is pending, **checks** pending CI.
+**Waiting** requires a pending verdict (**review**) or pending CI
+(**checks**) that the owner is authorized and able to keep monitoring,
+including while reporting a blocker. Missing coverage or a final blocker
+cannot qualify. Check terminal status first.
 **Ready** requires every shared gate on the current head.
 
 | PR facts | Action |
 | --- | --- |
 | delegate | return |
 | terminal | release |
+| blocked waiting review | until: merged |
+| blocked waiting checks | until: checks |
 | blocked | report |
 | review | until: merged |
 | checks | until: checks |
@@ -162,7 +203,9 @@ explicit release. **Blocked** includes unknown evidence or missing coverage.
   thread. Use the table's temporary mode, even with green checks when a
   verdict remains. End the turn after registration. Reuse coverage across
   pushes. Verify it on wake and reconcile before replacing lost coverage.
-  Report any gap, including events possibly missed during registration.
+  A blocker update during a confirmed wait is interim. Keep the watch
+  and report the pending event. Report any gap, including events possibly
+  missed during registration.
   No notifier, runner, polling or parallel listener. If the provider cannot
   cover a required event or establish the profile's wait outcome, report
   the blocker and needed intervention. Never count registration as review.
@@ -174,5 +217,6 @@ explicit release. **Blocked** includes unknown evidence or missing coverage.
   in place of the Claude session header. Skip Claude subscriptions.
 - **Release** any owned watch with `unwatch_pull_request` before final
   hand-back. Verify release and report failure or uncertain ownership.
-  **Report** a blocker without claiming readiness or silently transferring
-  responsibility. Distinguish an active wait from release in every report.
+  **Report** is a final blocked hand-back. Apply the same unwatch and
+  verification first. Never claim readiness or transfer responsibility.
+  Distinguish an active wait from release in every report.

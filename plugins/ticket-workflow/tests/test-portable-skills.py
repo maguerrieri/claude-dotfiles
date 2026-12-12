@@ -22,10 +22,12 @@ def check_t3_start(skill, portable):
     phase = "phases/t3-start.md"
     assert portable.index("--check") < portable.index(phase) < portable.index("Otherwise report")
     assert "t3-assignment.md" in portable[:portable.index(phase)]
+    assert "`plan`" in portable and "`delegate-bounded`" in portable
     document = (skill / phase).read_text()
     assert document.index("t3-assignment.md") < document.index("FETCH")
     assert "Step 0" in document and "Step 2" in document and "SPAWN_CAP" in document
     assert "REVIEW_BOT" in document and "owner-review.sh" in document
+    assert "A delegate never registers a stack or invokes FINISH" in document
     assert "`unwatch_pull_request`" in document and "`watch_pull_request`" in document
 
     # Exercise the installed first-match rules, including conflicting signals.
@@ -39,17 +41,17 @@ def check_t3_start(skill, portable):
 
     for facts, expected in [
         ("supervised", "stop"), ("verified", "stop"), ("", "stop"),
-        ("verified supervised localOnly", "local"),
+        ("verified supervised local", "local"),
         ("verified supervised", "stop"), ("verified delegate", "stop"),
         ("verified supervised reviewHandoff", "deliver"),
-        ("verified delegate localOnly", "local"),
-        ("verified delegate localOnly publishDraft", "stop"),
-        ("verified supervised localOnly reviewHandoff", "stop"),
+        ("verified delegate local", "local"),
+        ("verified delegate local draftPR", "stop"),
+        ("verified supervised local reviewHandoff", "stop"),
         ("verified delegate reviewHandoff", "stop"),
-        ("verified delegate draft", "stop"), ("delegate publishDraft", "stop"),
-        ("verified delegate publishDraft", "draft"),
-        ("verified delegate supervised publishDraft", "stop"),
-        ("verified supervised reviewHandoff landing", "stop"), ("verified delegate landing publishDraft", "stop"),
+        ("verified delegate draft", "stop"), ("delegate draftPR", "stop"),
+        ("verified delegate draftPR", "draftPR"),
+        ("verified delegate supervised draftPR", "stop"),
+        ("verified supervised reviewHandoff landing", "stop"), ("verified delegate landing draftPR", "stop"),
     ]:
         assert select("Assignment facts", facts) == expected, facts
     for facts, expected in [
@@ -61,6 +63,8 @@ def check_t3_start(skill, portable):
     for facts, expected in [
         ("delegate checks", "return"), ("delegate review", "return"),
         ("terminal checks", "release"), ("blocked ready", "report"),
+        ("blocked waiting review", "until: merged"), ("blocked waiting checks", "until: checks"),
+        ("blocked checks", "report"), ("terminal blocked waiting review", "release"),
         ("review checks", "until: merged"), ("checks", "until: checks"),
         ("ready", "handoff"), ("", "report"),
     ]:
