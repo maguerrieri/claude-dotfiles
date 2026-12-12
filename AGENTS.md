@@ -271,12 +271,13 @@ or a rule, tested headless on #447:
   rule on `touch` refused the second half of `echo … && touch …`. A guard
   that judges a call from its command line must take the whole line, not its
   first command.
-- agy matches a `command(…)` rule against a command's text as written: an
-  `ask` rule on `touch` refused `touch` and met none of `$'\x74ouch'`,
-  `$'\164ouch'`, `$'touch'` or `'t'ouch`, which ran. It decodes no ANSI-C
-  escape and takes out no quote. A line that meets no rule still goes to
-  agy's reviewers, so the guard keeps denying an unreadable line whose
-  escapes could spell `gh api`.
+- agy's `command(…)` rules read less than the shell: an `ask` rule on
+  `touch` refused `touch` and met none of `$'\x74ouch'`, `$'\164ouch'`,
+  `$'touch'` or `'t'ouch`, which ran. It decodes no ANSI-C quote and doesn't
+  join a word quoted in parts, though a path quoted whole met an unquoted
+  deny rule (#392). A line that meets no rule still goes to agy's
+  reviewers, so the guard judges a line as the shell reads it, and keeps
+  denying an unreadable one whose escapes could spell `gh api`.
 
 #397 ran issues end to end on Antigravity under a Claude Code spawner; its
 record, one section per run, is

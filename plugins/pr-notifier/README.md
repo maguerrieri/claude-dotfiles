@@ -944,10 +944,12 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   half of `echo … && touch …`), so a chain of `gh api` calls might pass `command(gh api)`
   part by part. It reads a command line with its quoting taken out, and denies one it can't
   read that holds an ANSI-C quote with a numeric or control escape (`$'\x67h'`), which can
-  spell or drop any letter. `agy`'s rules do neither (#447's probe: they match a command's
-  text as written, quotes and escapes included), so a `gh api` spelled with quotes or escapes
-  meets no rule and would go to `agy`'s reviewers, and the shell would run it: the guard
-  denies it before they're asked. A `gh api` that only running the line reveals (a variable's value,
+  spell or drop any letter. `agy`'s rules read less than the shell (#447's probe: an `ask`
+  rule on `touch` met none of `$'\x74ouch'`, `$'touch'` or `'t'ouch`, though a path quoted
+  whole matches, *What a rule matches* below), so a `gh api` spelled with quotes inside a
+  word or escapes meets no rule and goes to `agy`'s reviewers, and the shell would run it.
+  The guard judges it as the shell reads it, so a call it doesn't pass is denied before
+  they're asked. A `gh api` that only running the line reveals (a variable's value,
   `eval`, `xargs`) is no call the rule grants, so it goes to `agy`'s reviewers like any
   command the allow list doesn't cover. A deny blocks that call alone: the turn goes on, with
   the guard's reason as the call's result, and ends `ok` (tested on agy 1.5.20, #447). A
@@ -988,7 +990,9 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   line) is kept as the record's `error`, for people to read.
 - **What a rule matches.** `agy` matches a `command(…)` rule against a call's leading
   tokens, parsed as a shell would (a quoted path matches an unquoted rule: tested with a
-  deny rule). A compound command (`cd <dir> && …`, `…; echo $?`, a pipe) never matches
+  deny rule), up to a point: it decodes no ANSI-C quote and doesn't join a word quoted in
+  parts (#447's probe: `$'\x74ouch'`, `$'touch'` and `'t'ouch` met no `ask` rule on
+  `touch`). A compound command (`cd <dir> && …`, `…; echo $?`, a pipe) never matches
   one: `agy`'s own safety check flags the shell operators first, and the call goes to its
   reviewers, whose refusal cuts the turn off (#417). So a foreign child issues one plain
   command per call: `git -C <worktree> …` and `gh … -R <owner>/<repo>` rather than `cd …

@@ -337,8 +337,8 @@ says what was tested and what wasn't.
    pass, not a gate. Since #400 its Antigravity reviewer runs only while bot's `agy` config
    holds no plugin, or this one alone, installed as step 6 installs it and byte for byte as
    a commit on `main` holds it: its role hooks and, from #447 on, its `gh api` guard (the
-   repo's `AGENTS.md` has the whole check). Anything else, an import, another plugin, an
-   install from a branch not on `main` or a `plugins.json` (step 4) among them, makes
+   repo's `AGENTS.md` has the whole check). Anything else, another plugin, an import `agy`
+   converted or an install from a branch not on `main` among them, makes
    `local-review.sh` report itself unavailable (exit 6), so that pass is skipped and the
    PR's self-review record and hand-back say so (Codex's reviewer still runs). A foreign
    child runs no local reviewer itself, and its hand-back says so.
