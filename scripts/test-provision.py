@@ -232,6 +232,75 @@ class Provision(unittest.TestCase):
         self.assertIn("unmanaged", self.invoke("--apply", "--adopt", "claude", ok=False))
         self.assertFalse(receipt.exists())
 
+    @unittest.skipIf(LIVE, "synthetic inventory")
+    def test_invalid_config_and_sources(self):
+        root = self.home / ".claude"
+        root.write_text("file")
+        self.assertIn("not a directory", self.invoke("--apply", "claude", ok=False))
+        self.assertFalse((self.home / "calls").exists())
+        root.unlink()
+        self.invoke("--apply", "claude")
+        inventory = self.home / "claude.json"
+        data = json.loads(inventory.read_text())
+        for bad in (None, str(self.base / "deleted"), 7):
+            data["plugins"][0]["readFromFolder"] = bad
+            inventory.write_text(json.dumps(data))
+            self.assertIn("unexpected scope/source", self.invoke("--verify", "claude", ok=False))
+        self.invoke("--apply", "codex")
+        file = self.home / ".codex/config.toml"
+        for bad in (f"marketplaces.{MARKET} = false", f"[marketplaces.{MARKET}]",
+                    f'[marketplaces.{MARKET}]\nsource_type="local"\nsource="{self.repo}"\nenabled=false'):
+            file.write_text(bad)
+            self.assertIn("conflicting marketplace", self.invoke("--apply", "codex", ok=False))
+            self.assertEqual(file.read_text(), bad)
+        for bad in ("[broken", f'[plugins."spawn@{MARKET}"]\nenabled=false'):
+            file.write_text(bad)
+            self.invoke("--apply", "codex", ok=False)
+            self.assertEqual(file.read_text(), bad)
+
+    @unittest.skipIf(LIVE, "synthetic destinations")
+    def test_occupied_and_linked_destinations(self):
+        root = self.home / ".claude"
+        (root / "plugins").mkdir(parents=True)
+        dest = self.base / "existing"
+        dest.mkdir()
+        for link in (root / "plugins/cache", root / "maguerrieri-toolbox-receipts.json"):
+            link.symlink_to(dest)
+            self.assertIn("linked install", self.invoke("--apply", "claude", ok=False))
+            link.unlink()
+        self.invoke("--apply", "claude")
+        manifest = self.repo / "plugins/spawn/.claude-plugin/plugin.json"
+        manifest.write_text(json.dumps(dict(json.loads(manifest.read_text()), version="9.0.0")))
+        target = root / "plugins/cache" / MARKET / "spawn/9.0.0"
+        target.symlink_to(dest)
+        self.assertIn("unlisted upgrade", self.invoke("--apply", "--update", "claude", ok=False))
+        target.unlink()
+        target.mkdir()
+        self.assertIn("unlisted upgrade", self.invoke("--apply", "--update", "claude", ok=False))
+        self.assertEqual(list(dest.iterdir()), [])
+
+    @unittest.skipIf(LIVE, "synthetic imports")
+    def test_import_evidence(self):
+        flags = ("--apply", "--dedicated-agy-home", "agy")
+        self.invoke(*flags)
+        self.invoke("--apply", "--adopt", "agy", ok=False)
+        config = self.home / ".gemini/config"
+        converted = config / "plugins/spawn/plugin.json"
+        original = converted.read_text()
+        converted.write_text(json.dumps(dict(json.loads(original), name="different")))
+        self.assertIn("wrong converted manifest", self.invoke("--verify", "agy", ok=False))
+        converted.write_text(original)
+        imports = config / "import_manifest.json"
+        data = json.loads(imports.read_text())
+        next(row for row in data["imports"] if row["name"] == "spawn")["changed"] = True
+        imports.write_text(json.dumps(data))
+        manifest = self.repo / "plugins/spawn/.claude-plugin/plugin.json"
+        manifest.write_text(json.dumps(dict(json.loads(manifest.read_text()), version="9.0.0")))
+        self.assertIn("unmanaged or changed", self.invoke("--update", *flags, ok=False))
+        for bad in ([], {"unknown": []}):
+            (config / "maguerrieri-toolbox-receipts.json").write_text(json.dumps(bad))
+            self.assertIn("invalid receipt", self.invoke("--verify", "agy", ok=False))
+
     def test_broken_links(self):
         config = self.home / ".claude"
         config.symlink_to(self.base / "missing")

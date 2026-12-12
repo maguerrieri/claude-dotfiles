@@ -28,9 +28,14 @@ def version(value):
 
 def same_directory(reported, expected):
     # Hosts may retain a config alias or print its physical path.
-    path = Path(reported)
-    return (path.is_absolute() and expected.is_dir()
-            and path.resolve(strict=True) == expected.resolve(strict=True))
+    if not isinstance(reported, str):
+        return False
+    try:
+        path = Path(reported)
+        return (path.is_absolute() and expected.is_dir()
+                and path.resolve(strict=True) == expected.resolve(strict=True))
+    except (OSError, RuntimeError, ValueError):
+        return False
 
 
 def config_root(folder):
@@ -38,6 +43,8 @@ def config_root(folder):
     for part in (*reversed(folder.parents), folder):
         if part.is_symlink():
             require(part.is_dir(), f"broken config link {part}")
+        elif part.exists():
+            require(part.is_dir(), f"config path is not a directory {part}")
     return folder.resolve()
 
 
@@ -140,7 +147,8 @@ def installed(host, config):
             folder = config / "plugins/cache" / MARKET / name / item["version"]
             if host == "claude":
                 require(item["scope"] == "user" and same_directory(item["installPath"], folder)
-                        and item.get("readFromFolder") and same_directory(item["readFromFolder"], src), f"unexpected scope/source for {key}")
+                        and same_directory(item.get("readFromFolder"), src),
+                        f"unexpected scope/source for {key}")
             else:
                 require(item["source"]["source"] == "local" and same_directory(item["source"]["path"], src),
                         f"unexpected source for {key}")
@@ -203,8 +211,9 @@ def conflicts(host, config, entries, registered):
         settings = read(file) if file.exists() else {}
         declaration = settings.get("extraKnownMarketplaces", {}).get(MARKET)
         if declaration is not None:
-            require(registered and declaration["source"]["source"] == "directory"
-                    and same_directory(declaration["source"]["path"], ROOT),
+            source = declaration.get("source") if isinstance(declaration, dict) else None
+            require(registered and isinstance(source, dict) and source.get("source") == "directory"
+                    and same_directory(source.get("path"), ROOT),
                     f"conflicting marketplace in {file}")
         for key, enabled in settings.get("enabledPlugins", {}).items():
             name = key.split("@")[0]
@@ -215,14 +224,16 @@ def conflicts(host, config, entries, registered):
         settings = codex_settings(config)
         declaration = settings.get("marketplaces", {}).get(MARKET)
         if declaration is not None:
-            require(registered and declaration["source_type"] == "local"
-                    and same_directory(declaration["source"], ROOT),
+            require(registered and isinstance(declaration, dict)
+                    and declaration.get("enabled", True) is True
+                    and declaration.get("source_type") == "local"
+                    and same_directory(declaration.get("source"), ROOT),
                     f"conflicting marketplace {MARKET} in config.toml")
         for key, plugin in settings.get("plugins", {}).items():
             name = key.split("@")[0]
             if name in PLUGINS:
                 require(key == name + "@" + MARKET and name in entries
-                        and plugin.get("enabled", True) is True,
+                        and isinstance(plugin, dict) and plugin.get("enabled", True) is True,
                         f"conflicting setting for {key} in config.toml")
     else:
         file = config / "import_manifest.json"
