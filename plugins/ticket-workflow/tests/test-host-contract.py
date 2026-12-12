@@ -65,6 +65,15 @@ class HostContract(unittest.TestCase):
                 self.assertIn("P/scripts/launch-harness.sh", body)
             self.assertIn("T3", body)
 
+    def test_remote_projects_keep_rest_fallback(self):
+        workflow = (self.skill / "SKILL.md").read_text()
+        step = workflow.split("**GitHub in a cloud session**", 1)[1].split("\n\n", 1)[0]
+        trigger, _ = step.split("**read `github-rest.md`**", 1)
+        self.assertIn("`cloud`", trigger)
+        self.assertIn("`projects` with the `remote` fact", trigger)
+        self.assertIn("GitHub GraphQL is not available", trigger)
+        self.assertIn("MCP tools come first", step)
+
     def test_identity(self):
         # First matching row. Only the selected row's identity sources are read.
         table = rows(self.contract, "Required facts")
