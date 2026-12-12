@@ -43,6 +43,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Portable skill layout and entry points
         run: python3 plugins/ticket-workflow/tests/test-portable-skills.py
+      - name: Installed host contract fixtures
+        run: python3 plugins/ticket-workflow/tests/test-host-contract.py
       - name: Role-marker script tests
         run: bash plugins/ticket-workflow/tests/test-role-marker.sh
       - name: Role-guard hook tests

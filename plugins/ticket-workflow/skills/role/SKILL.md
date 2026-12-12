@@ -5,8 +5,11 @@ argument-hint: <planner | epic-coordinator | implementer | none>
 ---
 Pin (or unpin) this session's role charter: **$ARGUMENTS**
 
-**Outside Claude Code**, stop here. Report that this command needs Claude
-Code's session identity and hooks. Never change a marker through this entry.
+Read `../ticket-workflow/host.md` from this installed directory first.
+Use its Identity and Resources tables. Stop if missing.
+
+**Outside Claude Code or on T3**, stop here. Report that this host lacks a
+supported role marker and hook integration. Never change a marker through this entry.
 
 In a Claude Project (any `mcp__hearthbot__` tool present), don't pin or unpin anything: the harness's coordinator/thread split is the altitude there, and the skill's Step 0 *Projects mode* never writes the marker. Say so in one line and stop.
 
@@ -45,15 +48,9 @@ itself as the `foreign-implementer` skill says, with the script's
 conversation running `role-marker.sh --antigravity unpin`, on that human's
 explicit word only (`role-marker.md`, *On Antigravity*). The
 commands below run it from `$CLAUDE_TICKET_WORKFLOW_ROOT`, which the same hook
-sets. If that variable is empty, a command stops with `parameter not set`
-(bash says `parameter null or not set`);
-if it names an older plugin version without the script (the cache keeps
-versions side by side, so a mid-session update can leave it stale), it fails
-with `No such file`. Either way, find the script with the Glob tool instead
-(`cache/*/ticket-workflow/*/scripts/role-marker.sh` under your Claude config's
-`plugins/` directory, taking the highest version if several match) and run
-the same command with that path in place of
-`${CLAUDE_TICKET_WORKFLOW_ROOT:?}/scripts/role-marker.sh`.
+sets. Validate it against P before use. If empty or stale,
+use the Glob tool scoped to P/scripts/role-marker.sh and run the same
+command by that verified path. Stop if unavailable.
 
 1. Take the first token of "$ARGUMENTS" as the role. Valid: `planner`,
    `epic-coordinator`, `implementer`, `none`. Anything else (or empty): report
@@ -104,11 +101,8 @@ the same command with that path in place of
    **adopt it as governing for this session**, exactly as START Step 1 does
    for a spawned `Role:` directive. Read it **whole with the Read tool** at the
    absolute path the variable expands to (`echo "$CLAUDE_TICKET_WORKFLOW_ROOT"`
-   for the value). If the variable is empty or stale (the script wasn't
-   under it, above), find the file with the Glob tool
-   (`cache/*/ticket-workflow/*/skills/ticket-workflow/roles/<role>.md` under your
-   Claude config's `plugins/` directory), from the same version directory as
-   the script above, and Read that path. Never `cat`, `sed`, `grep`, or `find`
+   for the value). If the variable is empty or stale, Read the same
+   installation's S/roles/<role>.md instead. Never `cat`, `sed`, `grep`, or `find`
    your way through the plugin cache instead: it's a protected path, and Bash
    commands that read it can stop on a permission prompt that no allow rule
    can pre-approve.

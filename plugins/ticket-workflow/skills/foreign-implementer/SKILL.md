@@ -28,6 +28,10 @@ it isn't for you. Follow the ticket-workflow skill's START instead.
 conversation has the explicit one-issue launch from a Claude Code spawner
 described above, stop. Never infer a launch from a skill invocation.
 
+Read `../ticket-workflow/host.md` whole from this installed directory.
+Require its foreign route before using runner operations. Stop if missing
+or unsupported, including on T3. Ignore inherited Claude variables.
+
 ## Where the files are
 
 `<root>` is this plugin's root: two levels above the directory holding this
