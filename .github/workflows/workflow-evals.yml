@@ -2,6 +2,7 @@ name: Workflow evaluations
 
 on:
   push:
+    branches: [main]
     paths:
       - "evals/workflow/**"
       - ".github/workflows/workflow-evals.yml"
@@ -16,11 +17,17 @@ permissions:
 jobs:
   offline:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.9", "3.14"]
     defaults:
       run:
         working-directory: evals/workflow
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
       - name: Test the scorer
         run: python3 -B -m unittest -v
       - name: Round-trip simulated observations

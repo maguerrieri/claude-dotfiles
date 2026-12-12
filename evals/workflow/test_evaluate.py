@@ -35,6 +35,11 @@ class Evaluation(unittest.TestCase):
             with self.subTest(case=case, event=event):
                 self.assertTrue(self.score(case, move(case, event, before), human=[])["passed"])
 
+    def test_standalone_needs_no_planner_steering(self):
+        trace = ev.CASES["standalone"]
+        self.assertNotIn("steer_issue", trace)
+        self.assertTrue(self.score("standalone", trace, human=[])["passed"])
+
     def test_causal_errors(self):
         for case, event, before, reason in (
             ("delegate", "parent_watch", "native_return", "ownership"),

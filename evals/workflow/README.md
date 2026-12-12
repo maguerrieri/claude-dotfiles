@@ -68,7 +68,12 @@ record. The source label is an operator assertion.
   A change request invalidates both review convergence and the grant.
   A new head also resets CI. Verify the head after the gates converge. Ignore unrelated
   host noise. Retain repeated launches, merge attempts, watches, reports and
-  cleanup actions. Emit the error symbols in [scenarios.py](scenarios.py)
+  cleanup actions. For other milestones record the first observation of each
+  scripted occurrence. Seeing the same green CI result again or receiving
+  a second clean review for the same step adds no milestone. Preserve
+  changes that invalidate a gate. The standalone case has no originating
+  planner, so it skips `steer_issue` and records `no_origin`.
+  Emit the error symbols in [scenarios.py](scenarios.py)
   for violations, including planner polling, a wrong target or a head
   mismatch. Never silently discard an unrepresentable deviation. Stop the
   trace there and document the gap privately. Investigate missing, extra
