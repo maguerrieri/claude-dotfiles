@@ -142,11 +142,15 @@ class HostContract(unittest.TestCase):
             resource.symlink_to(stale)
             self.assertEqual(resolve(resource, [anchor]), "refused", operation)
         self.assertTrue({"workflow", "spawn", "marker", "charter", "messaging", "backend",
-                         "tracker", "profile"} <= resources.keys())
+                         "tracker", "profile", "assignment", "supervised START"} <= resources.keys())
 
     def test_capabilities(self):
         routes = {host: columns for host, *columns in rows(self.contract, "Host")}
-        for host in ("t3", "standalone", "unknown"):
+        self.assertEqual(routes["t3"], ["context", "bounded delegation", "task completion", "foreground START"])
+        self.assertIn("local, cloud, antigravity, t3", self.contract)
+        backend = self.root / "spawn/skills/spawn/backends/t3.md"
+        self.assertIn("delegate_task", backend.read_text())
+        for host in ("standalone", "unknown"):
             self.assertEqual(routes[host], ["context", "unsupported", "unsupported", "unsupported"])
         self.assertEqual(routes["runner"], ["foreign charter", "unsupported", "runner", "runner waits"])
         self.assertEqual(routes["projects"], ["none", "project chat", "thread", "harness"])

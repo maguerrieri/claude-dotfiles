@@ -1,6 +1,6 @@
 <!-- Generated from plugins/ticket-workflow/skills/ticket-workflow/host.md by python3 .github/scripts/generate-spawn-host.py. -->
 
-# Workflow host contract v1
+# Workflow host contract v2
 
 Apply these tables at entry and on resume, before any session command.
 Keep the result private to the assignment. This is a skill reference.
@@ -47,7 +47,24 @@ links and IDs. Keep links and addresses out of GitHub and COORD.
 
 Claude routes retain the existing Skill tool and backend steps. Projects
 takes precedence over those steps. The portable route allows the read-only
-check and direct standalone FILE where the entry offers them. The foreign
+check and direct standalone FILE where the entry offers them. On T3
+it also allows supervised role inspection and bounded delegation through
+the installed spawn backend. Only an independent user request or a generic
+helper's verified original parent task grant can authorize delegation.
+For one existing issue use only supervised START, including its explicit
+same-issue writer handoff. Only the foreground implementer owns review.
+
+On T3 entry and recovery (resume, compaction, wake or follow-up), before
+any effect, check trusted thread and task history for applicable assignments.
+For ticket roles and implementation handoffs read the installed workflow's
+`t3-assignment.md` and applicable charter again and require a matching
+operation. Planner helpers verify the original task and the installed
+planner limits without assuming the parent's role. Refuse
+missing or conflicting evidence, incompatible work and attempts to use
+generic spawn or FILE to bypass a restriction. Unassigned generic spawn
+needs no workflow install.
+
+Stop if the required installed reference or backend is missing. The foreign
 route uses only foreign-implementer's existing launch contract. Neither
 route enters Claude invocation rules, even for Claude inside T3. Never
 derive a root, marker, session link or CLI from inherited Claude variables
@@ -68,6 +85,8 @@ operation that needs it.
 | Resource | Required path |
 | --- | --- |
 | workflow | {S}/SKILL.md |
+| assignment | {S}/t3-assignment.md |
+| supervised START | {S}/phases/t3-start.md |
 | spawn | {B}/SKILL.md |
 | charter | {S}/roles/{role}.md |
 | messaging | {S}/messaging.md |
@@ -87,7 +106,7 @@ returns the operation and the expected path (or missing anchor).
 | unreadable or missing | unsupported |
 | verified file | success |
 
-Use only a defined role or backend (local, cloud, antigravity). Tracker
+Use only a defined role or backend (local, cloud, antigravity, t3). Tracker
 and profile above are the check fixtures. Step 0 still chooses the actual
 adapters and inheritance. Resolve all other bundled references the same
 way, including P/scripts and S/phases. Read required files whole. Before
@@ -118,7 +137,7 @@ operations by name with the missing capability before dependent effects.
 | cloud | Claude hooks | cloud | unsupported | cloud waits |
 | projects | none | project chat | thread | harness |
 | runner | foreign charter | unsupported | runner | runner waits |
-| t3 | context | unsupported | unsupported | unsupported |
+| t3 | context | bounded delegation | task completion | foreground START |
 | standalone | context | unsupported | unsupported | unsupported |
 | unknown | context | unsupported | unsupported | unsupported |
 

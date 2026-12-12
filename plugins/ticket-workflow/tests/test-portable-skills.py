@@ -18,6 +18,59 @@ SKILLS = {
 PROBE = "--check 42 two words"
 
 
+def check_t3_start(skill, portable):
+    phase = "phases/t3-start.md"
+    assert portable.index("--check") < portable.index(phase) < portable.index("Otherwise report")
+    assert "t3-assignment.md" in portable[:portable.index(phase)]
+    assert "`plan`" in portable and "`delegate-bounded`" in portable
+    document = (skill / phase).read_text()
+    assert document.index("t3-assignment.md") < document.index("FETCH")
+    assert "Step 0" in document and "Step 2" in document and "SPAWN_CAP" in document
+    assert "REVIEW_BOT" in document and "owner-review.sh" in document
+    assert "A delegate never registers a stack or invokes FINISH" in document
+    assert "`unwatch_pull_request`" in document and "`watch_pull_request`" in document
+
+    # Exercise the installed first-match rules, including conflicting signals.
+    def select(header, facts):
+        table = document.split("| " + header + " |", 1)[1].split("\n\n", 1)[0]
+        for line in table.splitlines()[2:]:
+            required, action = [cell.strip() for cell in line.strip("|").split("|")]
+            if set(required.split()) <= set(facts.split()):
+                return action
+        raise AssertionError(facts)
+
+    for facts, expected in [
+        ("supervised", "stop"), ("verified", "stop"), ("", "stop"),
+        ("verified supervised local", "local"),
+        ("verified supervised", "stop"), ("verified delegate", "stop"),
+        ("verified supervised reviewHandoff", "deliver"),
+        ("verified delegate local", "local"),
+        ("verified delegate local draftPR", "stop"),
+        ("verified supervised local reviewHandoff", "stop"),
+        ("verified delegate reviewHandoff", "stop"),
+        ("verified delegate draft", "stop"), ("delegate draftPR", "stop"),
+        ("verified delegate draftPR", "draftPR"),
+        ("verified delegate supervised draftPR", "stop"),
+        ("verified supervised reviewHandoff landing", "stop"), ("verified delegate landing draftPR", "stop"),
+    ]:
+        assert select("Assignment facts", facts) == expected, facts
+    for facts, expected in [
+        ("capable bound exclusive", "proceed"), ("bound exclusive", "stop"),
+        ("capable exclusive", "stop"), ("capable bound shared", "stop"),
+        ("capable bound shared exclusive", "proceed"),
+    ]:
+        assert select("Workspace facts", facts) == expected, facts
+    for facts, expected in [
+        ("delegate checks", "return"), ("delegate review", "return"),
+        ("terminal checks", "release"), ("blocked ready", "report"),
+        ("blocked waiting review", "until: merged"), ("blocked waiting checks", "until: checks"),
+        ("blocked checks", "report"), ("terminal blocked waiting review", "release"),
+        ("review checks", "until: merged"), ("checks", "until: checks"),
+        ("ready", "handoff"), ("", "report"),
+    ]:
+        assert select("PR facts", facts) == expected, facts
+
+
 def check_files(roots):
     for plugin, names in SKILLS.items():
         for name in names:
@@ -40,6 +93,7 @@ def check_files(roots):
     portable = workflow.split("## Portable entry", 1)[1].split("## Invocation discipline", 1)[0]
     assert "--check" in portable and "../foreign-implementer/SKILL.md" in portable
     assert "Never start a second issue or merge" in portable
+    check_t3_start(sibling.parent, portable)
     for resource, title in (("trackers/github.md", "# Tracker adapter: GitHub Issues"),
                             ("profiles/default.md", "# Profile: default")):
         assert resource in portable

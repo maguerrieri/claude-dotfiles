@@ -47,6 +47,10 @@ jobs:
         run: python3 plugins/ticket-workflow/tests/test-portable-skills.py
       - name: Installed host contract fixtures
         run: python3 plugins/ticket-workflow/tests/test-host-contract.py
+      - name: Supervised T3 assignments and delegation
+        run: |
+          python3 plugins/ticket-workflow/tests/test-t3-assignment.py
+          python3 plugins/spawn/tests/test-t3-backend.py
       - name: Role-marker script tests
         run: bash plugins/ticket-workflow/tests/test-role-marker.sh
       - name: Role-guard hook tests
