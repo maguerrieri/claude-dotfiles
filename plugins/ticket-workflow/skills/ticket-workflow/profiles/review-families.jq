@@ -3,7 +3,7 @@ def families: ["claude","gpt","gemini"];
 def family:
   if type != "string" then "unknown"
   else (split("-")[0]) as $prefix
-  | if (families | index($prefix)) != null and test("^[a-z]+-[A-Za-z0-9._-]+\\z")
+  | if (families | index($prefix)) != null and test("^[a-z]+-[A-Za-z0-9._:/-]+\\z")
     then $prefix else "unknown" end end;
 
 def requests:
@@ -33,7 +33,9 @@ def assess($input; $slot):
       | ($run.executedModel | family) as $actual
       | $r + {expected:($r.model | family), family:$actual, executedModel:$run.executedModel,
           outcome:($run.outcome // "missing"), credit:(
-            $run.outcome == "reviewed" and $actual == ($r.model | family) and
+            $run.outcome == "reviewed" and
+            ($actual == ($r.model | family) or
+             ($slot.family == null and $slot.pin == null and $r.model == "unknown")) and
             ($run.executedModel == $r.model or $run.substitutionAllowed == true) and
             ($slot.pin == null or $slot.pin == $run.executedModel) and
             ($input.unknown | not) and ($input.target | index($actual)) != null)}

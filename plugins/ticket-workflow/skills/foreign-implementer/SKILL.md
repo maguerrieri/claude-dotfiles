@@ -265,8 +265,8 @@ Follow START in `SKILL.md`, with these differences:
   *Restack on request*, as written: `git push --force-with-lease` to your own
   branch is the one force push you make. The final self-review is the manual
   read.
-  Run no local reviewer here (#428). Apply the profile's selection for
-  reporting only, even with an explicit list. Record each unavailable
+  Run no local reviewer here (#428). Use the profile's family rules for
+  reporting only, even with an explicit list. Do not run the jq planner. Record each unavailable
   family and the foreign launch restriction. The effective completion
   gate still applies. Report missing coverage in the hand-back and
   use `done:` as usual when ready.

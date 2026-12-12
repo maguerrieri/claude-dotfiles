@@ -42,4 +42,18 @@ check unapproved '.runs[0].executedModel="claude-sonnet-5"' '[]' '[.covered[] | 
 check substitute '.runs[0].substitutionAllowed=true | .runs[0].executedModel="claude-sonnet-5"' '["claude","gemini"]'
 check pinned '.runs[0].substitutionAllowed=true | .policy="claude (claude-opus-5)" | .runs[0].executedModel="claude-sonnet-5"' '[]'
 check pending '.runs=[]' '["claude","gemini"]' '.missing'
+# Exercise the documented Antigravity launch fields, independent of the seat.
+guide="${profile%/*}/t3-review.md"
+record true "Antigravity with authorized Auto keeps Default interaction" "$(
+	extract_block "$guide" '"runtimeMode"' | jq -s 'length==1 and
+		.[0]=={role:"review",runtimeMode:"auto",interactionMode:"default"}'
+)"
+check blocked '.runs[0].outcome="blocked"' '["gemini"]'
+check incomplete '.runs[0].outcome="partial"' '["gemini"]'
+check t3 '.routes |= map(.reviewer="t3") | .runs |= map(.reviewer="t3")' '["claude","gemini"]'
+default_run='.policy="claude" | .routes[0].model="unknown" | .runs[0].model="unknown"'
+check "verified CLI default" "$default_run | .runs[0].substitutionAllowed=true" '["claude"]'
+check "unconfirmed CLI default" "$default_run" '[]'
+check "unknown CLI execution" "$default_run | .runs[0].substitutionAllowed=true | .runs[0].executedModel=null" '[]'
+check "pinned model suffix" '.policy="claude (claude-sonnet-5:2026)" | .routes[0].model="claude-sonnet-5:2026" | .runs[0].model=.routes[0].model | .runs[0].executedModel=.routes[0].model' '["claude"]'
 finish

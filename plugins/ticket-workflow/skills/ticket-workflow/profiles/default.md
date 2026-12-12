@@ -916,7 +916,10 @@ hand until a short page).
     provider IDs per configured seat. Supply only verified canonical model
     IDs beginning `claude-`, `gpt-` or `gemini-` for automatic selection.
     For explicit lists supply the named local routes with the pin or actual
-    configured default (`unknown` if unverifiable). On input errors launch
+    configured default (`unknown` if unverifiable). Allow an unknown
+    default only if every possible choice is permitted. Confirm the
+    executed model and set `substitutionAllowed:true` to credit an
+    authorized independent family in that case. On input errors launch
     nothing. Send only the first plan's `launch` entries through the host.
     Re-run with the same inputs plus `runs`, each launch entry extended with
     `executedModel` from the host and `outcome`. Use `reviewed` only for a
@@ -951,7 +954,10 @@ hand until a short page).
       `requested:`. Antigravity text output leaves the model unknown.
       Claude runs tool-free in safe mode, with no MCP, slash commands or
       session persistence. It receives the bundle inline with at signs
-      neutralized. Only a single model in result usage identifies it.
+      encoded as a fullwidth at sign followed by lowercase a, doubling
+      literal fullwidth signs first. Preserve the selected Claude profile
+      (`CLAUDE_CONFIG_DIR`). Verify the sanitized CLI environment uses the
+      authorized account before dispatch. Only a single model in result usage identifies it.
     - `failed` (1) or `timed out` (4): retry once within budget, except known quota or policy failures. Record both attempts.
     - `withheld` (3): the answer or the log held what looks like a credential from outside the
       bundle, or was swapped for a link to another file. Don't open the `.withheld` file and
@@ -1041,7 +1047,7 @@ hand until a short page).
     refused. Every file and directory name of the change that starts with `.` goes into
     Antigravity's copy with `.pr` appended, so a `.agents` of the change, where Antigravity keeps
     its own config, is never read as its own, in any case, and no two paths of the change meet
-    there. An at sign in either prompt that could attach a file (any that doesn't follow a
+    there. Outside Claude’s inline data, an at sign in a prompt that could attach a file (any that doesn't follow a
     letter, a digit, `.`, `/`, `_` or `-`) goes fullwidth. The copy is read with git's own
     environment variables and replace refs ignored, and its diff with `--text`, so a hook the
     checkout runs on `cd` can't point the reads at another repository and the change's

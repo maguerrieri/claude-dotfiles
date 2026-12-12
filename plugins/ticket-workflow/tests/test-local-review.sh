@@ -153,6 +153,7 @@ STUB_EOF
 cat >"$stub/claude" <<'STUB_EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$@" >"$STUB_DIR/claude.argv"
+printf '%s\n' "${CLAUDE_CONFIG_DIR:-}" >"$STUB_DIR/claude.profile"
 cat >"$STUB_DIR/claude.stdin"
 printf '%s\n' "$STUB_ANSWER"
 STUB_EOF
@@ -181,7 +182,7 @@ input=$(jq -nc --arg base "$base" --arg head "$head" '
 	{base:$base,head:$head,authors:["gpt"],substantive:true,
 	routes:[{provider:"stub",reviewer:"claude",model:"claude-opus-5",allowed:true}]}')
 launch=$(printf '%s' "$input" | jq -cf "$filter" | jq -c '.launch[0]')
-rc=$(STUB_ANSWER="$answer" run "$(echo "$launch" | jq -r .reviewer)" --base "$base" --head "$head" \
+rc=$(CLAUDE_CONFIG_DIR="$priv/account" STUB_ANSWER="$answer" run "$(echo "$launch" | jq -r .reviewer)" --base "$base" --head "$head" \
 	--model "$(echo "$launch" | jq -r .model)" --focus 'read @/tmp/example')
 record 0 "Claude tool-free review" "$rc"
 record "claude" "approved substitution credited through CLI adapter" "$(
@@ -199,6 +200,12 @@ done
 record 1 "no Claude tools" "$(awk '/^--tools$/ {getline; if ($0=="") print 1}' "$stub/claude.argv")"
 record 1 "Claude sees the pinned diff" "$(grep -c '^diff --git a/a.sh ' "$stub/claude.stdin")"
 record 0 "no attachments or uncommitted edits" "$(grep -cE '@|uncommitted' "$stub/claude.stdin")"
+record "$priv/account" "Claude keeps selected account" "$(cat "$stub/claude.profile")"
+record 1 "Claude explains inline encoding" "$(grep -c 'U+0040' "$stub/claude.stdin")"
+record 7 "relative Claude profile refused" "$(CLAUDE_CONFIG_DIR=relative run claude --base "$base")"
+record 7 "checkout Claude profile refused" "$(CLAUDE_CONFIG_DIR="$repo/profile" run claude --base "$base")"
+record 1 "Claude quota failure" "$(STUB_ANSWER='{"type":"result","is_error":true,"result":"rate limit exceeded"}' run claude --base "$base")"
+record 1 "quota diagnostic survives screening" "$(grep -c 'rate limit exceeded' "$tmp/stderr")"
 record 1 "Claude API error" "$(STUB_ANSWER='{"type":"result","is_error":true}' run claude --base "$base")"
 record 1 "Claude malformed response" "$(STUB_ANSWER='bad' run claude --base "$base")"
 
