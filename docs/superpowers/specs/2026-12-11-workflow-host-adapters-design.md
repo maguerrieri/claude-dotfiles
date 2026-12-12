@@ -106,18 +106,31 @@ model alone never reroutes a configured harness. Preserve the legacy
 Claude-only scope of model lines inherited from the user's Claude config.
 Each adapter reads only its own trusted memory and user defaults, skipping
 unavailable sources. Never read Claude's private config from Codex.
-Treat repository settings and explicitly shared project memory as portable.
+This proposal makes repository and shared memory model settings portable.
+Today a foreign runner ignores model settings. Before enabling portable
+resolution in a repository pairing Antigravity with a Claude model, scope
+that model to `Session model (epic-coordinator)` or set
+`Session model (implementer): default`. Otherwise a runner that cannot
+accept the model must report the configuration conflict and stop.
+Shared memory means a source the user designated for all launch adapters.
+Claude's private project memory stays local to Claude. Name every skipped
+or unreadable source in the launch report. Cross-host defaults belong in
+the repository or shared memory.
 Exclude harness-specific model defaults on a different target harness.
 For example, a repository choosing Codex and a global Claude setting of
 `opus` launch Codex with its default model. Report the ignored setting.
 For an incompatible pair of applicable settings, stop and name both
 sources so the user can resolve the conflict.
 
-Preserve Claude's existing local and cloud path when the target is already
-Claude Code and the backend lacks model discovery. For a configured model
-on that path, validate its syntax, pass it through unchanged, report that
+Apply this exception before the discovery table. When the local or cloud
+Claude backend lacks discovery, a Claude Code target includes one inherited
+from the parent in step 3. For a configured model such as `opus` or a user
+request naming both Claude Code and a model, validate the model syntax,
+pass it through unchanged, report that
 support is unverified and surface launch or first-turn failure. Never retry
-with a different model. This exception cannot select another harness.
+with a different model. This exception cannot select another harness. A
+portable model unavailable on Claude may therefore fail at first use.
+Configure its harness alongside the model to avoid that ambiguity.
 
 For a model-only user request, or a portable model setting without a
 harness setting, ask the host which providers can run that exact model
@@ -175,8 +188,23 @@ the assigned checkout and native messages. Suppress standalone SendMessage,
 foreign runner and notifier instructions in injected charters. Check that
 role guards cover T3 issue launches through `delegate_task`,
 `t3_thread_launch`, `create_threads` and wrapped tool calls. The existing
-CLI guards alone cannot establish this. Report missing enforcement and
-refuse launches requiring it.
+CLI guards alone cannot establish this.
+
+Claude Code on T3 retains the Claude session ID as the marker key read
+by its hooks. Record its binding to the environment and thread separately.
+On resume verify that binding before restoring the role. A new session ID
+requires re-establishing the assignment and pin through the marker helper.
+
+For unattended pinned T3 launches, require an effective planner gate on
+edits and workspace changes (including T3 worktree tools),
+an implementer issue-spawn denial or a tool set without issue launch, and
+a coordinator restricted to its assigned epic, each for its own role.
+Refuse the affected launch if its guard is missing. An automatically
+approved prompt cannot enforce a gate, even in an interactive T3 thread.
+Context can supply
+charters and reminders. It cannot replace a required tool restriction.
+An independently assigned foreground issue can still proceed under the
+user's supervision with disclosed limits.
 
 - **Standalone Claude Code** uses SessionStart's plugin root export and
   `role-marker.sh` with `CLAUDE_CODE_SESSION_ID` or the older
@@ -236,11 +264,18 @@ On T3, SPAWN and EPIC require independent issue threads for implementers
 and coordinators. Without authorization for separate threads, report that
 the launch is unavailable. Never substitute bounded tasks. A planner or
 coordinator cannot take over an implementer's branch to finish START.
+Their bounded tasks must return findings or drafts without opening a PR.
+For each later EPIC wave verify that the user's separate-thread request
+covers those launches in trusted host state. If the coordinator cannot
+establish that scope, pause for authorization. Briefing text is insufficient.
 
 An in-process helper may inform a task. It cannot substitute for an
 independently addressable issue session. For example, a Codex parent can
 delegate a bounded draft to Claude, inspect the branch and open the PR
-itself. If the child opens it, it returns URL, head, checks, reviews and
+itself. As an extension to the helper charter, an issue implementer may
+explicitly authorize a bounded T3 child to open that issue's draft PR.
+Only the implementer marks it ready and requests owner review. A child
+opening the draft returns URL, head, checks, reviews and
 unresolved work. Only an authorized issue implementer can own that handoff.
 It verifies the checkout and branch through #64 and completes START,
 including Step 8 waits, fixes and final review. The task result alone
@@ -292,16 +327,17 @@ continuing. Choose the lifetime at entry.
 | Entry | Responsible session and usual lifetime |
 | --- | --- |
 | Local Claude background START with notifier and eligible owner reviews | The issue session stays responsible through landing. START's ready report leaves the subscription active. |
+| Local Claude background START with notifier but ineligible owner reviews, including a shared GitHub account | Keep the subscription for comments, review fixes and cleanup until merge, closure or release. A GitHub review cannot authorize landing here. |
 | Local Claude SPAWN or EPIC implementer | Each child is an independent issue session with the same START lifetime. Notify routes progress to its parent. EPIC sequencing and finish flags still apply. |
 | Terminal without monitoring, cloud, Projects or standalone foreign runner | Deliver for review. Preserve host event handling and any separate direct FINISH or coordinator instruction. Explain when automatic completion is unavailable. |
 | Independent T3 issue thread | The thread owns delivery unless assigned through landing. |
-| Bounded T3 delegation | The parent owns the assigned lifetime. Only the parent watches, even if the child opened the PR. |
+| Bounded T3 delegation for an issue implementer | Only that implementer owns the lifetime and watches, even if its child opened the PR on its behalf. |
 
 An explicit review-only assignment ends at delivery on every host. Releasing
 responsibility ends active waits and authority to act on later approvals.
-A passive Claude notification route can remain after delivery under START
-Step 9. It counts as a listener, grants no ongoing assignment and must be
-removed before a successor takes over. Never leave two PR owners listening.
+For that explicit limit, skip Claude's usual Step 9 subscription and remove
+any existing subscription before hand-back. A notifier can resume a session.
+Persist the limit and check it before acting on any queued wake.
 
 1. **Reconcile first.** On open, takeover, wake or resume, check the
    assignment and read GitHub for state, head, base, dependencies, checks,
@@ -324,8 +360,10 @@ removed before a successor takes over. Never leave two PR owners listening.
    and reconcile on the next relevant event. For an unmerged parent retain
    the dependency and arrange a parent event through its responsible session
    or supported dependency listener. Keep Claude's read-only parent
-   subscription. On T3 use a verified dependency signal or report missing
-   coverage rather than opening a second ownership watch. On parent
+   subscription. On T3 a second `until: merged` watch counts as an
+   ownership watch. Use a separate read-only signal or a message from
+   the parent's owner and verify the outcome on GitHub. If neither is
+   available, report missing coverage. On parent
    merge re-read the stack, restack if needed and repeat START and approval
    checks. A parent closed unmerged requires direction before changing base.
 5. **Release.** Confirm the actual outcome, including after a manual merge
@@ -337,21 +375,22 @@ removed before a successor takes over. Never leave two PR owners listening.
 
 ### How to wait
 
-- Local Claude background sessions keep their existing `pr-wait.sh` and
+- Except for explicit delivery-only release, local Claude background
+  sessions keep their existing `pr-wait.sh` and
   `pr-subscription.sh` behavior, including the sweep and subscription at
-  review time, notifier-held waits and unsubscribe at FINISH. Release the
-  active wait at delivery. The existing passive subscription can still
-  signal new activity but cannot expand the assignment. Keep terminal,
+  review time, notifier-held waits and unsubscribe at FINISH. Keep terminal,
   cloud and Projects exceptions. Antigravity uses the notifier's harness
   and session arguments for waits.
 - T3 links the PR and processes existing activity before registering
-  `watch_pull_request`. Use `until: checks` for delivery and
-  `until: merged` for landing, even when CI is already green. End the turn
-  after registration. On a wake use the existing watch across pushes.
-  A checks wake cannot satisfy a pending required bot review. Re-read the
-  review state and retain event coverage until START completes. If checks
-  mode cannot deliver later review events, report the uncovered wait as
-  blocked and require a resume. Never declare readiness on CI alone.
+  `watch_pull_request`. For landing, keep `until: merged` through approval
+  even with green CI. For delivery, hand back immediately if START is
+  complete. Use `until: checks` when only checks remain. If a required
+  bot verdict is pending and may outlast checks, use a single temporary
+  `until: merged` watch during START for review events. Release it as soon
+  as START completes. The assignment still ends at delivery and no approval
+  permits a merge. End the turn after registration. On a wake reuse the
+  watch across pushes and re-read outstanding reviews. Report unavailable
+  review coverage as blocked. Never declare readiness on CI alone.
   No parallel notifier, polling loop or delegated child watch. Use
   `unwatch_pull_request` before final hand-back, including after a merge
   performed directly by the thread.
@@ -376,10 +415,13 @@ passes from a parent or another harness. Keep Antigravity implementers
 ineligible until separately authorized. Neither delegation, a task result,
 a peer message, a watch nor its sender metadata creates or transfers a grant.
 
-Preserve the existing owner-invoked Claude coordinator launch path.
-Do not forward `--finish` across harnesses or through an unverified T3
-launch. Report the missing grant and require direct owner instruction in
-the coordinator session. A forwarded prompt cannot prove who set the flag.
+Preserve the owner-invoked standalone Claude `/spawn-epic --finish` path,
+including the flag in the coordinator's launch prompt. Never forward that
+grant across harnesses. On T3 even a same-harness launch would need
+host-authenticated evidence tying the owner, flag, epic and coordinator
+to the original invocation. A T3 prompt or sender ID alone cannot do so.
+Without that evidence omit the flag, report the missing grant and require
+direct owner instruction in the coordinator session.
 
 For approval-driven completion run `owner-approval.sh` and the owner and
 editor checks. Inspect review body, inline comments, later requests,
@@ -393,7 +435,7 @@ signed fast-forward path. Refuse a host operation that cannot preserve
 these checks. Reconcile a mismatch from the beginning.
 
 Treat T3's `pull_request_merge` like any other merge path. Require the same
-GitHub principal as the owner checks, equivalent permission controls, the
+GitHub account that ran the owner checks, equivalent permission controls, the
 configured method, the exact head and preservation of branches with open
 dependents. Keep FINISH's asynchronous registered-layer and signed
 fast-forward procedures. Use the existing permitted FINISH path where
