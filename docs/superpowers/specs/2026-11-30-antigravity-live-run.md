@@ -1,16 +1,21 @@
 # Antigravity live run: one issue worked by an Antigravity implementer under a Claude spawner
 
-**Date:** 2026-11-30
-**Issue:** #397, the live-run child of epic #374 (cross-harness spawn tree)
+**Date:** 2026-11-30 (runs 1 and 2), 2026-12-11 (run 3)
+**Issue:** #397, the live-run child of epic #374 (cross-harness spawn tree); run 3 was #398's
 **Where:** the owner's Mac, as the macOS user the sessions run as (`<bot-user>` below), with
 Antigravity `agy` 1.5.20, Claude Code 2.1.332 as the spawner, and `gh` 2.106.0 signed in as
-the sessions' own GitHub account (`<bot-login>`)
+the sessions' own GitHub account (`<bot-login>`); for run 3, the machine had Claude Code
+2.1.345 and `gh` 2.107.0, with the same `agy`
 **Status:** run 1 showed the Antigravity slice working end to end, with one defect that cut
 turns short (#417) and another that recorded such a turn as `result=ok` (#418). Run 2, on the
 fixes for both and with the global install, showed them fixed, SPAWN routing a unit from a
 harness line, and the child registering its own wait and handing back. It also found a
-spawner's turn-end wake held for two hours (#429, since fixed by PR #434). *What is left*,
-at the end, lists what neither run exercised.
+spawner's turn-end wake held for two hours (#429, since fixed by PR #434). Run 3
+(2026-12-11, #398's live check), on the landed runner, showed the edge as local messages: the
+child's pings reached its spawner through `pr-notifier ping`, a spawner's line reached the
+child as a wake's text, and the owner's review and a reply in its thread each woke the
+handed-back child through its subscription. *What is left*, at the end, lists what no run
+exercised.
 
 **Since the runs** (2026-12-01 to 12-04): the code under these docs moved on, and dated notes below
 mark where. In short: PR #388's local review is an additional, non-gating pass, whose
@@ -44,13 +49,16 @@ changed what these runs exercised, and the record keeps what was observed:
   start because one changed, or couldn't be checked, ends `result=refused`, until the
   spawner runs `antigravity trust` on the owner's word.
 
-Neither run exercised any of these.
+Runs 1 and 2 exercised none of these. Run 3 ran under the first two: the named `gh` rules
+with no `gh api` (its calls weren't counted, but no turn was cut off), and the edge as local
+messages throughout. No turn of it was refused for the workspace's hooks, and `trust` wasn't
+run.
 
 Each run is a section of its own, and *What is left* is kept current across them. Values
 specific to the machine or the owner are replaced by placeholders: `<handle>` is the runner's
 `agy-` and eight hex digits, `<conversation>` agy's conversation ID, `<spawner>` the spawning
-Claude Code session's ID, `<job-tmp>` that session's scratch directory, and `<checkout>` the
-`<bot-user>`'s clone of this repository. Times are UTC.
+Claude Code session's ID, `<job-tmp>` the scratch directory of the session that ran the check,
+and `<checkout>` the `<bot-user>`'s clone of this repository. Times are UTC.
 
 ## Run 1: the first end to end run (2026-11-30)
 
@@ -496,21 +504,179 @@ stopped, without running the refused call again, as #421 asked.
 - **#429** was the one new blocker: a spawner's turn-end wake could be held for hours
   (fixed since by PR #434).
 
+## Run 3: the edge as local messages, and the owner's wakes (2026-12-11)
+
+Run 3 was #398's live check of the edge in its present form, local messages, which runs 1 and
+2 predate. Its throwaway issue and PR are #467 and PR #468. It ran in one install window,
+which the owner granted for this check and #447's, from 19:50Z on 2026-12-11 to 01:24Z on
+2026-12-12, long because it waited on the owner's review and reply. No Gemini local review
+ran while the window was open. It showed all three things it set out to: the child's pings
+reaching its spawner through `pr-notifier ping`, a spawner's line reaching the child as a
+wake's text, and the owner's review and a reply in its thread each waking the handed-back
+child through its subscription.
+
+### What ran, and from where
+
+- **The code under test** was PR #441's head `a256a24c` (pr-notifier 0.10.0, ticket-workflow
+  0.62.0), on `main` at `a503232c`, which carries #408's edge and the rest of #374's landed
+  work. The PR adds #398's changes: the wake of a subscribed child with no spawner alive; the
+  launch `PATH` kept for every turn, each entry checked by its real path as a turn starts;
+  and #451's fix for an owner's reply in a review thread. The CLI and the runner ran from PR
+  #441's worktree through `PR_NOTIFIER_ROOT`, not from an install. The child's own calls went
+  to the stable path, which honors that variable.
+- **The plugin, installed globally**, by the session that ran the check (#398's implementer)
+  on the owner's word for this one window, relayed by the planner and the coordinator.
+  Claude Code's auto-mode classifier, which refused the same session's install on
+  2026-12-04, let this one through. Checked at 19:50:05Z: `agy` 1.5.20, `agy plugin list
+  --json` printed `[]`, `~/.gemini/config/plugins` was empty, none of the five rule files `agy`
+  loads globally (the pr-notifier README's *Global rule files*) existed, and `agy mcp list`
+  showed no servers. Then `agy plugin install <PR #441's worktree>/plugins/ticket-workflow` at 19:50:11Z, exit 0, with nine skills
+  and one hook: one plugin listed (`ticket-workflow` 0.62.0, enabled, `"source":
+  "antigravity"`), `diff -rq` against the worktree's copy printed nothing, and no
+  `plugins.json`. Uninstalled at 01:23:45Z; the same checks at 01:23:47Z were clean (`[]`,
+  `No plugins installed.`).
+- **The notifier's state was isolated**, as in the earlier runs: `PR_NOTIFIER_HOME` at
+  `<job-tmp>/live398b/pn-home`, mode 700, under the session's job directory rather than
+  `/tmp`. A stand-in for the launchd job ran `check` every 15 seconds from 19:52:53Z to
+  01:24:43Z, detached in a process session of its own so that it was nobody's background
+  task. All 1,251 of its checks returned 0, two of them skipped as `locked` while a ping's
+  relay held the lock. The launchd job wasn't part of the run.
+- **The launch was the epic coordinator's**, since the role guard denies a pinned implementer
+  that launch. It ran a script the checking session had prepared: from the main checkout,
+  the branch's notifier with the isolated state, `antigravity launch --dir <checkout> --name
+  <name> --plugin-root <PR #441's worktree>/plugins/ticket-workflow` with the prompt on
+  stdin, and no `--spawner`, so the coordinator's session was recorded as the spawner, with
+  its root and `PATH`. The prompt was SPAWN's foreign form for issue 467: read the global
+  install's `foreign-implementer` `SKILL.md` whole, one sentence saying this was #398's check
+  of the message edge, the profile's `SPAWN_CAP` with `Budget: rounds=2`, and `Role:
+  implementer`. It printed the handle, exit 0. The launch record read `plugin.state: match`
+  (0.62.0 both), with the launch `PATH` recorded, and `gh_guard: untrusted-root`: the current
+  copy, PR #441's worktree, sits under the launch directory, so the runner granted no `gh
+  api` rule (there was no guard to grant one for) and no script rule in that copy, only in
+  the global install.
+- **The spawner** read each ping's text from the launch record with `pr-notifier antigravity
+  status <handle>`, under the same isolated state.
+- **`agy`'s `cli.log` wasn't captured**, so this run doesn't count the child's calls or say
+  which went to `agy`'s reviewers. Every turn ended `ok`, none `cutoff`, so none was refused.
+
+### Timeline
+
+| Time | What happened |
+|---|---|
+| 19:50:11 | Global install, after clean pre-checks at 19:50:05 |
+| 19:52:53 | Check loop started |
+| 19:53:35 | Launch; turn 1 starts |
+| 19:53–20:01 | Turn 1: self-pin, worktree under the main checkout's `.claude/worktrees/`, commit, push, PR #468 |
+| 19:59:54 | `ping pushed`: `wake-queued … kind=ping ping=pushed … text=yes`, relayed to the spawner at once (it had been quiet for 366 s) |
+| 20:00:24 | The child's CI wait; green at 20:00:28 while turn 1 ran, so held (`reason=busy (antigravity)`) and marked pending |
+| 20:00:48 | The child's review wait (Copilot) |
+| 20:00:56 | Turn 1's end wakes the spawner (`turn-ended result=ok pinged=pushed`, held as busy, relayed 20:02:20) and delivers the held CI wake: turn 2 starts 20:00:57 |
+| 20:01:01 | The review wait ends `unable` while turn 2 runs: held |
+| 20:02:16 | Turn 2 re-requests Copilot once, and says so on the PR: `Copilot could not review <id>; re-requested once` |
+| 20:02:37 | Turn 2 registers a second review wait, which drops the held outcome (`unwait … dropped=held-outcome reason=replaced`) |
+| 20:02:42 | Turn 2 ends `ok`, `pinged=none` (relayed 20:04:34) |
+| 20:03:12 | The second review wait ends `unable`; the loop's check wakes the child: turn 3 |
+| 20:04:09 | Turn 3: the no-bot fallback comment |
+| 20:05:10 | Turn 3 subscribes the child to PR #468 with its worktree (`subscribe … session=antigravity:<handle> … dir=<its worktree>`) |
+| 20:06:14 | `ping done` (`#467 → PR #468 · <PR url>`); turn 3 ends `ok` at 20:06:25; both relayed in one message at 20:06:50 |
+| 20:07:01 | The spawner's `pr-notifier wake antigravity <handle>`, for PR #468, with a `restack:` line naming `main` at `a503232c` as its text: exit 0; `wake-queued … kind=message from=spawner … text=yes`; turn 4 starts |
+| 20:08:53 | Turn 4's `ping done`: `#467 → PR #468 · <PR url> — already on main at a503232c, no restack needed`; turn 4 ends `ok` at 20:08:58; relayed 20:09:31 |
+| 22:14:24 | The owner's review on PR #468, `COMMENTED`, with one line comment on `docs/live-run-398-edge.md:1`: "Can you see this message?" |
+| 22:14:35 | Kept as the owner's (`key=review:<id> … verdict=keep reason="owner"`); `wake … how=antigravity`; turn 5 starts 22:14:39 |
+| 22:16:47 | `ping resumed` (relayed 22:17:24) |
+| 22:17:02 | **The child answers on PR #468**: a top-level comment linking the line comment ("Yes — the `pr-notifier` subscription woke this Antigravity session …"), the thread left unresolved for the owner; dropped as `own login` at 22:17:06 |
+| 22:17:25 | It subscribes again; `ping done` at 22:18:23; turn 5 ends `ok` at 22:18:32 (`pinged=resumed,done`); relayed 22:19:27, once the spawner, read `status=busy` at 22:18:40, was idle |
+| 01:20:04 | The owner's reply in that thread: "How about this one?", a line comment answering the first, in a review of its own |
+| 01:20:12 | Kept as the owner's (`key=review_comment:<id> … verdict=keep reason="owner"`); `wake … how=antigravity`; turn 6 starts 01:20:15 |
+| 01:21:52 | `ping resumed`, relayed at once |
+| 01:22:10 | **The child answers the reply**: a top-level comment linking it; dropped as `own login` |
+| 01:22:34 | It subscribes again; `ping done` at 01:23:18; turn 6 ends `ok` at 01:23:26 |
+| 01:23:41 | The child unsubscribed by the checking session; `agy plugin uninstall ticket-workflow` at 01:23:45, exit 0; post-checks clean at 01:23:47 |
+| 01:24:23 | The last held pair (`done`, `turn-ended pinged=resumed,done`) relayed |
+| 01:24:43 | The check loop stops |
+
+### What the spawner received
+
+As the coordinator reported it:
+
+- each ping as a relayed `pr-notifier wake v1` from `pr-notifier`, with `text=withheld`, whose
+  text it then read in the launch record's `.pings` (`antigravity status <handle>`): the
+  hand-back header for `pushed` and `done`, `request on <header>` for each `resumed`, and
+  turn 4's `done` with the line above;
+- each turn's end as a `turn-ended session=antigravity:<handle> result=ok pinged=<kinds>`
+  line;
+- a ping and the end of the same turn, seconds apart, in one message.
+
+Nothing on the edge went to GitHub. The child's only comments on the PR were the note of
+its Copilot re-request, the no-bot fallback and its two answers to the owner.
+
+### What run 3 showed
+
+- **Pings up, by local message.** Each of the child's seven pings (`pushed`, `done` four
+  times, `resumed` twice) reached the spawner as a relayed wake with its text withheld, and
+  the text was in `.pings`, where the relay's header points.
+- **A spawner's line down, as a wake's text.** The `restack:` line reached the child as
+  `from=spawner` text and started a turn, and the child answered it by ping in that turn, as
+  the foreign-implementer skill's *Your inputs*, item 2, says: `done` again, since a restack
+  already met needs nothing, naming the commit the line named.
+- **The owner's review and a reply in its thread each woke the handed-back child**, within
+  about 11 seconds of being posted (the loop checked every 15), through its subscription with
+  its worktree and with no spawner taking part. The reply was found through #451's fix (a
+  `review_comment`, read from `pulls/<n>/comments`), which the subscribe check's re-run of
+  2026-12-04 first showed live (`2026-12-04-antigravity-subscribe-check.md`). The child
+  answered each on the PR with a top-level comment, as the foreign-implementer skill says
+  until #447's guard lets it reply in a thread, and its own comments woke nobody.
+- **The spawner's relays.** An idle spawner (`status=idle state=working in-flight=none
+  tempo=idle`) had each wake held as `reason=busy` until it had been quiet two minutes, then
+  relayed through `stale-state` (`quiet=` 120 to 132 seconds), as in run 1; a wake after a
+  longer quiet relayed at once. The pair held while the spawner read `status=busy` relayed
+  within a minute, once it was idle. None waited longer. No relay followed a background task's notice, so PR #434's fix is
+  still unexercised live (*What is left*).
+
+### Two small things
+
+- **A held wait outcome dropped by a new wait.** Turn 2 registered a second review wait while
+  the first one's `unable` was held for it, so the notifier dropped the held outcome, as it
+  drops any held outcome of an earlier wait of that kind but a review's findings. The runner
+  still ended turn 2 with `pending=yes` and delivered nothing at its end, and the child was
+  woken when the second wait ended. Correct, if `pending=yes` reads oddly there.
+- **Two times for one ping.** A `turn-ended` line's `last_ping_at` is when the runner noted
+  the ping on the turn (22:18:23Z for turn 5's `done`), and the ping's own wake line's `at=`
+  is when the notifier queued it, after taking its lock (22:18:25Z): two moments, not two
+  clocks.
+
+### Cleanup
+
+- **The plugin install**: removed at 01:23:45Z, before the loop stopped, once the child had
+  been unsubscribed so that nothing could start a turn with no plugin loaded.
+- **#467 and PR #468**: the owner's review request, which the child's hand-back had made,
+  cleared; the PR closed unmerged and the issue closed as not planned, each with a comment
+  saying why.
+- **The child's role marker**: removed by the checking session. Its worktree and its local
+  and remote branch: removed by the coordinator, which launched it.
+- **The isolated notifier state**: inert (the loop stopped, the child unsubscribed, no wait
+  left), in the checking session's scratch directory. Its logs and launch record, which this
+  record's times are taken from, go with that session's job.
+- **Left**: the child's conversation in Antigravity's store, for the owner to open; its ID
+  is in #398's hand-back, not here.
+
 ## What is left
 
-Not yet exercised (as of run 2):
+Not yet exercised (as of run 3):
 
 - the **launchd job** delivering a child's wait (run 1's deviation 3), once the notifier is
-  released;
+  released: all three runs used a stand-in loop;
 - a **`request:` in the owner's words** down the edge (run 1's deviation 5), if the owner
-  gives one;
+  gives one: run 3's spawner line was a `restack:`;
 - **`commit-id.sh`** called with its value on a heredoc (probably misses its rule, as
   `branch-name.sh` did);
 - the spawner's turn-end wake after a background notice, with PR #434's fix in place;
-- added 2026-12-04, from that day's decisions and disposition (*Since the runs*): the edge as
-  local messages (a child's `pr-notifier ping`, a spawner's line as a wake's text, a
-  relayed ping read back with `antigravity status`), the named `gh` rules in place of the
-  bare one, `gh api` under #447's guard, and a `refused` turn with its `trust`.
+- added 2026-12-04, from that day's decisions and disposition (*Since the runs*): `gh api`
+  under #447's guard, and with it a reply in a review thread from the child, and a `refused`
+  turn with its `trust`. The named `gh` rules ran in run 3, which cut off no turn, but its
+  calls weren't counted. The edge as local messages (a child's `pr-notifier ping`, a
+  spawner's line as a wake's text, a relayed ping read back with `antigravity status`) ran in
+  run 3.
 
 A further run on the owner's machine starts by looking at `<bot-user>`'s `agy` config, read-only
 (the pr-notifier's INSTALL.md, *Antigravity children*, step 4). From about 04:02Z on

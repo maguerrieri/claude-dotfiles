@@ -1165,8 +1165,9 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
   sources with `|| exit 0`, say) isn't current. The record's
   `.plugin.gh_guard` says which: `current`, or the first condition that failed, in that
   order: `no-install`, `not-match`, `no-current`, `untrusted-root`, `unparsed` (the
-  root `hooks.json` missing or not an object), `no-guard`, `stale`. That is the contract #447's guard meets; `main` has no root
-  `hooks.json` yet, so today every turn reads `no-guard` or earlier.
+  root `hooks.json` missing or not an object), `no-guard`, `stale`. That is the contract #447's guard meets; `main`'s root
+  `hooks.json` (the Antigravity role hooks, #395) has no `gh-api-guard` yet, so today every turn
+  reads `no-guard` or earlier.
 - **Global rule files** steer a child too: `agy` loads `~/.gemini/GEMINI.md`,
   `~/.gemini/AGENTS.md`, and `GEMINI.md`, `AGENTS.md` and `rules/AGENTS.md` under its config
   directory into every turn, whoever wrote them (tested on 1.5.20; another name under
@@ -1226,8 +1227,9 @@ read the same way (ticket-workflow's `AGENTS.md`, *Names from text in commands*,
 
 ### What an Antigravity launch needs, and how to tell it works
 
-#397 ran issues end to end this way (its record, one section per run:
-`docs/superpowers/specs/2026-11-30-antigravity-live-run.md`). A launch needs:
+#397 ran issues end to end this way, and #398's live check was a third run (their record,
+one section per run: `docs/superpowers/specs/2026-11-30-antigravity-live-run.md`). A launch
+needs:
 
 - **This notifier**, a version with the runner, `wake` and `ping` (#392) and the waits (#358),
   and **its launchd job running**: a child's waits are delivered only by `check`, as are the
@@ -1280,7 +1282,10 @@ What shows it working, all on this machine:
   wake of its own (`… sent you a ping.`), whose text a resume quotes and a relay withholds
   (`text=withheld`: read it in `.pings` with `pr-notifier antigravity status <handle>`).
   Nothing on the edge goes to GitHub (the owner's decision on #408, 2026-12-04). #397's
-  runs predate it: their pings were comments on the child's PR.
+  runs predate it: their pings were comments on the child's PR. Run 3 (2026-12-11) showed
+  it: every ping reached the spawner as a relayed wake with `text=withheld`, and its text was
+  in `.pings`; a spawner's `wake` with text, logged as `kind=message from=spawner …
+  text=yes`, started a turn, and the child answered it by ping.
 
 Four things read wrong unless you know them:
 
