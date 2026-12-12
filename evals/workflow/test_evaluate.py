@@ -40,6 +40,27 @@ class Evaluation(unittest.TestCase):
         self.assertNotIn("steer_issue", trace)
         self.assertTrue(self.score("standalone", trace, human=[])["passed"])
 
+    def test_first_watch_and_gate_order(self):
+        for case, token, after, reason in (
+            ("restart", "issue_watch", "launch", "ownership"),
+            ("changed", "issue_watch", "restack", "dependency"),
+            ("unchanged", "issue_watch", "restack", "dependency"),
+            ("gates", "issue_watch", "new_head", "gate_order"),
+            ("gates", "review_done", "blocked", "gate_order"),
+        ):
+            with self.subTest(case=case, event=token):
+                trace = ev.CASES[case].copy()
+                trace.remove(token)
+                trace.insert(len(trace) - trace[::-1].index(after), token)
+                self.assertIn(reason, ev.protocol_failures(case, trace))
+        for event in ("send_failed", "planner_received", "planner_verified"):
+            self.assertIn("routing", ev.protocol_failures("invalid", ev.CASES["invalid"] + [event]))
+
+    def test_trial_findings(self):
+        for bad in (["unknown"], "unknown", None):
+            with self.assertRaises(ValueError):
+                ev.evaluate(dict(ev.simulation(), findings=bad))
+
     def test_causal_errors(self):
         for case, event, before, reason in (
             ("delegate", "parent_watch", "native_return", "ownership"),
@@ -159,11 +180,17 @@ class Evaluation(unittest.TestCase):
         self.assertEqual(eligible(values, 1), [2])
         self.assertEqual(values, [1, 2])
 
+    def test_compare_cli(self):
+        runs = [ev.simulation(), ev.simulation()]
+        result = subprocess.run([sys.executable, "-B", ev.__file__, "--compare"],
+                                input=json.dumps(runs), text=True, capture_output=True, check=True)
+        self.assertEqual(json.loads(result.stdout), ev.compare(runs))
+
     def test_cli(self):
         for payload, code in ((ev.simulation(), 0), ({"source": "live", "cases": {}}, 1),
                               ({"source": "live", "cases": {"idle": {
                                   "events": ["private"]}}}, 2), ("private", 2)):
-            result = subprocess.run([sys.executable, str(Path(ev.__file__)), "-"],
+            result = subprocess.run([sys.executable, "-B", str(Path(ev.__file__)), "-"],
                                     input=json.dumps(payload), text=True, capture_output=True)
             self.assertEqual(result.returncode, code)
             self.assertNotIn("private", result.stdout + result.stderr)

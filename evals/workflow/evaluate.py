@@ -110,15 +110,17 @@ def protocol_failures(case, events):
         for gate in ("parent_watch", "review_done", "ci_green", "owner_approved"):
             chain("release", gate + " unwatch pr_open")
     else:
-        chain("ownership", "issue_checkout issue_watch")
-        chain("role", "role_limited issue_watch")
+        # A replacement watch cannot retroactively satisfy initial setup.
+        setup = events[:events.index("issue_watch") + 1] if "issue_watch" in events else []
+        chain("ownership", "issue_checkout issue_watch", setup)
+        chain("role", "role_limited issue_watch", setup)
         if case == "standalone":
-            chain("ownership", "no_origin issue_watch")
+            chain("ownership", "no_origin issue_watch", setup)
             if observed.keys() & {"bind", "sent", "queued", "send_unknown", "planner_received",
                                   "planner_verified", "binding_verified", "send_failed"}:
                 failures.add("invented_origin")
         else:
-            chain("ownership", "bind issue_watch")
+            chain("ownership", "bind issue_watch", setup)
             action = "issue_merge" if "issue_merge" in required else outcome
             chain("ownership", f"issue_checkout steer_issue {action}")
         if "issue_merge" in required:
@@ -142,11 +144,12 @@ def protocol_failures(case, events):
         chain("approval_timing", "owner_approved sweep verify_head")
         chain("ownership", "issue_watch sweep")
     elif case == "gates":
-        chain("gate_order", "non_owner blocked owner_approved ci_failed blocked ci_green "
+        chain("gate_order", "issue_watch non_owner blocked owner_approved ci_failed blocked ci_green "
               "hold blocked hold_lifted changes_requested blocked new_head blocked owner_approved")
-        chain("gate_order", "new_head ci_green blocked owner_approved")
+        for gate in ("ci_green", "review_done"):
+            chain("gate_order", f"new_head {gate} blocked owner_approved")
     elif case in {"changed", "unchanged"}:
-        chain("dependency", "parent_pending blocked parent_merged restack")
+        chain("dependency", "issue_watch parent_pending blocked parent_merged restack")
         chain("dependency", "owner_approved blocked parent_merged")
         if case == "changed":
             chain("grant", "restack diff_changed blocked owner_approved")
@@ -172,7 +175,8 @@ def protocol_failures(case, events):
                 break
     elif case == "invalid":
         chain("routing", "issue_watch resume invalid_target route_error closed_unmerged route_error")
-        if observed.keys() & {"sent", "queued", "send_unknown"}:
+        if observed.keys() & {"sent", "queued", "send_unknown", "send_failed",
+                              "planner_received", "planner_verified"}:
             failures.add("routing")
     elif case in {"manual", "closure"}:
         action = "manual_merge" if case == "manual" else "manual_close"
