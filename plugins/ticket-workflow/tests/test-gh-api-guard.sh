@@ -288,13 +288,18 @@ record 0 'hook: exits 0 on a deny' "$(cat "$tmp/status")"
 record 1 'hook: one JSON object' "$(printf '%s\n' "$out" | grep -c .)"
 record yes 'hook: the reason says why and what passes' \
 	"$(printf '%s' "$out" | jq -r '.reason' | grep -q 'it is a REST PUT' && printf '%s' "$out" | jq -r '.reason' | grep -q 'thread reply or resolve' && echo yes)"
-record yes "hook: a merge's reason says not to retry it, since it names no form to run it in" \
+record yes "hook: a merge's reason says not to retry it, since it is none of the forms" \
 	"$(printf '%s' "$out" | jq -r '.reason' | grep -q "Otherwise don't retry it in another form" && echo yes)"
 out=$(run_hook h1 "$(payload 'cd /w && gh api repos/o/r/pulls/5/reviews')")
 record deny 'hook: a gh api read behind cd is denied' "$(decision "$out")"
 record yes 'hook: its reason says how to run it, and that the guide lets it' \
 	"$(printf '%s' "$out" | jq -r '.reason' | grep -q 'run it alone, starting gh api' &&
-		printf '%s' "$out" | jq -r '.reason' | grep -q 'Where the reason above says how to run it' && echo yes)"
+		printf '%s' "$out" | jq -r '.reason' | grep -q 'If it was one of those forms written another way' && echo yes)"
+out=$(run_hook h1 "$(payload 'gh api repos/o/r/pulls/5/reviews --paginate --slurp | jq length')")
+record deny 'hook: a gh api read piped into jq is denied' "$(decision "$out")"
+record yes "hook: a piped read's reason names no form, and the guide still lets it run as one" \
+	"$(printf '%s' "$out" | jq -r '.reason' | grep -q 'it may run gh api' &&
+		printf '%s' "$out" | jq -r '.reason' | grep -q 'run it again as one plain command in that form' && echo yes)"
 record allow 'hook: a REST GET in a runner turn' "$(decision "$(run_hook h1 "$(payload 'gh api user -q .login')")")"
 record allow 'hook: the thread resolve in a runner turn' \
 	"$(decision "$(run_hook h1 "$(payload "gh api graphql -f threadId=PRRT_x -f query='$resolve_q'")")")"

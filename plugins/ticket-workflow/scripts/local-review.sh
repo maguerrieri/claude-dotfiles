@@ -605,8 +605,9 @@ fi
 # nothing, touches no file and prints nothing. Its one other answer, a deny
 # of a role-marker.sh write in Claude Code's form (with no --antigravity),
 # needs a Claude Code session id in agy's environment, and env -i gives the
-# reviewer's agy none unless LOCAL_REVIEW_KEEP_ENV names one; even then it
-# can only narrow what the reviewer may do (its tests check both). It has no
+# reviewer's agy none (LOCAL_REVIEW_KEEP_ENV passes only the tests' STUB_
+# names); were one there, it could only narrow what the reviewer may do (its
+# tests check both). It has no
 # MCP server, no rules, no subagents and no command-line tools. Its skills
 # are text the reviewer can read but its gate keeps it from acting on,
 # beyond the sandboxed terminal. The hook's command, `bash
@@ -618,10 +619,11 @@ fi
 # The gh api guard's command, `bash ./hooks/gh-api-guard.sh PreToolUse`, also
 # runs `bash` and `cat` through PATH (it reads its input whole), then answers
 # nothing and exits 0 unless PR_NOTIFIER_AGY_TURN is set, which only
-# pr-notifier's runner sets on agy and which env -i leaves out unless
-# LOCAL_REVIEW_KEEP_ENV names it. Even then its one answer is a deny of a
-# gh api call, so it too can only narrow what the reviewer may do (its tests
-# check both, the first with a PATH of `bash` and `cat` alone). The check
+# pr-notifier's runner sets on agy and which env -i always leaves out
+# (LOCAL_REVIEW_KEEP_ENV passes only STUB_ names). Were it set, its one
+# answer is a deny of a gh api call, so it too can only narrow what the
+# reviewer may do (its tests check both, the first with a PATH of `bash` and
+# `cat` alone). The check
 # below holds every version to all of that: a version that adds an MCP config,
 # rules, subagents, tools, another hook command (either of these two on
 # another event, or with another argument, included), or a manifest field
