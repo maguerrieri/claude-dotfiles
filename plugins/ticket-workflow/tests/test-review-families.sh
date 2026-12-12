@@ -11,7 +11,7 @@ check() {
 		{base:$base,head:$head,authors:["gpt"],substantive:true,
 		 routes:[{reviewer:"claude",provider:"seat-a",model:"claude-opus-5",allowed:true},
 		         {reviewer:"codex",provider:"seat-b",model:"gpt-6",allowed:true},
-		         {reviewer:"agy",provider:"seat-c",model:"gemini-4",allowed:true}]}
+		         {reviewer:"t3",provider:"seat-c",model:"gemini-4",allowed:true}]}
 		| .runs=[.routes[] | . + {base:$base,head:$head,executedModel:.model,outcome:"reviewed"}]
 		| '"$2" | jq -cf "$profile" | jq -c "${4:-.covered}")
 	record "$3" "$1" "$result"
@@ -26,12 +26,24 @@ check trivial '.substantive=false' '[]' '.launch'
 check forced '.substantive=false | .policy="always"' '["claude","gemini"]'
 check disabled '.policy="off"' '[]' '.launch'
 check malformed '.policy="agy, bogus"' '[]' '.launch'
-check explicit '.policy="agy (gemini-4), codex" | .substantive=false' '["gemini"]'
+check explicit '.policy="claude (claude-opus-5), codex" | .substantive=false' '["claude"]'
+check "prefer evidence" '.routes=([.routes[2]+{reviewer:"agy"}]+.routes)' '["claude","t3"]' '[.launch[].reviewer]'
+check "explicit advisory" '.routes[2].reviewer="agy" | .policy="agy"' '["agy"]' '[.launch[].reviewer]'
+check "no grants" 'del(.routes)' '[["claude","gemini"],2]' '[.missing,.shortfall]'
+check "null grants" '.routes=null | .policy="claude"' '2' '.shortfall'
+check "mixed gap" '.authors+=["claude"]' '1' '.shortfall'
+check "skip is intentional" '.policy="off"' '[[],0]' '[.missing,.shortfall]'
+check "trivial gap" '.substantive=false' '0' '.shortfall'
+check "one paid call" '.policy="claude, claude"' '[1,1]' '[(.launch|length),(.report|length)]'
+check "no inherited substitution grant" '.routes[0].substitutionAllowed=true' '["base","head","model","provider","reviewer"]' '.launch[0]|keys'
+for invalid in null '""' 7 '"-flag"'; do
+	check "invalid explicit model $invalid" '.policy="claude" | .routes[0].model='"$invalid" '[]' '.launch'
+done
 check budget '.policy="claude"' '["gemini"]' '.missing'
-check restricted '.routes[0].allowed=false' '["agy"]' '[.launch[].reviewer]'
+check restricted '.routes[0].allowed=false' '["t3"]' '[.launch[].reviewer]'
 check denied '.policy="claude" | del(.routes[0].allowed)' '[]' '.launch'
 check "missing reviewer" 'del(.routes[0].reviewer,.runs[0].reviewer)' '["gemini"]'
-check "empty reviewer" '.routes[0].reviewer=""' '["agy"]' '[.launch[].reviewer]'
+check "empty reviewer" '.routes[0].reviewer=""' '["t3"]' '[.launch[].reviewer]'
 check "unsupported reviewer" '.routes[0].reviewer="other" | .runs[0].reviewer="other"' '["gemini"]'
 check unavailable 'del(.routes[0])' '["claude"]' '.missing'
 check quota '.runs[0].outcome="quota"' '["gemini"]'

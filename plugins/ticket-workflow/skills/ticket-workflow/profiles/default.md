@@ -877,7 +877,7 @@ hand until a short page).
     every changed diff, including trivial work. For example, `Local review: codex,
     agy (gemini-4)` keeps those local CLIs and the exact model pin. A single
     `claude` limits the budget to one. Keep unpinned CLI defaults. No implicit
-    top-up. A malformed or empty override disables dispatch with a warning.
+    top-up. Launch a repeated route only once. A malformed or empty override disables dispatch with a warning.
   - **Authors.** Use actual model metadata for all contributors to the diff,
     including fixes and delegated work. Never infer family from a login,
     provider, seat, harness or requested model. Claude gets GPT and Gemini,
@@ -929,6 +929,8 @@ hand until a short page).
     line's value as policy and routes in preference order. Use `t3`, `codex`, `agy` or `claude` as reviewer and distinct
     provider IDs per configured seat. Supply only verified canonical model
     IDs beginning `claude-`, `gpt-` or `gemini-` for automatic selection.
+    Reserve the advisory-only `agy` CLI for explicit lists. With no grants
+    use an empty routes array. An intentional skip reports no shortfall.
     For explicit lists supply the named local routes with the pin or actual
     configured default (`unknown` if unverifiable). Allow an unknown
     default only if every possible choice is permitted. Confirm the
@@ -982,7 +984,7 @@ hand until a short page).
       don't run it again: tell the owner (a `blocked:` ping, and a ledger need), who decides
       whether to rotate anything.
     - `unavailable: <cause>` (6): the reviewer's own setup can't run a review here: it isn't
-      installed, Claude lacks safe mode or jq for result decoding, Codex
+      installed, Claude lacks a required CLI flag or jq for result decoding, Codex
       isn't logged in or its installation is outside sandbox reach, or
       `agy` has MCP servers, hooks, rules or skills of its own in its global config, a plugin
       other than this repository's ticket-workflow as shipped (below), or no usable jq for its
@@ -1019,16 +1021,13 @@ hand until a short page).
     failed twice | timed out twice | withheld> — <cause>`, and the hand-back says so. It neither
     passes nor blocks a gate, since the completion gate above still applies. Write the
     lines in your own words, never spelling a review bot's trigger phrase.
-  - **Claude isolation before dispatch.** Claude Code's
-    [safe mode](https://code.claude.com/docs/en/cli-reference) disables
-    user hooks, installed user plugins, skills and CLAUDE.md. Managed
-    settings and managed plugin hooks can remain active. Verify that no
-    managed hook or policy could disclose input or inject prior context.
-    If you cannot verify this, exclude the route before sending code.
-    The script checks CLI support from `/` and explicitly disables
-    [auto memory](https://code.claude.com/docs/en/memory) with
-    `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`. A successful flag probe alone
-    cannot establish isolation or account identity.
+  - **Claude isolation.** The script checks for
+    [safe mode](https://code.claude.com/docs/en/debug-your-config) before
+    sending the bundle. Safe mode disables user hooks, user plugins,
+    skills, CLAUDE.md and auto memory. Administrator-managed policy
+    and hooks belong to the trusted host environment and may stay active.
+    Configuration supplied by the change remains untrusted. The account
+    and content restrictions under *Privacy before launch* still apply.
   - **What the local CLI reviewer is given**, and so what it can do: a scratch copy of the scoped diff and
     of each file at the head, outside every git work tree, never a checkout. Its commands reach no
     network. Codex's read nothing else, and Antigravity's nothing else but `/tmp` (below). Codex

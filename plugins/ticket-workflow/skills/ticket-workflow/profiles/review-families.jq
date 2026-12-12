@@ -6,6 +6,10 @@ def family:
   | if (families | index($prefix)) != null and test("^[a-z]+-[A-Za-z0-9._:/-]+\\z")
     then $prefix else "unknown" end end;
 
+# Preserve preference order when removing duplicate slots and launches.
+def distinct:
+  reduce .[] as $item ([]; if index($item) == null then . + [$item] else . end);
+
 def requests:
   .policy as $p
   | if $p == "off" or (($p == null or $p == "auto") and .substantive == false)
@@ -16,14 +20,18 @@ def requests:
     else
       ($p | split(",") | map([capture("^ *(?<reviewer>codex|agy|claude)( +\\((?<pin>[A-Za-z0-9][A-Za-z0-9._:/-]*)\\))? *\\z")][0])) as $list
       | if ($list | length == 0 or any(. == null)) then {mode:"invalid policy",slots:[]}
-        else {mode:"explicit",slots:$list} end
+        else {mode:"explicit",slots:($list | distinct)} end
     end;
 
 def select_route($slot):
-  [.routes[] | select(.allowed == true and (.provider | type == "string" and length > 0))
+  [(.routes // [])[]
+   | select(type == "object" and .allowed == true)
+   | select(.provider | type == "string" and test("\\S"))
+   | select(.model | type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._:/-]*\\z"))
    | select(.reviewer == "t3" or .reviewer == "codex" or .reviewer == "agy" or .reviewer == "claude")
-   | select(if $slot.family then (.model | family) == $slot.family
-            else .reviewer == $slot.reviewer and ($slot.pin == null or .model == $slot.pin) end)][0];
+   | select(if $slot.family then .reviewer != "agy" and (.model | family) == $slot.family
+            else .reviewer == $slot.reviewer and ($slot.pin == null or .model == $slot.pin) end)
+   | {reviewer,provider,model}][0];
 
 def assess($input; $slot):
   ($input | select_route($slot)) as $r
@@ -51,7 +59,7 @@ then . else error("expected distinct pinned commit ids") end
 | [$plan.slots[] | assess($input; .)] as $report
 | (families - (families - [$report[] | select(.credit) | .family])) as $covered
 | {base,head,authors,unknown,mode:$plan.mode,
-   launch:[$plan.slots[] as $slot | $input | select_route($slot)
-           | select(. != null) | . + {base:$input.base, head:$input.head}],
-   report:$report, covered:$covered, missing:(.target - $covered),
-   shortfall:([0,2 - ($covered | length)] | max)}
+   launch:([$plan.slots[] as $slot | $input | select_route($slot)
+           | select(. != null) | . + {base:$input.base, head:$input.head}] | distinct),
+   report:$report, covered:$covered, missing:(if $plan.mode == "skipped" then [] else .target - $covered end),
+   shortfall:(if $plan.mode == "skipped" then 0 else [0,2 - ($covered | length)] | max end)}

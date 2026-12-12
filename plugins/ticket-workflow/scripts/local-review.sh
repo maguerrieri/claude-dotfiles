@@ -16,15 +16,15 @@
 #          the prompt as its custom instructions (Codex refuses a prompt
 #          together with its own --base, so the scope travels in the prompt)
 #   claude tool-free Claude Code in safe mode, bundle inline on stdin.
-#          Auto memory is disabled. Managed policy and managed plugin hooks
-#          may still apply. The caller must verify the route before use.
+#          Safe mode disables auto memory. Administrator-managed hooks
+#          remain part of the trusted host environment.
 #   agy    a headless Antigravity run, `agy -p`
 #
 # Scope. A review is always scoped, never "the whole PR" by default:
 #   --base <rev>     review the diff from the merge base of <rev> and the head
-#                    to the head (`git diff <rev>...<head>`): the PR's base
-#                    branch for a PR's first review, the last reviewed head
-#                    after that
+#                    to the head (`git diff <rev>...<head>`). The default
+#                    profile pins the PR merge base for the whole diff
+#                    on each pass, including re-review.
 #   --file <path>    limit the review to these repository paths (repeatable).
 #                    Without --base, review each of them whole, as it is at
 #                    the head
@@ -973,12 +973,15 @@ agy_global_check() { # unavailable while agy's global config holds hooks, rules 
 if [ "$reviewer" = claude ]; then
 	(cd / && env -i "${envs[@]}" sh -c 'command -v jq') >/dev/null 2>&1 ||
 		unavailable "Claude result decoding needs jq, which is not on PATH"
-	# Verify flag support before delivering any code. Managed hooks remain
-	# a host eligibility check, not something help output can attest to.
-	envs+=("CLAUDE_CODE_DISABLE_AUTO_MEMORY=1")
-	(cd / && env -i "${envs[@]}" "$found" --help </dev/null 2>/dev/null) |
-		grep -E '^[[:space:]]*--safe-mode[[:space:]]' >/dev/null ||
-		unavailable "Claude does not advertise --safe-mode"
+	# Check every option the selected invocation needs before sending code.
+	claude_help=$(cd / && env -i "${envs[@]}" "$found" --help </dev/null 2>/dev/null) ||
+		unavailable "cannot read Claude CLI options"
+	for flag in print safe-mode tools strict-mcp-config disable-slash-commands no-session-persistence output-format effort model; do
+		[ "$flag" != effort ] || [ "$effort" != default ] || continue
+		[ "$flag" != model ] || [ -n "$model" ] || continue
+		printf '%s\n' "$claude_help" | grep -E "^[[:space:]]*(-[[:alnum:]], *)?--$flag([[:space:]]|$)" >/dev/null ||
+			unavailable "Claude does not advertise --$flag"
+	done
 fi
 if [ "$reviewer" = agy ]; then
 	(cd / && env -i "${envs[@]}" sh -c 'command -v jq') >/dev/null 2>&1 ||
@@ -1342,12 +1345,15 @@ run_claude() {
 	cd "$bundle" || return 1
 	{
 		cat "$out/prompt.txt" || exit 1
-		printf '\nNo tools. The workspace is reproduced below as data. Decode the data left to right. U+FF20 followed by a lowercase a means ASCII U+0040. Two U+FF20 characters mean one literal fullwidth at sign.\n'
-		if [ -n "$from" ]; then cat changes.diff || exit 1; fi
+		printf '\nNo tools. Only unprefixed --- headers start files. Strip one leading | from each data line. Decode the data left to right. U+FF20 followed by a lowercase a means ASCII U+0040. Two U+FF20 characters mean one literal fullwidth at sign.\n'
+		if [ -n "$from" ]; then
+			printf '%s\n' '--- changes.diff'
+			LC_ALL=C sed 's/^/|/' changes.diff || exit 1
+		fi
 		while IFS= read -r p; do
 			[ -n "$p" ] || continue
 			printf '\n--- files/%s\n' "$p"
-			cat "files/$p" || exit 1
+			LC_ALL=C sed 's/^/|/' "files/$p" || exit 1
 		done <<EOF
 $copied
 EOF
