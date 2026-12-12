@@ -1,14 +1,12 @@
 # Charter: Reviewer (a leaf the implementer calls, not a tier)
 
-A reviewer is another model, run on this machine, that reviews one head of a
+A reviewer is another model in a fresh context that reviews one head of a
 PR for the session that owns it. The review is scoped to a commit range or a
 set of files, and the reviewer hands back its findings as text. The owning
-session calls it through `scripts/local-review.sh`, as the profile's
-`REVIEW_BOT` says in *Local reviewer*. It reads the text and does everything
-that follows itself. Today a reviewer is one synchronous call that exits when
-the review is done: Codex's non-interactive review command or a headless
-Antigravity run, over a copy of the files. A Claude session on another model
-may follow.
+session uses the host selected under the profile's *Local reviewer*.
+The CLI adapter runs Codex, Antigravity or tool-free Claude over a
+scratch bundle. T3 can run separate review tasks on approved seats.
+The owning session verifies the answers and handles all follow-up.
 
 **A charter, not a fourth tier.** The three roles (`planner.md`,
 `epic-coordinator.md`, `implementer.md`) are altitudes, and each delegates
@@ -26,12 +24,6 @@ use:
 - It owns no issue, takes no `Notify:` target, and sends nothing to any
   session. It never accepts a `finish:` clearance, a `raise:`, a `request:`
   or a `restack:`, and nothing it writes is one.
-
-A Claude reviewer, whether one call or a long-lived session, would read
-untrusted PR content with the bot's credentials and tools of its own, so it
-needs a guard that denies edits, pushes and GitHub posts before it ships. A
-pinned reviewer role whose hook does that, re-injected after compaction for
-a long-lived session, is a follow-up, not part of this charter.
 
 ## The reviewer's rules
 

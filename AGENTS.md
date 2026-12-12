@@ -567,10 +567,11 @@ in-turn wait, never to no wait.
 
 ## Local reviews: `scripts/local-review.sh`
 
-The review step can also have another model on this machine review each
-head, as an additional pass beside the cloud bot (the default profile's
-`REVIEW_BOT`, *Local reviewer*, opt-in by a `Local review:` line; #379). Its
-findings are handled as the self-review's are. The profile's completion
+For substantive changes the default profile's `REVIEW_BOT` (*Local reviewer*)
+selects the two other model families where authorized (#479). Read its
+eligibility and override rules before dispatch. T3 can use fresh review
+tasks. The local CLI adapter adds tool-free Claude over inline stdin to
+Codex and Antigravity. Its findings follow self-review rules. The profile's completion
 gate still applies with Copilot on or off. Making local review a gate is #432. It's one
 synchronous call per review, and the reviewer's rules are its charter,
 `roles/reviewer.md`, which the script quotes into every prompt. What the
@@ -610,7 +611,7 @@ and agy 1.5.20:
   script's scratch bundle sits outside every git work tree, so Codex finds no
   project config to trust.
 
-Its tests stub both CLIs: `bash plugins/ticket-workflow/tests/test-local-review.sh`.
+Its tests stub all three CLIs: `bash plugins/ticket-workflow/tests/test-local-review.sh`.
 
 ## Plugin commands and skills: one name each
 

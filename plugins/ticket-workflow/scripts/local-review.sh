@@ -15,13 +15,16 @@
 #   codex  Codex's non-interactive review command, `codex exec review`, with
 #          the prompt as its custom instructions (Codex refuses a prompt
 #          together with its own --base, so the scope travels in the prompt)
+#   claude tool-free Claude Code in safe mode, bundle inline on stdin.
+#          Safe mode disables auto memory. Administrator-managed hooks
+#          remain part of the trusted host environment.
 #   agy    a headless Antigravity run, `agy -p`
 #
 # Scope. A review is always scoped, never "the whole PR" by default:
 #   --base <rev>     review the diff from the merge base of <rev> and the head
-#                    to the head (`git diff <rev>...<head>`): the PR's base
-#                    branch for a PR's first review, the last reviewed head
-#                    after that
+#                    to the head (`git diff <rev>...<head>`). The default
+#                    profile pins the PR merge base for the whole diff
+#                    on each pass, including re-review.
 #   --file <path>    limit the review to these repository paths (repeatable).
 #                    Without --base, review each of them whole, as it is at
 #                    the head
@@ -123,7 +126,7 @@
 # sandbox.
 # Each CLI itself still runs as this user, with its own login, under
 # `env -i` with only the variables a CLI needs to find its login and config
-# and to reach its API (HOME, PATH, the locale, TMPDIR, CODEX_HOME, the XDG
+# and to reach its API (HOME, PATH, the locale, TMPDIR, CODEX_HOME, Claude profile, the XDG
 # directories, proxies and their certificates), so no token in the calling
 # session's environment reaches it. And since a prompt-injected reviewer could
 # still copy a secret it reached into its answer, which the calling session
@@ -152,9 +155,10 @@
 # boundary.
 #
 # Output, in <out>: prompt.txt (what the reviewer was asked), review.out (its
-# answer: Codex's final message, Antigravity's text output) and review.err
+# answer: Codex final message, Claude result or Antigravity text) and review.err
 # (its log; Codex's header there names the model and the sandbox it ran
-# with). On stdout, one `<key>: <value>` line each for reviewer, model,
+# with). On stdout, one `<key>: <value>` line each for reviewer, requested model,
+# actual model (unknown without evidence),
 # effort, sandbox, plugins (agy: `none`, or the ticket-workflow version and
 # the commit it matched), head, range or files, output and a `record:` line, the
 # line the session adds to the PR's `## Self-review` record, with `<n>` left to
@@ -183,7 +187,8 @@
 #      unavailable: a change too big to review in time is one cause
 #   5  nothing to review: the scope's diff is empty
 #   6  unavailable: the reviewer's own setup can't run a review here (it isn't
-#      installed, or isn't logged in (Codex), its install is where its sandbox
+#      installed, Claude lacks safe mode or jq, Codex isn't logged in,
+#      its install is where its sandbox
 #      can't run it, agy has MCP servers, hooks, rules or skills in its global
 #      config, a plugin other than ticket-workflow as this repository shipped
 #      it, or no usable jq for its gate), named on
@@ -195,8 +200,9 @@
 #      attribute. Tell the owner
 #
 # Written for macOS's /bin/bash 3.2 (no associative arrays, no "${arr[@]}" on
-# an array that can be empty under set -u). LOCAL_REVIEW_CODEX and
-# LOCAL_REVIEW_AGY override the two binaries, LOCAL_REVIEW_GRACE the seconds
+# an array that can be empty under set -u). LOCAL_REVIEW_CODEX,
+# LOCAL_REVIEW_AGY and LOCAL_REVIEW_CLAUDE override the binaries,
+# LOCAL_REVIEW_GRACE the seconds
 # between asking a stopped reviewer to exit and killing it (default 10), for
 # the tests. LOCAL_REVIEW_KEEP_ENV names more variables to pass the reviewer,
 # the tests' stubs' settings, `STUB_` names only: the reviewer's own commands
@@ -245,7 +251,7 @@ export PATH
 case $0 in */*) here=${0%/*} ;; *) here=. ;; esac
 here=$(cd "$here" && pwd)
 charter="$here/../skills/ticket-workflow/roles/reviewer.md"
-usage="usage: local-review.sh codex|agy [--base <rev>] [--head <rev>] [--file <path>]... [--context <path>]... [--focus <text>] [--max <n>] [--model <name>] [--effort <level>] [--timeout <dur>] [--out <dir>] [-C <repo dir>]"
+usage="usage: local-review.sh codex|agy|claude [--base <rev>] [--head <rev>] [--file <path>]... [--context <path>]... [--focus <text>] [--max <n>] [--model <name>] [--effort <level>] [--timeout <dur>] [--out <dir>] [-C <repo dir>]"
 nl=$'\n'
 
 die() { # die <message>: the call's own mistake, exit 2, the message on stderr
@@ -292,12 +298,12 @@ path_ok() { # path_ok <path>: a plain path relative to the repository's root
 reviewer=$1
 shift
 case $reviewer in
-codex | agy) ;;
+codex | agy | claude) ;;
 -h | --help)
 	echo "$usage"
 	exit 0
 	;;
-*) die "unknown reviewer '$reviewer' (codex or agy)" ;;
+*) die "unknown reviewer '$reviewer' (codex, agy or claude)" ;;
 esac
 
 base='' head=HEAD focus='' max=10 model='' effort=high timeout=20m out='' repo=.
@@ -477,6 +483,7 @@ hash -r
 
 case $reviewer in
 codex) bin=${LOCAL_REVIEW_CODEX:-codex} ;;
+claude) bin=${LOCAL_REVIEW_CLAUDE:-claude} ;;
 agy) bin=${LOCAL_REVIEW_AGY:-agy} ;;
 esac
 # Every lookup and probe of the reviewer's own setup runs from /, never from
@@ -548,7 +555,9 @@ for v in ${LOCAL_REVIEW_KEEP_ENV:-}; do
 		die "LOCAL_REVIEW_KEEP_ENV: won't pass $v to the reviewer: only the tests' STUB_ settings pass, since its commands inherit whatever it gets and a review the change steers could print it encoded past the credential check; a reviewer logs in from its own credential store"
 done
 envs=("PATH=$rpath") # never empty, which bash 3.2 needs under set -u
-for v in HOME USER LOGNAME SHELL TMPDIR LANG LC_ALL LC_CTYPE TERM CODEX_HOME \
+claude_config=''
+[ "$reviewer" != claude ] || claude_config=CLAUDE_CONFIG_DIR
+for v in HOME USER LOGNAME SHELL TMPDIR LANG LC_ALL LC_CTYPE TERM CODEX_HOME $claude_config \
 	XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME \
 	HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY http_proxy https_proxy no_proxy all_proxy \
 	SSL_CERT_FILE SSL_CERT_DIR ${LOCAL_REVIEW_KEEP_ENV:-}; do
@@ -560,7 +569,7 @@ for v in HOME USER LOGNAME SHELL TMPDIR LANG LC_ALL LC_CTYPE TERM CODEX_HOME \
 	# one means one place here and another in the bundle the reviewer runs
 	# from, so it's refused too. (Hardening, not a boundary: the threat model in
 	# this header.)
-	case $v in HOME | TMPDIR | CODEX_HOME | XDG_*_HOME | SSL_CERT_FILE | SSL_CERT_DIR)
+	case $v in HOME | TMPDIR | CODEX_HOME | CLAUDE_CONFIG_DIR | XDG_*_HOME | SSL_CERT_FILE | SSL_CERT_DIR)
 		case $value in /*) ;; *) refuse "$v is relative ('$value'): it would mean another directory to the reviewer, which runs from its bundle" ;; esac
 		! in_repo "$value" || refuse "$v points into the repository under review ('$value'), so the change would supply the reviewer's config"
 		;;
@@ -961,6 +970,19 @@ agy_global_check() { # unavailable while agy's global config holds hooks, rules 
 	[ -z "$what" ] ||
 		unavailable "agy's global config holds $what, which agy loads into every run outside its sandbox, the reviewer's included, with no switch to leave them out of one; it reviews only without them (remove them, or accept that the agy pass is skipped on this machine)"
 }
+if [ "$reviewer" = claude ]; then
+	(cd / && env -i "${envs[@]}" sh -c 'command -v jq') >/dev/null 2>&1 ||
+		unavailable "Claude result decoding needs jq, which is not on PATH"
+	# Check every option the selected invocation needs before sending code.
+	claude_help=$(cd / && env -i "${envs[@]}" "$found" --help </dev/null 2>/dev/null) ||
+		unavailable "cannot read Claude CLI options"
+	for flag in print safe-mode tools strict-mcp-config disable-slash-commands no-session-persistence output-format effort model; do
+		[ "$flag" != effort ] || [ "$effort" != default ] || continue
+		[ "$flag" != model ] || [ -n "$model" ] || continue
+		printf '%s\n' "$claude_help" | grep -E "^[[:space:]]*(-[[:alnum:]], *)?--$flag([[:space:]]|$)" >/dev/null ||
+			unavailable "Claude does not advertise --$flag"
+	done
+fi
 if [ "$reviewer" = agy ]; then
 	(cd / && env -i "${envs[@]}" sh -c 'command -v jq') >/dev/null 2>&1 ||
 		unavailable "agy's tool gate needs jq, which isn't on PATH"
@@ -1262,8 +1284,12 @@ EOF
 	# `.`, `/`, `_` or `-` (an address, `node_modules/@types`), whatever comes
 	# before it otherwise, a Unicode space or a quote included. The second pass
 	# catches the second of two adjacent ones.
-} | LC_ALL=C sed -E -e 's/(^|[^A-Za-z0-9./_-])@/\1＠/g' -e 's/(^|[^A-Za-z0-9./_-])@/\1＠/g' \
-	>"$out/prompt.txt" || refuse "can't write $out/prompt.txt"
+	# Claude encodes the entire input once in run_claude.
+} | if [ "$reviewer" = claude ]; then
+	cat
+else
+	LC_ALL=C sed -E -e 's/(^|[^A-Za-z0-9./_-])@/\1＠/g' -e 's/(^|[^A-Za-z0-9./_-])@/\1＠/g'
+fi >"$out/prompt.txt" || refuse "can't write $out/prompt.txt"
 
 # --- the run -------------------------------------------------------------------
 
@@ -1307,6 +1333,41 @@ run_codex() {
 	[ -z "$model" ] || set -- "$@" -m "$model"
 	cd "$bundle" && exec env -i "${envs[@]}" "$found" "$@" - <"$out/prompt.txt" \
 		>"$out/review.out.unscanned" 2>"$out/review.err.unscanned"
+}
+
+run_claude() {
+	# Even with no tools, Claude expands file mentions. Neutralize them
+	# throughout the inline bundle, including names and unchanged context.
+	set -- -p --safe-mode --tools "" --strict-mcp-config --disable-slash-commands \
+		--no-session-persistence --output-format json
+	[ "$effort" = default ] || set -- "$@" --effort "$effort"
+	[ -z "$model" ] || set -- "$@" --model "$model"
+	cd "$bundle" || return 1
+	{
+		cat "$out/prompt.txt" || exit 1
+		printf '\nNo tools. Only unprefixed --- headers start files. Strip one leading | from each data line. Decode the data left to right. U+FF20 followed by a lowercase a means ASCII U+0040. Two U+FF20 characters mean one literal fullwidth at sign.\n'
+		if [ -n "$from" ]; then
+			printf '%s\n' '--- changes.diff'
+			LC_ALL=C sed 's/^/|/' changes.diff || exit 1
+		fi
+		while IFS= read -r p; do
+			[ -n "$p" ] || continue
+			printf '\n--- files/%s\n' "$p"
+			LC_ALL=C sed 's/^/|/' "files/$p" || exit 1
+		done <<EOF
+$copied
+EOF
+	} | LC_ALL=C sed 's/＠/＠＠/g; s/@/＠a/g' |
+		env -i "${envs[@]}" "$found" "$@" 2>>"$out/review.err.unscanned" |
+		jq -ser '
+			if length != 1 then error("expected one result") else .[0] end
+			| if .type!="result" or .subtype!="success" or .is_error!=false
+			  then error({subtype,is_error,result} | tostring) else . end
+			| if (.result | type=="string" and test("\\S")) then .
+			  else error("empty Claude result") end
+			| ((.modelUsage // {} | keys) |
+			   if length==1 and (.[0] | test("^[A-Za-z0-9._:/-]+\\z")) then .[0] else "unknown" end),
+			  .result' >"$out/review.out.unscanned" 2>>"$out/review.err.unscanned"
 }
 
 run_agy() {
@@ -1421,16 +1482,23 @@ header() { # header <field>: a field of Codex's header block in its log, the
 	awk -v k="$1: " '/^--------$/ { if (++n == 2) exit; next }
 		n == 1 && index($0, k) == 1 { print substr($0, length(k) + 1); exit }' "$out/review.err" 2>/dev/null
 }
-ran_model=$model sandbox=''
+ran_model=unknown sandbox=''
 case $reviewer in
 codex)
 	ran_model=$(header model)
-	[ -n "$ran_model" ] || ran_model=$model
 	sandbox=$(header sandbox)
+	;;
+claude)
+	sandbox=tool-free
+	if [ -z "$withheld" ] && [ "$status" = 0 ]; then
+		# Only split the decoded response after the credential check.
+		IFS= read -r ran_model <"$out/review.out"
+		sed '1d' "$out/review.out" >"$out/answer" && mv "$out/answer" "$out/review.out" || status=1
+	fi
 	;;
 agy) sandbox=sandbox ;; # --sandbox: Antigravity's terminal sandbox
 esac
-[ -n "$ran_model" ] || ran_model=default
+[ -n "$ran_model" ] || ran_model=unknown
 # The record line is parsed back (REVIEW_BOT's *Rounds* query reads the model
 # between parentheses), so a model name from the log that isn't one, such as
 # one holding a parenthesis, reads `unknown` there.
@@ -1445,6 +1513,7 @@ if [ $# -gt 0 ]; then
 fi
 
 echo "reviewer: $reviewer"
+echo "requested: ${model:-default}"
 echo "model: $ran_model"
 echo "effort: $effort"
 echo "sandbox: ${sandbox:-unknown}"
