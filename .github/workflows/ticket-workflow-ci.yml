@@ -17,6 +17,8 @@ on:
       - "plugins/pr-notifier/lib/**"
       - "plugins/pr-notifier/scripts/agy-runner.sh"
       - "plugins/pr-notifier/README.md"
+      - "scripts/provision.py"
+      - "scripts/test-provision.py"
       - ".github/scripts/generate-spawn-host.py"
       - ".github/workflows/ticket-workflow-ci.yml"
   pull_request:
@@ -35,6 +37,8 @@ on:
       - "plugins/pr-notifier/lib/**"
       - "plugins/pr-notifier/scripts/agy-runner.sh"
       - "plugins/pr-notifier/README.md"
+      - "scripts/provision.py"
+      - "scripts/test-provision.py"
       - ".github/scripts/generate-spawn-host.py"
       - ".github/workflows/ticket-workflow-ci.yml"
 
@@ -43,6 +47,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: User provisioning fixtures
+        run: python3 scripts/test-provision.py
       - name: Portable skill layout and entry points
         run: python3 plugins/ticket-workflow/tests/test-portable-skills.py
       - name: Installed host contract fixtures

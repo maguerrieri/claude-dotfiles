@@ -4,6 +4,90 @@ A project can supply `AGENTS.md` without installing any skills. Check the
 current session's skill list before relying on a command. A separate CLI's
 catalog says nothing about what a managed session loaded at startup.
 
+## Provision a user account
+
+Use Python 3.9+ in a trusted, clean, persistent checkout of this repo. From
+its root, run the following to install conventions, spawn and ticket-workflow
+for all three CLIs **only in an account dedicated to implementation**.
+
+```sh
+python3 scripts/provision.py --apply --dedicated-agy-home
+```
+
+**Keep Antigravity local review on a separate account.** Three plugins make
+that reviewer unavailable (#400, #443). The flag confirms that this home
+is never used for those reviews. It doesn't create a home or change any
+reviewer checks. On a reviewer account select only Claude Code and Codex.
+
+```sh
+python3 scripts/provision.py                       # preview all
+python3 scripts/provision.py --apply claude codex  # any subset of claude codex agy
+python3 scripts/provision.py --verify claude codex
+```
+
+Preview and verification call version and inventory commands only. Host
+CLIs can still initialize their own directories, logs or caches. The tool
+runs them outside your project, respects absolute `CLAUDE_CONFIG_DIR` and
+`CODEX_HOME` overrides and uses the current home for agy. It requires the
+tested versions below or newer with compatible JSON inventories. A missing
+CLI, conflict or failed step stops that host and returns a nonzero overall
+status. Other selected hosts proceed. Verification also fails for missing
+installs. Successful verification covers enabled inventory, versions and
+files (including executable bits, native hooks and relative resources).
+
+Claude Code and Codex register this directory as a local marketplace.
+**Claude can read files directly from it.** Don't edit it in place for
+development. Antigravity installs from each plugin folder. The workflow
+keeps its native hooks, while agy converts conventions and spawn. The
+command checks for conflicting sources (including a GitHub registration
+of the same marketplace), disabled or duplicate plugins, loose skills in
+standard user directories and unlisted installs. It refuses agy's
+`plugins.json` because registrations there can escape inventory. Codex
+settings mentioning missing plugins can block setup even in comments.
+Inspect conflicts with the host's plugin manager. Keep existing imports
+and shared settings intact. Project overrides and managed catalogs can
+still differ.
+
+### Update, recover or roll back
+
+Save a backup of the current checkout and host configuration before
+changes. Don't run concurrent plugin managers. To upgrade, advance that
+same checkout to a trusted release, preview with `--update`, then add
+`--apply` and the same host selection and agy confirmation as before.
+Only higher versions with matching prior installation receipts qualify.
+Each verified install records the checkout, version and file digest in
+`maguerrieri-toolbox-receipts.json` under that host's config directory.
+Matching preexisting copies pass verification without being adopted.
+Changed, unowned or stale copies require manual inspection. Claude sees
+checkout changes even before its cache updates.
+
+After partial failure, check `--verify`, correct the reported problem and
+repeat the command. Completed installs stay in place. If an install left
+unlisted files or failed before recording a receipt, inspect them before
+using the native manager to recover. Never delete a shared cache or import
+manifest. For rollback, restore the prior checkout and saved configuration
+and plugin files, or remove only newly installed plugins in reverse order
+(ticket-workflow, conventions, spawn), after checking other dependencies.
+
+- Use `claude plugin uninstall NAME@maguerrieri-toolbox` or
+  `codex plugin remove NAME@maguerrieri-toolbox`. Remove the marketplace
+  with `claude plugin marketplace remove maguerrieri-toolbox` or
+  `codex plugin marketplace remove maguerrieri-toolbox` only if newly
+  registered and unused.
+- Use `agy plugin uninstall NAME` only for this setup's copies. Leave
+  previously imported plugins alone. Restore the previous receipt file
+  or remove it if all managed plugins were removed.
+
+### Confirm discovery
+
+Restart each CLI outside this checkout. Check Claude Code's slash menu,
+Codex's `codex debug prompt-input` skill list and Antigravity's session
+skill list for the names below. `agy plugin list --json` shows inventory
+only. Open a **new T3 thread** with the intended provider and check the
+skills actually supplied to that session. T3 can use a different home or
+filter the list. Then run the [read-only invocation check](#check-a-live-session-without-starting-work)
+in each session. An absolute-path fallback confirms file access alone.
+
 ## Reproduce a clean install
 
 Run from the toolbox checkout with Python 3 and any of the named CLIs on PATH.
@@ -24,30 +108,11 @@ folder is a disposable copy. Run the test only with a trusted checkout.
 Claude starts its session hooks and expands a command with tools disabled.
 The test needs no model response.
 
-For a persistent setup in a **dedicated environment**, use the corresponding
-commands below. Set `toolbox` to an absolute path to a trusted checkout.
-Keep it available for local marketplace updates. Start a new session after
-installation. The commands change that environment's user configuration.
-In particular, keep the three-plugin Antigravity setup separate from a
-reviewer's home, where extra plugins make local review unavailable.
-
-```sh
-# Claude Code
-claude plugin marketplace add "$toolbox"
-claude plugin install ticket-workflow@maguerrieri-toolbox
-claude plugin install conventions@maguerrieri-toolbox
-
-# Codex
-codex plugin marketplace add "$toolbox"
-codex plugin add ticket-workflow@maguerrieri-toolbox
-codex plugin add spawn@maguerrieri-toolbox
-codex plugin add conventions@maguerrieri-toolbox
-
-# Antigravity
-agy plugin install "$toolbox/plugins/ticket-workflow"
-agy plugin install "$toolbox/plugins/spawn"
-agy plugin install "$toolbox/plugins/conventions"
-```
+Run `python3 scripts/test-provision.py` for offline CLI doubles or add
+`--live` to exercise native install, repeat, version upgrade and verification
+in temporary homes with a disposable marketplace. The native test skips
+injected failures. It uses no model turns or authentication. The versions
+below passed that lifecycle on macOS.
 
 Claude's project settings also need each dependency enabled explicitly
 (see [Usage](../README.md#usage)). On Codex, installing `defaults` alone
