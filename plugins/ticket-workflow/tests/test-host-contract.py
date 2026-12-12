@@ -212,6 +212,9 @@ class HostContract(unittest.TestCase):
                               ("verified delivered", "retain"),
                               ("verified failed absent", "queue"),
                               ("verified unknown absent", "local"),
+                              ("verified unknown new", "local"),
+                              ("verified conflicting failed absent", "local"),
+                              ("verified unknown queued", "local"),
                               ("verified stale new", "retain")]:
             self.assertEqual(decide(doc, "Delivery facts", facts.split()), result, facts)
 

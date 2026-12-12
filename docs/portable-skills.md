@@ -164,8 +164,16 @@ the thread one assignment and an explicit stopping point. For example:
 
 Use `/role show` to inspect the assignment. T3 roles rely on instructions.
 There is no durable pin or host enforcement. Missing trusted assignment
-facts stop the operation. Independent issue launches, automatic reports
-between top-level threads, epics and FINISH remain unsupported on this route.
+facts stop the operation. The plugin cannot launch independent
+issue threads, run epics or perform FINISH on this route.
+
+For an independently authorized launch, the planner and issue thread can
+arrange [private milestone reports](../plugins/ticket-workflow/skills/ticket-workflow/t3-return.md)
+at launch. Both must recover the original host records before use. The
+issue thread keeps its watch and reports blockers, review readiness and
+observed merge or closure. Missing evidence leaves the report local.
+Delegated work continues to use native completion. Live delivery remains
+to be verified.
 
 Run `python3 plugins/ticket-workflow/tests/test-host-contract.py` for offline
 table and installation fixtures. These tests interpret the published rows

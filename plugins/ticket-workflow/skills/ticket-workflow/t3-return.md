@@ -92,12 +92,19 @@ missing page or a missing reply as proof of absence.
 
 | Delivery facts | Action |
 | --- | --- |
+| conflicting | local |
+| unknown | local |
 | stale | retain |
 | verified delivered | retain |
 | verified queued | retain |
 | verified new | queue |
 | verified failed absent | queue |
 | | local |
+
+Before selecting a row, mark contradictory observations of the same
+attempt **conflicting**. This includes evidence of an earlier attempt
+alongside a claim that the event is new. Mark incomplete evidence
+**unknown**. Both require local reconciliation before any send.
 
 Verified requires the current matched route, permitted tools, recoverable
 records and current event. Retain prior results without sending again.
