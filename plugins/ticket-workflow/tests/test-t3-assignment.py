@@ -148,6 +148,9 @@ class Assignment(unittest.TestCase):
         self.assertEqual(self.decide(plan, plan, "inspect"), "context")
         self.assertEqual(self.decide(plan, plan, "delegate-bounded"), "check spawn")
         self.assertEqual(self.decide(self.task, self.task, "delegate-bounded"), "refuse")
+        self.assertEqual(self.decide(plan, plan, "launch-independent"), "check independent")
+        for other in (self.task, dict(plan, role="implementer"), dict(plan, active=False)):
+            self.assertEqual(self.decide(other, other, "launch-independent"), "refuse")
         for op in ("edit", "worktree", "local", "pin", "unpin", "launch"):
             self.assertEqual(self.decide(plan, plan, op), "refuse", op)
         for op in ("second issue", "spawn", "plan", "watch", "publish", "merge", "deploy",

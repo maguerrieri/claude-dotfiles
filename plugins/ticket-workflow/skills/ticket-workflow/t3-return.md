@@ -10,10 +10,10 @@ assume a request ID suppresses duplicates.
 
 ## Bind once, verify on each use
 
-At an independently authorized top-level issue launch outside this
-backend, the planner must explicitly arrange reporting in both threads.
-This external arrangement can use this reference on its own. It cannot
-start supervised work without a separate direct user assignment there.
+At an independently authorized top-level issue launch (including through
+spawn’s installed T3 backend), the planner must explicitly arrange reporting in both threads.
+Outside that backend, reporting alone requires a separate direct user
+assignment in the new thread before supervised work.
 Keep the installed workflow reference and the instruction to read this
 file only on a host-marked peer wake starting with `T3 issue report v1 | `
 in the planner's private assignment.

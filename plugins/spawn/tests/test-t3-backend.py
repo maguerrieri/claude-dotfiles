@@ -166,7 +166,7 @@ class WhoMayLaunch(unittest.TestCase):
             self.assertEqual(authorize(dict(source="user", prompt=prompt)), "launch", prompt)
 
     def test_independent_thread_is_not_substituted(self):
-        self.assertEqual(authorize(dict(source="user", prompt="x", independent=True)), "unsupported")
+        self.assertEqual(authorize(dict(source="user", prompt="x", independent=True)), "independent")
 
     def test_missing_tool(self):
         self.assertEqual(authorize(dict(source="user", prompt="x", tool=False)), "unsupported")
@@ -175,6 +175,74 @@ class WhoMayLaunch(unittest.TestCase):
         conditions = [c for c, _ in rows(DOC, "Condition")]
         self.assertEqual(set(conditions), set(facts({}).keys()))
         self.assertEqual(conditions[-1], "otherwise")
+
+
+class Independent(unittest.TestCase):
+    def decide(self, header, facts):
+        for needs, result in rows(DOC, header):
+            if set(needs.split()) <= set(facts.split()):
+                return result
+        self.fail(facts)
+
+    def test_authority(self):
+        request = dict(source="user", prompt="/start-ticket 42", independent=True, tool=False)
+        self.assertEqual(authorize(request), "independent")
+        self.assertEqual(authorize(dict(request, source="peer")), "refused")
+        required = "owner topLevel supervised planner issue bound"
+        self.assertEqual(self.decide("Launch facts", required), "issue thread")
+        for fact in required.split():
+            self.assertEqual(self.decide("Launch facts", required.replace(fact, "")), "stop")
+        for conflict in ("delegated", "implementer", "epic", "unattended"):
+            self.assertEqual(self.decide("Launch facts", required + " " + conflict), "stop")
+        self.assertEqual(self.decide("Launch facts", "owner topLevel supervised generic free"),
+                         "thread")
+
+    def test_base(self):
+        for facts, expected in [("requested dependent", "requested base"),
+                                ("dependent remote", "local base"),
+                                ("unpublished remote", "local base"),
+                                ("remote", "remote default"), ("noRemote", "local default"),
+                                ("", "stop"), ("conflict requested", "stop"),
+                                ("existing remote", "existing_worktree")]:
+            self.assertEqual(self.decide("Base facts", facts), expected)
+
+    def test_reconcile(self):
+        for facts, expected in [("verified new", "submit"), ("verified failed absent", "submit"),
+                                ("verified queued", "retain"), ("verified delivered", "retain"),
+                                ("verified existing", "retain"), ("verified unknown new", "stop"),
+                                ("verified conflicting failed absent", "stop"),
+                                ("verified timeout", "stop"), ("absent", "stop")]:
+            self.assertEqual(self.decide("Attempt facts", facts), expected)
+        for facts, expected in [("verified running", "steer"), ("verified waiting", "inspect"),
+                                ("verified stopped outstanding", "resume"),
+                                ("verified complete", "retain"), ("stopped outstanding", "stop"),
+                                ("verified stopped", "stop"), ("verified unknown running", "stop")]:
+            self.assertEqual(self.decide("Thread facts", facts), expected)
+        for facts in ("", "local", "local sender", "sender matched", "local sender matched duplicate"):
+            self.assertEqual(self.decide("Sender facts", facts), "ignore")
+        self.assertEqual(self.decide("Sender facts", "local sender matched"), "hint")
+
+    def test_modes(self):
+        for facts, expected in [("auto plan", "preserve plan"), ("auto permitted", "default auto"),
+                                ("auto unavailable", "stop"), ("auto plan unavailable", "stop"),
+                                ("auto plan permitted", "preserve plan")]:
+            self.assertEqual(self.decide("Antigravity facts", facts), expected)
+        for facts in ("approvals passed", "noApprovals denied", "noApprovals", "passed"):
+            self.assertEqual(self.decide("Execution facts", facts), "unverified")
+        self.assertEqual(self.decide("Execution facts", "noApprovals passed"), "verified")
+
+    def test_native_launch(self):
+        import json
+        call = json.loads(DOC.split("```json\n")[1].split("```")[0])
+        self.assertEqual(set(call), {"environmentId", "projectId", "title", "message",
+                                     "workspaceStrategy", "delegatedFrom", "clientRequestId"})
+        self.assertEqual(set(call["delegatedFrom"]), {"environmentId", "threadId", "title"})
+        self.assertEqual(call["workspaceStrategy"], dict(type="worktree", baseRef="origin/main",
+                                                        startFromOrigin=True))
+        for token in ("t3_thread_launch", "modelSelection", "t3-return.md", "t3-assignment.md",
+                      "senderThreadId", "afterPosition", "nextTextOffset", "t3_thread_interrupt",
+                      "issue thread owns its own watch"):
+            self.assertIn(token, DOC)
 
 
 class ProviderAndModel(unittest.TestCase):
@@ -293,7 +361,7 @@ class Operations(unittest.TestCase):
 
     def test_unsupported_named(self):
         unsupported = section(DOC, "Unsupported here")
-        for name in ("Independent top-level threads", "Issue-work launches", "Durable roles",
+        for name in ("Durable roles",
                      "Adoption", "Another environment's launch"):
             self.assertIn(name, unsupported)
         self.assertIn("context only", section(DOC, "Role limits"))

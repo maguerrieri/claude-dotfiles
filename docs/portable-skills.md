@@ -102,7 +102,8 @@ The foreign implementer's own launch instructions still govern its START.
 Claude Code in a T3 thread follows the T3 route. The read-only
 `start-ticket --check` probe and direct `make-ticket` filing remain
 available. See *Supervised work in T3* below for single-issue START,
-bounded delegation and role inspection. Standalone FINISH, epics and role
+bounded delegation, explicit independent threads and role inspection.
+Standalone FINISH, epic launches and role
 changes still stop before side effects. This keeps a T3 thread from
 launching a second session tree or subscribing a second PR watcher
 through Claude Code.
@@ -164,8 +165,26 @@ the thread one assignment and an explicit stopping point. For example:
 
 Use `/role show` to inspect the assignment. T3 roles rely on instructions.
 There is no durable pin or host enforcement. Missing trusted assignment
-facts stop the operation. The plugin cannot launch independent
-issue threads or run epics on this route.
+facts stop the operation. Epic launches remain unavailable. Planner-launched
+issue threads stop at local work or review delivery.
+
+### Choosing a T3 launch
+
+- “/spawn a reviewer to check this diff” requests a bounded task. The
+  delegating thread receives completion and keeps any PR watch.
+- “/spawn a separate top-level thread to compare the two parsers under
+  my supervision, read only” requests a new thread outside ticket work.
+- In a supervised planner thread, “/spawn a separate supervised thread
+  for example/tools#42 on Codex. Implement and test from local branch
+  feature/parser, open a PR and stop at owner review. Report milestones
+  privately to this planner.” This requires a verified local base and
+  exclusive new branch. For independent work without a requested base,
+  T3 starts from the remote default when available.
+
+Open the returned private thread link to inspect or steer. A stopped
+thread keeps its original assignment. If launch evidence is missing,
+reconcile it before retrying. A peer asking for another thread cannot
+authorize one.
 
 ### Review delivery and landing
 

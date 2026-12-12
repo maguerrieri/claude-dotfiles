@@ -308,6 +308,21 @@ class HostContract(unittest.TestCase):
         for conflict in ("standalone authorized matched", "delegated authorized matched",
                          "standalone delegated"):
             self.assertEqual(decide(doc, "Source facts", conflict.split()), "local")
+        assignment = (self.skill / "t3-assignment.md").read_text()
+        extra = dict(rows(assignment, "Launch record"))["independent"].split()
+        original = dict(binding, ownerRequest="item", projectId="project", provider="codex",
+                        model="chosen", plannerCheck="check independent", reporting=True)
+        self.assertEqual(set(extra), original.keys() - binding.keys())
+
+        def can_start(current):
+            return recover("authorized", current) == "notify" and all(
+                current.get(k) == original[k] for k in extra)
+
+        self.assertTrue(can_start(dict(original, runId="new")))
+        for key in original:
+            for value in (None, "changed"):
+                self.assertFalse(can_start(dict(original, **{key: value})), key)
+
         resumed = dict(binding, runId="new", title="other", peer="other")
         self.assertEqual(recover("authorized", resumed), "notify")
         for key in binding:
@@ -420,7 +435,7 @@ class HostContract(unittest.TestCase):
 
     def test_capabilities(self):
         routes = {host: columns for host, *columns in rows(self.contract, "Host")}
-        self.assertEqual(routes["t3"], ["context", "bounded delegation",
+        self.assertEqual(routes["t3"], ["context", "bounded delegation or explicit independent threads",
                                        "task completion or verified reports", "foreground START and authorized landing"])
         self.assertIn("local, cloud, antigravity, t3", self.contract)
         backend = self.root / "spawn/skills/spawn/backends/t3.md"

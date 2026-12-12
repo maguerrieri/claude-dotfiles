@@ -16,7 +16,8 @@ identity, resources and capabilities. Use only trusted assignment facts.
   and restoration limits. Keep the charter and the effective `SPAWN_CAP`
   restrictions even with context alone. A helper cannot assume this role.
 - **supervised** means the user assigned this foreground thread the issue
-  under supervision. **delegate** means a verified bounded task for the
+  under supervision, directly or by the verified original owner request
+  and planner launch in `t3-assignment.md`. **delegate** means a verified bounded task for the
   issue's implementer with that parent and return route established.
   **local** requires the matching local result. **reviewHandoff** requires
   the `deliver` result. **draftPR** requires both an assignment check allowing draft PR
