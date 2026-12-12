@@ -226,7 +226,8 @@ Claude Code's marketplace clone (shallow, so it holds `main`'s tip only), and
 takes any version there, the one the install came from, so a release doesn't
 stale the install while this repository is the one under review. Reviewing
 another repository, the install has to match the tip Claude Code last
-fetched. An import from Claude Code is never a match, since agy converts it.
+fetched. An import from Claude Code that agy converted, as it did 0.53.0, is
+never a match.
 Hooks, rules or skills of agy's own in `~/.gemini/config`, or a `GEMINI.md`
 or `AGENTS.md` in `~/.gemini` (each loads into every run, tested on 1.5.20),
 make the reviewer unavailable too; other places agy may read are #443, and
@@ -267,17 +268,19 @@ or a rule, tested headless on #447:
 - A `hooks.json` that doesn't parse loads no hooks at all, so the call runs:
   that case fails open, and only the runner's check holds it closed.
 - A group with `"enabled": false` doesn't run.
-- agy matched each command of a chain against its rules on its own: an `ask`
-  rule on `touch` refused the second half of `echo … && touch …`. A guard
-  that judges a call from its command line must take the whole line, not its
-  first command.
+- agy matched each command of a chain against its `ask` rules on its own:
+  an `ask` rule on `touch` refused the second half of `echo … && touch …`
+  (no compound command has met an allow rule, below). A guard that judges a
+  call from its command line must take the whole line, not its first
+  command.
 - agy's `command(…)` rules read less than the shell: an `ask` rule on
   `touch` refused `touch` and met none of `$'\x74ouch'`, `$'\164ouch'`,
   `$'touch'` or `'t'ouch`, which ran. It decodes no ANSI-C quote and doesn't
   join a word quoted in parts, though a path quoted whole met an unquoted
   deny rule (#392). A line that meets no rule still goes to agy's
-  reviewers, so the guard judges a line as the shell reads it, and keeps
-  denying an unreadable one whose escapes could spell `gh api`.
+  reviewers, so the guard reads plain quotes and backslashes as the shell
+  does and judges the call, and denies a line it can't read (an ANSI-C quote
+  among them) that may run `gh api`.
 
 #397 ran issues end to end on Antigravity under a Claude Code spawner; its
 record, one section per run, is

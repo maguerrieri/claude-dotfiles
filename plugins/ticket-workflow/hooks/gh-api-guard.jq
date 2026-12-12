@@ -38,22 +38,23 @@
 # none of $'\x74ouch', $'touch' or 't'ouch (#447's probe, agy 1.5.20), so it
 # decodes no ANSI-C quote and doesn't join a word quoted in parts, though a
 # path quoted whole met an unquoted deny rule (the runner's README, *What a
-# rule matches*). A gh api spelled another way ('g'h api, $'\x67h' api …)
-# meets no rule of the runner's, so it goes to agy's reviewers, which have
-# approved calls past a hook's ask (#459), and the shell would then run it.
-# So this reads a line with its quoting taken out and judges what it reads,
-# denying before the reviewers are asked anything it doesn't pass, however
-# it is spelled; and it counts a line it can't read that holds a numeric or
-# control escape, which can spell or drop any letter, as one that may run gh
-# api. It doesn't decode escapes, since only a shell's own read of the line
-# (its quoting, comments and escapes) gets them right, and no skill command
-# uses ANSI-C quoting. gh api
-# reached only when the shell runs the line (a variable's value, eval,
-# xargs, a shell's -c or another wrapper) isn't gh api to that rule: no
-# rule of the runner's grants such a command, so it goes to agy's reviewers
-# like any other the allow list doesn't cover. The guard denies the plainer
-# of those too (bash -c 'gh api …', gh then a variable), as mistakes a
-# child might make, but it doesn't try to catch every spelling.
+# rule matches*). A gh api with a word quoted in parts or an ANSI-C quote
+# ('g'h api, $'gh' api, $'\x67h' api) meets no rule of the runner's, so it
+# goes to agy's reviewers, which have approved calls past a hook's ask
+# (#459), and the shell would then run it. So this reads plain quotes and
+# backslashes as the shell does and judges the call, denying before the
+# reviewers are asked anything it doesn't pass, however it is quoted. A line
+# it can't read (an ANSI-C quote among them) it denies when it may run gh
+# api, and one holding a numeric or control escape, which can spell or drop
+# any letter, counts as one that may. It doesn't decode escapes, since only a
+# shell's own read of the line (its quoting, comments and escapes) gets them
+# right, and no skill command uses ANSI-C quoting. gh api reached only when
+# the shell runs the line (a variable's value, eval, xargs, a shell's -c or
+# another wrapper) isn't gh api to that rule: no rule of the runner's grants
+# such a command, so it goes to agy's reviewers like any other the allow
+# list doesn't cover. The guard denies the plainer of those too (bash -c
+# 'gh api …', gh then a variable), as mistakes a child might make, but it
+# doesn't try to catch every spelling.
 #
 # So a plain command is judged exactly, and a line this can't read gets the
 # heuristic may_run_gh_api states, no more: it reads the line's letters
