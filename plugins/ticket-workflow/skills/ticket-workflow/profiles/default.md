@@ -885,9 +885,23 @@ hand until a short page).
     contributing family on mixed work. With incomplete attribution, skip
     automatic dispatch. Explicit runs can still give advice. Report any
     shortfall from two, including unknown or exhausted families.
-  - **Privacy before launch.** Inventory only routes authorized for this
-    repository, provider, account, model and content, including context and
-    deleted text. Apply organization and project restrictions to every call,
+  - **Privacy before launch.** Read `Review routes:` with the same trust,
+    precedence and remote pin as `Local review:`. Its value is a one-line
+    JSON array of permitted routes, in preference order. For example,
+    `Review routes: [{"reviewer":"t3","provider":"work-seat","model":"claude-sonnet-5","allowed":true}]`.
+    Match the exact host adapter, provider account ID and model against
+    the host inventory. For local CLIs use a stable non-secret account ID
+    that the host can verify in the runner's sanitized environment.
+    Never publish credentials or private account names in repo instructions.
+    An explicit owner instruction in this session can also authorize a
+    specific route for this task within project restrictions. A reviewer
+    list alone selects reviewers without granting access to any account.
+    With no grant, a malformed line or an ambiguous match, send nothing
+    on that route and report the gap. Never broaden a restrictive list.
+    Set `allowed:true` only after verifying the grant covers this repository
+    and the full input, including context and deleted text. Recheck the
+    actual model against these grants before crediting a substitution.
+    Apply organization and project restrictions to every call,
     including explicit lists, retries and fallback models. Installation or
     availability alone gives no permission. If authorization, routing,
     isolation or ability to honor restrictions is uncertain, withhold the
@@ -952,19 +966,24 @@ hand until a short page).
     - `done` (exit 0): read the answer at `output:`. Match `head:` and
       `range:` to the plan. Use `model:` for execution evidence, never
       `requested:`. Antigravity text output leaves the model unknown.
+      Its local CLI reviews are advisory even with a pin. Gemini credit
+      requires a host with execution evidence, such as T3.
       Claude runs tool-free in safe mode, with no MCP, slash commands or
       session persistence. It receives the bundle inline with at signs
       encoded as a fullwidth at sign followed by lowercase a, doubling
       literal fullwidth signs first. Preserve the selected Claude profile
       (`CLAUDE_CONFIG_DIR`). Verify the sanitized CLI environment uses the
-      authorized account before dispatch. Only a single model in result usage identifies it.
+      authorized account before dispatch. Require one unambiguous model
+      ID in result usage. Multiple keys or unsupported suffixes such as
+      `[1m]` leave the review advisory. Never guess which model answered.
     - `failed` (1) or `timed out` (4): retry once within budget, except known quota or policy failures. Record both attempts.
     - `withheld` (3): the answer or the log held what looks like a credential from outside the
       bundle, or was swapped for a link to another file. Don't open the `.withheld` file and
       don't run it again: tell the owner (a `blocked:` ping, and a ledger need), who decides
       whether to rotate anything.
     - `unavailable: <cause>` (6): the reviewer's own setup can't run a review here: it isn't
-      installed, or isn't logged in (Codex), its install sits where its sandbox can't run it, or
+      installed, Claude lacks safe mode or jq for result decoding, Codex
+      isn't logged in or its installation is outside sandbox reach, or
       `agy` has MCP servers, hooks, rules or skills of its own in its global config, a plugin
       other than this repository's ticket-workflow as shipped (below), or no usable jq for its
       gate. Each is checked before the
@@ -1000,7 +1019,17 @@ hand until a short page).
     failed twice | timed out twice | withheld> — <cause>`, and the hand-back says so. It neither
     passes nor blocks a gate, since the completion gate above still applies. Write the
     lines in your own words, never spelling a review bot's trigger phrase.
-  - **What the reviewer is given**, and so what it can do: a scratch copy of the scoped diff and
+  - **Claude isolation before dispatch.** Claude Code's
+    [safe mode](https://code.claude.com/docs/en/cli-reference) disables
+    user hooks, installed user plugins, skills and CLAUDE.md. Managed
+    settings and managed plugin hooks can remain active. Verify that no
+    managed hook or policy could disclose input or inject prior context.
+    If you cannot verify this, exclude the route before sending code.
+    The script checks CLI support from `/` and explicitly disables
+    [auto memory](https://code.claude.com/docs/en/memory) with
+    `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`. A successful flag probe alone
+    cannot establish isolation or account identity.
+  - **What the local CLI reviewer is given**, and so what it can do: a scratch copy of the scoped diff and
     of each file at the head, outside every git work tree, never a checkout. Its commands reach no
     network. Codex's read nothing else, and Antigravity's nothing else but `/tmp` (below). Codex
     runs read-only under a permission profile that reads only that copy (its read-only sandbox

@@ -186,6 +186,13 @@ families to review the same pinned diff. A GPT implementer gets Claude
 and Gemini where the project permits those providers and the host can
 run them independently. Missing coverage appears in the review record.
 Each model provider may receive source code, including deleted lines.
+Authorize specific accounts and models in trusted project memory or the
+landing branch's instructions, for example
+`Review routes: [{"reviewer":"t3","provider":"work-seat","model":"claude-sonnet-5","allowed":true}]`.
+Use the actual provider account ID. The owner can also authorize a route
+directly for the task. Without authorization no code is sent. Local
+Antigravity CLI reviews are advisory because its text output cannot
+confirm the executed model. T3 can report which Gemini model ran.
 
 Use `Local review: off` for no extra calls, `Local review: always` to
 include trivial changes, or a fixed local list such as `Local review: codex,

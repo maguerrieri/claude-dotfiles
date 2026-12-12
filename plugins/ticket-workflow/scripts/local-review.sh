@@ -15,7 +15,9 @@
 #   codex  Codex's non-interactive review command, `codex exec review`, with
 #          the prompt as its custom instructions (Codex refuses a prompt
 #          together with its own --base, so the scope travels in the prompt)
-#   claude tool-free Claude Code in safe mode, bundle inline on stdin
+#   claude tool-free Claude Code in safe mode, bundle inline on stdin.
+#          Auto memory is disabled. Managed policy and managed plugin hooks
+#          may still apply. The caller must verify the route before use.
 #   agy    a headless Antigravity run, `agy -p`
 #
 # Scope. A review is always scoped, never "the whole PR" by default:
@@ -185,7 +187,8 @@
 #      unavailable: a change too big to review in time is one cause
 #   5  nothing to review: the scope's diff is empty
 #   6  unavailable: the reviewer's own setup can't run a review here (it isn't
-#      installed, or isn't logged in (Codex), its install is where its sandbox
+#      installed, Claude lacks safe mode or jq, Codex isn't logged in,
+#      its install is where its sandbox
 #      can't run it, agy has MCP servers, hooks, rules or skills in its global
 #      config, a plugin other than ticket-workflow as this repository shipped
 #      it, or no usable jq for its gate), named on
@@ -970,6 +973,12 @@ agy_global_check() { # unavailable while agy's global config holds hooks, rules 
 if [ "$reviewer" = claude ]; then
 	(cd / && env -i "${envs[@]}" sh -c 'command -v jq') >/dev/null 2>&1 ||
 		unavailable "Claude result decoding needs jq, which is not on PATH"
+	# Verify flag support before delivering any code. Managed hooks remain
+	# a host eligibility check, not something help output can attest to.
+	envs+=("CLAUDE_CODE_DISABLE_AUTO_MEMORY=1")
+	(cd / && env -i "${envs[@]}" "$found" --help </dev/null 2>/dev/null) |
+		grep -E '^[[:space:]]*--safe-mode[[:space:]]' >/dev/null ||
+		unavailable "Claude does not advertise --safe-mode"
 fi
 if [ "$reviewer" = agy ]; then
 	(cd / && env -i "${envs[@]}" sh -c 'command -v jq') >/dev/null 2>&1 ||

@@ -152,6 +152,12 @@ exit "${STUB_EXIT:-0}"
 STUB_EOF
 cat >"$stub/claude" <<'STUB_EOF'
 #!/usr/bin/env bash
+if [ "${1:-}" = --help ]; then
+	pwd -P >"$STUB_DIR/claude.probe.cwd"
+	[ -n "${STUB_NO_SAFE_MODE:-}" ] || echo '  --safe-mode   Disable customizations'
+	exit 0
+fi
+printf '%s\n' "${CLAUDE_CODE_DISABLE_AUTO_MEMORY:-}" >"$STUB_DIR/claude.memory"
 printf '%s\n' "$@" >"$STUB_DIR/claude.argv"
 printf '%s\n' "${CLAUDE_CONFIG_DIR:-}" >"$STUB_DIR/claude.profile"
 cat >"$STUB_DIR/claude.stdin"
@@ -167,7 +173,7 @@ export LOCAL_REVIEW_CLAUDE="$stub/claude"
 chmod +x "$stub/codex" "$stub/agy"
 export LOCAL_REVIEW_CODEX="$stub/codex" LOCAL_REVIEW_AGY="$stub/agy" LOCAL_REVIEW_GRACE=1
 # The script runs the reviewer under env -i, so the stubs' own settings pass by name.
-export LOCAL_REVIEW_KEEP_ENV="STUB_DIR STUB_ANSWER STUB_EXIT STUB_SLEEP STUB_CHILD STUB_MODEL STUB_SANDBOX STUB_LOG STUB_MCP STUB_PLUGINS_JSON STUB_PLUGINS_EXIT STUB_PLANT STUB_BINARY STUB_TAMPER STUB_LOGIN_EXIT STUB_EARLY_LOG"
+export LOCAL_REVIEW_KEEP_ENV="STUB_DIR STUB_ANSWER STUB_EXIT STUB_SLEEP STUB_CHILD STUB_MODEL STUB_SANDBOX STUB_LOG STUB_MCP STUB_PLUGINS_JSON STUB_PLUGINS_EXIT STUB_PLANT STUB_BINARY STUB_TAMPER STUB_NO_SAFE_MODE STUB_LOGIN_EXIT STUB_EARLY_LOG"
 
 run() { # run <args...>: runs the script from the repo; prints its exit code
 	rm -f "$stub"/*.argv "$stub"/*.cwd "$stub"/*.stdin "$stub"/*.prompt "$stub"/*.env
@@ -206,8 +212,17 @@ record 1 "no Claude tools" "$(awk '/^--tools$/ {getline; if ($0=="") print 1}' "
 record 1 "Claude sees the pinned diff" "$(grep -c '^diff --git a/a.sh ' "$stub/claude.stdin")"
 record 0 "no attachments or uncommitted edits" "$(grep -cE '@|uncommitted' "$stub/claude.stdin")"
 record 1 "Claude focus encoded once" "$(grep -cF 'read ＠a/tmp/example and ＠＠' "$stub/claude.stdin")"
+record / "Claude capability probe outside checkout" "$(cat "$stub/claude.probe.cwd")"
+record 1 "Claude disables auto memory" "$(cat "$stub/claude.memory")"
 record "$priv/account" "Claude keeps selected account" "$(cat "$stub/claude.profile")"
 record 1 "Claude explains inline encoding" "$(grep -c 'U+0040' "$stub/claude.stdin")"
+record 6 "Claude without safe mode is unavailable" "$(STUB_NO_SAFE_MODE=1 run claude --base "$base")"
+record yes "no prompt sent to unsupported Claude" "$([ ! -e "$stub/claude.stdin" ] && echo yes)"
+for usage in '{"claude-main":{},"claude-helper":{}}' '{"claude-main[1m]":{}}'; do
+	ambiguous=$(printf '%s' "$answer" | jq -c --argjson usage "$usage" '.modelUsage=$usage')
+	record 0 "Claude advisory answer with ambiguous usage" "$(STUB_ANSWER="$ambiguous" run claude --base "$base")"
+	record unknown "no credit from ambiguous Claude usage" "$(field model)"
+done
 record 7 "relative Claude profile refused" "$(CLAUDE_CONFIG_DIR=relative run claude --base "$base")"
 record 7 "checkout Claude profile refused" "$(CLAUDE_CONFIG_DIR="$repo/profile" run claude --base "$base")"
 record 1 "Claude quota failure" "$(STUB_LOG="late diagnostic from Claude after the decoder reported the failure on stdout" STUB_ANSWER='{"type":"result","is_error":true,"result":"rate limit exceeded"}' run claude --base "$base")"
@@ -828,6 +843,13 @@ record 0 "agy: with a model" "$(run agy --base "$base" --model gemini-stub-high 
 record yes "agy: --model passes through" "$(grep -A1 -xF -- --model "$stub/agy.argv" | tail -n 1 | grep -qx gemini-stub-high && echo yes || echo no)"
 record no "agy: --effort default passes none" "$(has_arg agy --effort)"
 record "Local review: agy (unknown) on $head range $base..$head: <n> findings" "agy: request is not execution evidence" "$(field record)"
+record '[]' "agy CLI evidence stays advisory even with a pin" "$(
+	jq -n --arg base "$base" --arg head "$(field head)" --arg actual "$(field model)" '
+		{base:$base,head:$head,authors:["gpt"],policy:"agy (gemini-stub-high)",
+		 routes:[{provider:"stub",reviewer:"agy",model:"gemini-stub-high",allowed:true}]}
+		| .runs=[.routes[0]+{base:$base,head:$head,executedModel:$actual,outcome:"reviewed"}]' |
+		jq -f "$filter" | jq -c .covered
+)"
 record 1 "agy: a non-zero exit fails" "$(STUB_EXIT=1 run agy --base "$base")"
 record 4 "agy: a timeout" "$(STUB_SLEEP=60 run agy --base "$base" --timeout 2s)"
 
