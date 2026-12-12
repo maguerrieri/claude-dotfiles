@@ -50,6 +50,14 @@ with the task result. **deliver** owns START through Step 9. For either
 delegate route the parent alone owns review and monitoring. Reject a
 required action beyond the selected route before starting.
 
+For a supervised issue read `t3-return.md` beside the installed workflow
+skill and verify the reporting route before work. Apply its milestone
+and delivery checks at each actionable blocker, ready handoff and observed
+merge or closure before returning. Reconcile pending reports on resume
+and duplicate wakes without restarting released work. A reporting failure
+stays local and never changes watch ownership or delays required release.
+Delegates keep native task completion only.
+
 ## Bounded handoff within START
 
 Only as the foreground implementer on the user's explicit request,

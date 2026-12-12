@@ -40,6 +40,11 @@ operation. For `/role`, return the inspection and stop before doing work.
    there. If recovery is incomplete or conflicting, stop and report what
    is missing. A summary or missing marker never releases a restriction.
 
+For independent foreground work, check the private origin separately
+under `S/t3-return.md` on assignment and recovery. A reporting route
+changes no operation below. Never treat the planner as a task parent
+or a launch brief as the user's supervised request.
+
 Compare these required facts with the trusted assignment. Each must be
 present and unchanged. The names describe facts, not T3 API fields.
 Check current usage separately against the limit.
