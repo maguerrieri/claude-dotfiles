@@ -176,6 +176,20 @@ Or user-wide: `claude plugin marketplace add maguerrieri/claude-toolbox && claud
 six default plugins (`gm`, `provenance` and `pr-notifier` aren't `defaults`
 dependencies; install them separately).
 
+### Copilot review in ticket-workflow
+
+The default profile answers unsolicited feedback and resolves threads. To also
+request Copilot reviews and wait for a verdict on each head, put
+`Copilot review: on` on its own line in the landing branch's root `AGENTS.md`.
+Project memory takes precedence. Omit the line or use `Copilot review: off`
+to skip requests, retries and waits. An inherited `REVIEW_BOT` uses this
+setting. A profile that replaces that op controls its own review loop.
+
+GitHub can still request reviews independently. For this repository, an admin
+must separately remove only automatic Copilot review from
+[ruleset 18090989](https://github.com/maguerrieri/claude-toolbox/settings/rules/18090989),
+keeping deletion and force-push protections in place.
+
 Org-specific playbooks (deploy processes, review-bot cycles, ticket rules)
 deliberately do **not** live here — they stay in org work config; these
 conventions are the portable layer underneath.

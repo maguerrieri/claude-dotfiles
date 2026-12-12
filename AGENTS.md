@@ -570,8 +570,8 @@ in-turn wait, never to no wait.
 The review step can also have another model on this machine review each
 head, as an additional pass beside the cloud bot (the default profile's
 `REVIEW_BOT`, *Local reviewer*, opt-in by a `Local review:` line; #379). Its
-findings are handled as the self-review's are, and the cloud bot or the
-no-bot fallback stays the gate; a local review as the gate is #432. It's one
+findings are handled as the self-review's are. The profile's completion
+gate still applies with Copilot on or off. Making local review a gate is #432. It's one
 synchronous call per review, and the reviewer's rules are its charter,
 `roles/reviewer.md`, which the script quotes into every prompt. What the
 reviewer may reach was settled by test on 2026-11-30, with codex-cli 0.172.0
